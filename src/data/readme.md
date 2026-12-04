@@ -1,0 +1,1 @@
+use this directory for splash screens and sprites and icons and such

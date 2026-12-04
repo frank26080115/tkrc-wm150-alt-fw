@@ -1,0 +1,9 @@
+#ifndef WM150_COMMON_H
+#define WM150_COMMON_H
+
+/* C standard types shared by application and middleware interfaces. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#endif /* WM150_COMMON_H */
