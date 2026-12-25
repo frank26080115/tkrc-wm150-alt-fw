@@ -1,4 +1,4 @@
-/* SysTick timekeeping and TIMER2 notifications on PB11. */
+/* System reset, SysTick timekeeping and TIMER2 notifications on PB11. */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -6,6 +6,7 @@
 
 #include "sys_utils.h"
 
+#include "cli.h"
 #include "main.h"
 #include "wm_hardware.h"
 
@@ -80,6 +81,11 @@ void TIMER2_IRQHandler(void)
 // System services
 // -----------------------------------------------------------------------------
 
+void system_reset(void)
+{
+    NVIC_SystemReset();
+}
+
 uint32_t get_tick_ms(void)
 {
     return tick_ms;
@@ -95,6 +101,8 @@ void delay_ms(uint32_t milliseconds)
     }
     while (get_tick_ms() - start < milliseconds)
     {
+        /* Calibration can wait indefinitely for the operator. */
+        cli_process();
         __WFI();
     }
 }

@@ -1,9 +1,10 @@
 #ifndef WM150_SYS_UTILS_H
 #define WM150_SYS_UTILS_H
 
-/* Millisecond timebase, notifications and low-voltage warning. */
+/* System reset, millisecond timebase, notifications and low-voltage warning. */
 #include "wm_common.h"
 
+void system_reset(void);
 uint32_t get_tick_ms(void);
 void delay_ms(uint32_t milliseconds);
 

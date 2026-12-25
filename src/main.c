@@ -7,6 +7,7 @@
 #include "main.h"
 
 #include "calibration.h"
+#include "cli.h"
 #include "drawing.h"
 #include "init.h"
 #include "lcd.h"
@@ -48,11 +49,13 @@ static void play_startup_tones(void);
 int main(void)
 {
     platform_initialize();
+    cli_init();
     wm_run();
 
     /* A calibration run (or startup fault) leaves its last message visible. */
     for (;;)
     {
+        cli_process();
         __WFI();
     }
 }
@@ -81,6 +84,7 @@ static void wm_run(void)
     bool redraw = true;
     while (!scan_failed)
     {
+        cli_process();
         sample_voltages_and_update_alert();
         service_active_screen(redraw);
         redraw = false;

@@ -11,16 +11,25 @@ TARGET := $(BUILD_DIR)/wm150
 LINKER_SCRIPT := linker/wm150_app.ld
 CMSIS_DEVICE := libs/CMSIS/GD/GD32F10x
 GD32_PERIPH := libs/GD32F10x_standard_peripheral
+USBD := libs/GD32F10x_usbd_library
+CDC := $(USBD)/class/device/cdc
+CLI := libs/embedded_cli
 
 C_SOURCES := $(wildcard src/*.c src/middle/*.c src/platform/*.c src/data/*.c)
 C_SOURCES += $(addprefix $(GD32_PERIPH)/Source/gd32f10x_,adc.c dma.c exti.c fmc.c \
              gpio.c misc.c pmu.c rcu.c spi.c timer.c)
+USB_SOURCES := $(addprefix $(USBD)/device/Source/,usbd_core.c usbd_enum.c usbd_transc.c)
+USB_SOURCES += $(USBD)/usbd/Source/usbd_lld_core.c $(USBD)/usbd/Source/usbd_lld_int.c
+USB_SOURCES += $(CDC)/Source/cdc_acm_core.c
+C_SOURCES += $(USB_SOURCES)
 ASM_SOURCES := $(wildcard src/platform/*.s)
 OBJECTS := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o) $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o)
 OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DGD32F10X_MD -Iinc -Ilibs/CMSIS -I$(CMSIS_DEVICE)/Include -I$(GD32_PERIPH)/Include
+USB_INCLUDES := -I$(CLI) -I$(USBD)/device/Include -I$(USBD)/usbd/Include -I$(CDC)/Include
+CPPFLAGS += $(USB_INCLUDES)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra --specs=nano.specs -ffreestanding -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map
@@ -46,6 +55,10 @@ test: | $(BUILD_DIR)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_meter.c \
 	    src/measurements.c src/calibration.c -o $(BUILD_DIR)/test_meter.exe
 	$(BUILD_DIR)/test_meter.exe
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc -Itests/usb $(USB_INCLUDES) \
+	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
+	    src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe
+	$(BUILD_DIR)/test_cli.exe
 
 $(TARGET).bin: $(TARGET).elf
 	$(OBJCOPY) -O binary "$<" "$@"
