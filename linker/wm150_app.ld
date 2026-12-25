@@ -9,13 +9,20 @@ MEMORY
 }
 
 __stack_top = ORIGIN(RAM) + LENGTH(RAM);
-__stack_limit = __stack_top - 1K;
+__stack_limit = __stack_top - 2K;
 
 SECTIONS
 {
     .isr_vector ORIGIN(FLASH) :
     {
         KEEP(*(.isr_vector))
+    } > FLASH
+
+    /* The HID v4 loader expects these 16 bytes immediately after the vectors.
+       stamp_image.py fills the CRC in the ELF before the BIN is extracted. */
+    .wm_image :
+    {
+        KEEP(*(.wm_image))
     } > FLASH
 
     .text :
@@ -45,6 +52,7 @@ SECTIONS
         __data_end = .;
     } > RAM AT > FLASH
     __data_load = LOADADDR(.data);
+    __image_length = __data_load + SIZEOF(.data) - ORIGIN(FLASH);
 
     .bss (NOLOAD) : ALIGN(4)
     {
@@ -53,12 +61,15 @@ SECTIONS
         *(COMMON)
         . = ALIGN(4);
         __bss_end = .;
+        /* libnosys _sbrk is pulled in by newlib-nano's snprintf. */
+        PROVIDE(end = ALIGN(8));
     } > RAM AT > RAM
 }
 
 ASSERT(ADDR(.isr_vector) == 0x08009000, "Unexpected application vector address")
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == (16 + 49) * 4, "Unexpected GD32F10X_MD vector table size")
+ASSERT(ADDR(.wm_image) == ORIGIN(FLASH) + 0x104 && SIZEOF(.wm_image) == 16, "Invalid WM150 image header")
 ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == 0x08017400, "Unexpected application flash limit")
 ASSERT((__stack_top & 7) == 0, "Initial stack must be 8-byte aligned")
-ASSERT(__bss_end <= __stack_limit, "Static data overlaps the 1 KiB stack reserve")
+ASSERT(__bss_end <= __stack_limit, "Static data overlaps the 2 KiB stack reserve")

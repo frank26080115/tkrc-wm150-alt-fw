@@ -2,6 +2,9 @@ CROSS_COMPILE ?= arm-none-eabi-
 
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
+HOST_CC ?= clang
+PYTHON ?= python
+STAMP_IMAGE := bootloader/py_tool/stamp_image.py
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/wm150
@@ -18,9 +21,10 @@ OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DGD32F10X_MD -Iinc -Ilibs/CMSIS -I$(CMSIS_DEVICE)/Include -I$(GD32_PERIPH)/Include
-CFLAGS := -std=c11 -Os -g3 -Wall -Wextra -ffreestanding -ffunction-sections -fdata-sections
-LDFLAGS := -nostartfiles --specs=nosys.specs -T$(LINKER_SCRIPT)
+CFLAGS := -std=c11 -Os -g3 -Wall -Wextra --specs=nano.specs -ffreestanding -ffunction-sections -fdata-sections
+LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map
+LDLIBS := -lm
 
 ifeq ($(OS),Windows_NT)
 make_directory = powershell.exe -NoProfile -NonInteractive -Command "[void][IO.Directory]::CreateDirectory('$@')"
@@ -28,17 +32,27 @@ else
 make_directory = mkdir -p "$@"
 endif
 
-.PHONY: all
+.PHONY: all size test
 .DELETE_ON_ERROR:
 .SECONDEXPANSION:
 
-all: $(TARGET).bin
+all: size
+
+# Count every byte in the stamped image against the HID application slot.
+size: $(TARGET).bin
+	@$(PYTHON) -B -c "from pathlib import Path; from bootloader.py_tool.fw_update import APP_BASE, APP_END; used = Path('$<').stat().st_size; total = APP_END - APP_BASE; print(f'Application flash   {used:,} of {total:,} bytes used   {total-used:,} bytes free ({(total-used)/1024:.2f} KiB)')"
+
+test: | $(BUILD_DIR)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_meter.c \
+	    src/measurements.c src/calibration.c -o $(BUILD_DIR)/test_meter.exe
+	$(BUILD_DIR)/test_meter.exe
 
 $(TARGET).bin: $(TARGET).elf
 	$(OBJCOPY) -O binary "$<" "$@"
 
-$(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile
-	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJECTS) -o "$@"
+$(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py_tool/fw_update.py
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o "$@"
+	$(PYTHON) -B "$(STAMP_IMAGE)" "$(OBJCOPY)" "$@"
 
 $(BUILD_DIR)/%.o: %.c Makefile | $$(@D)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"
@@ -46,7 +60,7 @@ $(BUILD_DIR)/%.o: %.c Makefile | $$(@D)
 $(BUILD_DIR)/%.o: %.s Makefile | $$(@D)
 	$(CC) $(ARCH_FLAGS) -g3 -c "$<" -o "$@"
 
-$(OBJECT_DIRS):
+$(BUILD_DIR) $(OBJECT_DIRS):
 	$(make_directory)
 
 -include $(C_SOURCES:%.c=$(BUILD_DIR)/%.d)

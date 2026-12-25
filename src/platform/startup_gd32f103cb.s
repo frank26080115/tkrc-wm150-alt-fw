@@ -127,4 +127,12 @@ __vector_table:
     vector EXMC_IRQHandler
 .size __vector_table, . - __vector_table
 
+/* Read-only application identity for HID v4. The linker supplies the load
+ * length and the build fills the final word with the image CRC32. */
+.section .wm_image, "a", %progbits
+.balign 4
+    .ascii "WMF1W150"
+    .word __image_length
+    .word 0
+
 .section .note.GNU-stack, "", %progbits

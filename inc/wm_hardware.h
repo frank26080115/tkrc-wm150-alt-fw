@@ -3,11 +3,19 @@
 
 /* Board pin assignments, peripheral mappings, and persistent flash addresses. */
 
+/* gd32f10x.h declares its own bool typedef. Keep C's <stdbool.h> macro
+ * intact for callers regardless of their header order.
+ */
+#pragma push_macro("bool")
+#undef bool
 #include "gd32f10x_adc.h"
 #include "gd32f10x_dma.h"
 #include "gd32f10x_gpio.h"
 #include "gd32f10x_spi.h"
 #include "gd32f10x_timer.h"
+#pragma pop_macro("bool")
+
+#include "wm_consts.h"
 
 /* GD32F103CBT6. Mappings are from the manufacturer update at 0x08009000.
  * Peripheral and channel names use GigaDevice numbering.
@@ -23,7 +31,15 @@
 #define WM_ADC_DMA_IRQ                    DMA0_Channel0_IRQn
 #define WM_ADC_SAMPLE_TIME                ADC_SAMPLETIME_239POINT5
 #define WM_ADC_SCAN_LENGTH                5U
-#define WM_ADC_DMA_FRAME_COUNT            64U
+#define WM_ADC_DMA_FRAME_COUNT            WM_ADC_WINDOW
+
+#define WM_AUX_SENSE_PIN                  GPIO_PIN_3
+#define WM_AUX_SENSE_ADC_CHANNEL          ADC_CHANNEL_3
+#define WM_AUX_SENSE_ADC_RANK             1U
+
+#define WM_UNKNOWN_SENSE_PIN              GPIO_PIN_7
+#define WM_UNKNOWN_SENSE_ADC_CHANNEL      ADC_CHANNEL_7
+#define WM_UNKNOWN_SENSE_ADC_RANK         4U
 
 #define WM_VOLTAGE_SENSE_PORT             GPIOA
 #define WM_VOLTAGE_SENSE_PIN              GPIO_PIN_4
@@ -41,7 +57,7 @@
 #define WM_PULSE_CONTROL_ADC_RANK         5U
 
 /* RGB565 LCD. PB14 is configured as SPI1 MISO input. Panel wiring is unverified.
- * The display routines poll SPI1. Firmware also initializes a TX DMA channel.
+ * The stock image reserves a TX DMA channel but the display routines poll SPI1.
  */
 #define WM_LCD_WIDTH                      320U
 #define WM_LCD_HEIGHT                     240U
@@ -50,6 +66,7 @@
 #define WM_LCD_SPI_FRAME_SIZE             SPI_FRAMESIZE_16BIT
 #define WM_LCD_SPI_PORT                   GPIOB
 #define WM_LCD_SPI_SCK_PIN                GPIO_PIN_13
+#define WM_LCD_SPI_MISO_PIN               GPIO_PIN_14
 #define WM_LCD_SPI_MOSI_PIN               GPIO_PIN_15
 #define WM_LCD_CS_PORT                    GPIOB
 #define WM_LCD_CS_PIN                     GPIO_PIN_12  /* Active low. */
@@ -59,6 +76,14 @@
 #define WM_LCD_SPI_DMA_CHANNEL            DMA_CH4
 #define WM_LCD_SPI_DMA_IRQ                DMA0_Channel4_IRQn
 
+/* Observed during startup. The external functions of these pins are unknown. */
+#define WM_SPLASH_OUTPUT_PORT             GPIOA
+#define WM_SPLASH_OUTPUT_PIN              GPIO_PIN_15  /* High until splash is drawn. */
+#define WM_STARTUP_OUTPUT_PORT            GPIOA
+#define WM_STARTUP_OUTPUT_PIN             GPIO_PIN_9   /* Configured before PWM starts. */
+#define WM_BOARD_INPUT_PORT               GPIOB
+#define WM_BOARD_INPUT_PIN                GPIO_PIN_4   /* Floating input. */
+
 /* Servo-style PWM. TIMER0 runs at 1 MHz with a 72 MHz timer clock. */
 #define WM_PULSE_OUTPUT_PORT              GPIOA
 #define WM_PULSE_OUTPUT_PIN               GPIO_PIN_8
@@ -66,10 +91,10 @@
 #define WM_PULSE_OUTPUT_CHANNEL           TIMER_CH_0
 #define WM_PULSE_OUTPUT_PRESCALER         71U
 #define WM_PULSE_OUTPUT_AUTO_RELOAD       19999U
-#define WM_PULSE_OUTPUT_INITIAL_US        1000U
+#define WM_PULSE_OUTPUT_INITIAL_US        WM_PULSE_MIN_US
 
-/* TIMER2 CH1 toggles the alert GPIO in software. CH2 sequences tones and
- * CH3 dispatches periodic tasks. These are compare interrupts.
+/* TIMER2 CH1 toggles the alert GPIO in software and CH2 sequences tones.
+ * The stock CH3 callback table appears empty. Measurements run on SysTick.
  */
 #define WM_ALERT_OUTPUT_PORT              GPIOB
 #define WM_ALERT_OUTPUT_PIN               GPIO_PIN_11
@@ -81,9 +106,14 @@
 #define WM_ALERT_SEQUENCE_CHANNEL         TIMER_CH_2
 #define WM_PERIODIC_TASK_CHANNEL          TIMER_CH_3
 
-/* Internal flash addresses used by the manufacturer firmware. */
+/* Internal flash geometry, persistent records and calibration ID words. */
+#define WM_FLASH_PAGE_SIZE               1024U
 #define WM_APPLICATION_FLASH_ADDRESS     0x08009000UL
 #define WM_CALIBRATION_FLASH_ADDRESS     0x08003400UL
 #define WM_SETTINGS_FLASH_ADDRESS        0x0801F800UL
+#define WM_CALIBRATION_ID_ADDRESS        0x1FFFF7ACUL
+
+_Static_assert(WM_CALIBRATION_FLASH_ADDRESS % WM_FLASH_PAGE_SIZE == 0, "Calibration page");
+_Static_assert(WM_SETTINGS_FLASH_ADDRESS % WM_FLASH_PAGE_SIZE == 0, "Settings page");
 
 #endif /* WM_HARDWARE_H */
