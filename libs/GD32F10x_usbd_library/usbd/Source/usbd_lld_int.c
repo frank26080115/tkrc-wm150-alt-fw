@@ -51,7 +51,6 @@ void usbd_int_hpst(void)
     usb_dev *udev = usbd_core.dev;
     __IO uint16_t int_status = (uint16_t)USBD_INTF;
     uint8_t ep_num = (uint8_t)(int_status & INTF_EPNUM);
-    uint32_t epcs = USBD_EPxCS(ep_num);
 
     /* wait till interrupts are not pending */
     while((int_status & (uint16_t)INTF_STIF) && USBD_EP_DBL_BUF_GET(ep_num)) {
@@ -140,7 +139,6 @@ void usbd_int_hpst(void)
         /* update interrupt status and enpoint status */
         int_status = (uint16_t)USBD_INTF;
         ep_num = (uint8_t)(int_status & INTF_EPNUM);
-        epcs = USBD_EPxCS(ep_num);
     }
 }
 
@@ -198,9 +196,17 @@ void usbd_isr(void)
                     } else {
                         usb_transc *transc = &udev->transc_out[ep_num];
 
-                        uint16_t count = udev->drv_handler->ep_read(transc->xfer_buf, ep_num, (uint8_t)EP_BUF_SNG);
-
-                        transc->xfer_buf += count;
+                        /* EP0 also receives zero-length status packets. Check
+                         * the actual packet size before copying a short request. */
+                        uint16_t count = (uint16_t)(btable_ep[ep_num].rx_count & EPRCNT_CNT);
+                        if((uint32_t)transc->xfer_count + count > transc->xfer_len) {
+                            usbd_ep_stall(udev, ep_num);
+                            continue;
+                        }
+                        if(count != 0U) {
+                            udev->drv_handler->ep_read(transc->xfer_buf, ep_num, (uint8_t)EP_BUF_SNG);
+                            transc->xfer_buf += count;
+                        }
                         transc->xfer_count += count;
 
                         if((transc->xfer_count >= transc->xfer_len) || (count < transc->max_len)) {

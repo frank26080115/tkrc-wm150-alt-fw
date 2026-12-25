@@ -91,6 +91,9 @@ static uint8_t *(*std_desc_get[])(usb_dev *udev, uint8_t index, uint16_t *len) =
 */
 usb_reqsta usbd_standard_request(usb_dev *udev, usb_req *req)
 {
+    if(req->bRequest >= sizeof(_std_dev_req) / sizeof(_std_dev_req[0])) {
+        return REQ_NOTSUPP;
+    }
     /* call device request handle function */
     return (*_std_dev_req[req->bRequest])(udev, req);
 }
@@ -212,7 +215,7 @@ static uint8_t *_usb_str_desc_get(usb_dev *udev, uint8_t index, uint16_t *len)
 {
     uint8_t *desc = udev->desc->strings[index];
 
-    *len = desc[0];
+    *len = (desc != NULL) ? desc[0] : 0U;
 
     return desc;
 }
@@ -267,7 +270,7 @@ static usb_reqsta _usb_std_getstatus(usb_dev *udev, usb_req *req)
 
     /* handle endpoint get status request */
     case USB_RECPTYPE_EP:
-        if((uint8_t)USBD_CONFIGURED == udev->cur_status) {
+        if(((uint8_t)USBD_CONFIGURED == udev->cur_status) && (EP_ID(recp) < EP_COUNT)) {
             if(0x80U == (recp & 0x80U)) {
                 status[0] = udev->transc_in[EP_ID(recp)].ep_stall;
             } else {
@@ -452,9 +455,6 @@ static usb_reqsta _usb_std_getdescriptor(usb_dev *udev, usb_req *req)
         switch(desc_type) {
         case USB_DESCTYPE_DEV:
             transc->xfer_buf = std_desc_get[desc_type - 1U](udev, desc_index, &transc->xfer_len);
-            if(64U == req->wLength) {
-                transc->xfer_len = 8U;
-            }
             break;
 
         case USB_DESCTYPE_CONFIG:

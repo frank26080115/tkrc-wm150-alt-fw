@@ -49,7 +49,7 @@ usb_desc_dev cdc_dev_desc = {
     },
     .bcdUSB                = 0x0200U,
     .bDeviceClass          = USB_CLASS_CDC,
-    .bDeviceSubClass       = 0x00U,
+    .bDeviceSubClass       = USB_CDC_SUBCLASS_ACM, /* Match Windows Usbser.sys. */
     .bDeviceProtocol       = 0x00U,
     .bMaxPacketSize0       = USBD_EP0_MAX_SIZE,
     .idVendor              = USBD_VID,
@@ -236,7 +236,7 @@ static usb_desc_str serial_string = {
 };
 
 /* USB string descriptor set */
-uint8_t *usbd_cdc_strings[] = {
+uint8_t *usbd_cdc_strings[STR_IDX_MAX] = {
     [STR_IDX_LANGID]  = (uint8_t *)&usbd_language_id_desc,
     [STR_IDX_MFC]     = (uint8_t *)&manufacturer_string,
     [STR_IDX_PRODUCT] = (uint8_t *)&product_string,
@@ -331,6 +331,7 @@ uint8_t cdc_acm_check_ready(usb_dev *udev)
 static uint8_t cdc_acm_init(usb_dev *udev, uint8_t config_index)
 {
     static usb_cdc_handler cdc_handler;
+    (void)config_index;
 
 #ifndef USBD_DOUBLE_BUFFER_ENABLE
     /* initialize the data endpoints */
@@ -375,6 +376,7 @@ static uint8_t cdc_acm_init(usb_dev *udev, uint8_t config_index)
 */
 static uint8_t cdc_acm_deinit(usb_dev *udev, uint8_t config_index)
 {
+    (void)config_index;
     /* deinitialize the data endpoints */
     usbd_ep_deinit(udev, CDC_IN_EP);
     usbd_ep_deinit(udev, CDC_OUT_EP);
@@ -418,7 +420,7 @@ static void cdc_acm_data_in(usb_dev *udev, uint8_t ep_num)
     usb_cdc_handler *cdc = (usb_cdc_handler *)udev->class_data[CDC_COM_INTERFACE];
 
     if(transc->xfer_count == transc->max_len) {
-        usbd_ep_send(udev, EP_ID(ep_num), NULL, 0U);
+        usbd_ep_send(udev, EP_ID(ep_num), cdc->data, 0U);
     } else {
         cdc->packet_sent = 1U;
         cdc->pre_packet_send = 1U;

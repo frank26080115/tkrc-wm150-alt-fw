@@ -41,7 +41,7 @@ OF SUCH DAMAGE.
 usbd_ep_ram btable_ep[EP_COUNT]__attribute__((at(USBD_RAM + 2U * (BTABLE_OFFSET & 0xFFF8U))));
 #elif defined (__ICCARM__)     /* IAR Compiler */
 __no_init usbd_ep_ram btable_ep[EP_COUNT] @(USBD_RAM + 2U * (BTABLE_OFFSET & 0xFFF8U));
-#elif defined (__GNUC__)       /* GNU GCC Compiler  */
+#elif defined (__GNUC__) || defined (__clang__)
 usbd_ep_ram *btable_ep = (usbd_ep_ram *)(USBD_RAM + 2U * (BTABLE_OFFSET & 0xFFF8U));
 #endif
 
@@ -234,6 +234,9 @@ static void usbd_ep_reset(usb_dev *udev)
     /* set device address as default address 0 */
     USBD_DADDR = DADDR_USBEN;
 
+    udev->config = 0U;
+    udev->dev_addr = 0U;
+    udev->control.ctl_state = USBD_CTL_IDLE;
     udev->cur_status = (uint8_t)USBD_DEFAULT;
 }
 
@@ -495,11 +498,15 @@ static void usbd_ep_data_write(uint8_t *user_fifo, uint8_t ep_num, uint16_t byte
 {
     if(0U != bytes) {
         uint32_t n;
-        uint32_t *write_addr = (uint32_t *)(btable_ep[ep_num].tx_addr * 2U + USBD_RAM);
+        volatile uint32_t *write_addr = (uint32_t *)(btable_ep[ep_num].tx_addr * 2U + USBD_RAM);
 
-        for(n = 0U; n < (bytes + 1U) / 2U; n++) {
-            *write_addr++ = *((uint16_t *)user_fifo);
-            user_fifo += 2U;
+        /* Packet RAM holds two bytes per word. CDC buffers may be unaligned
+         * and line coding is exactly seven bytes. */
+        for(n = 0U; n + 1U < bytes; n += 2U) {
+            *write_addr++ = user_fifo[n] | ((uint32_t)user_fifo[n + 1U] << 8);
+        }
+        if(n < bytes) {
+            *write_addr = user_fifo[n];
         }
     }
 
@@ -645,7 +652,7 @@ static void usbd_ep_dbl_data_write(uint8_t *user_fifo, uint8_t ep_num, uint16_t 
 static uint16_t usbd_ep_data_read(uint8_t *user_fifo, uint8_t ep_num, uint8_t buf_kind)
 {
     uint16_t n = 0U, bytes = 0U;
-    uint32_t *read_addr = NULL;
+    volatile uint32_t *read_addr = NULL;
 
     if((uint8_t)EP_BUF_SNG == buf_kind) {
         bytes = (uint16_t)(btable_ep[ep_num].rx_count & EPRCNT_CNT);
@@ -665,9 +672,13 @@ static uint16_t usbd_ep_data_read(uint8_t *user_fifo, uint8_t ep_num, uint8_t bu
         return 0U;
     }
 
-    for(n = 0U; n < (bytes + 1U) / 2U; n++) {
-        *((uint16_t *)user_fifo) = (uint16_t) * read_addr++;
-        user_fifo += 2U;
+    for(n = 0U; n + 1U < bytes; n += 2U) {
+        uint32_t word = *read_addr++;
+        user_fifo[n] = (uint8_t)word;
+        user_fifo[n + 1U] = (uint8_t)(word >> 8);
+    }
+    if(n < bytes) {
+        user_fifo[n] = (uint8_t)*read_addr;
     }
 
     return bytes;
@@ -735,7 +746,7 @@ static void usbd_resume(usb_dev *udev)
     }
 #endif /* LPM_ENABLED */
 
-    if(1U == usbd_core.dev->pm.remote_wakeup) {
+    if(1U == udev->pm.remote_wakeup) {
         /* make USB resume */
         USBD_CTL |= CTL_RSREQ;
     }

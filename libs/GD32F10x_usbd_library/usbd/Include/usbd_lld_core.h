@@ -65,7 +65,7 @@ extern struct _usb_handler usbd_drv_handler;
 extern usbd_ep_ram btable_ep[EP_COUNT];
 #elif defined (__ICCARM__)     /* IAR Compiler */
 extern __no_init usbd_ep_ram btable_ep[EP_COUNT];
-#elif defined (__GNUC__)       /* GNU GCC Compiler  */
+#elif defined (__GNUC__) || defined (__clang__)
 extern usbd_ep_ram *btable_ep;
 #endif
 
