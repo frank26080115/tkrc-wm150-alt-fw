@@ -1,0 +1,4 @@
+# Firmware build artifacts
+/build/
+*.o
+*.bin
