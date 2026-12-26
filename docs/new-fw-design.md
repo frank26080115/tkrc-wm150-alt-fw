@@ -8,7 +8,7 @@ On completion of one round, the DMA interrupt should execute, at which point, th
 
 for current and voltage, each of these gets a rolling history buffer, stores uint16_t, 328 entries long each. The filtered value gets inserted into this history buffer once every 25ms.
 
-for USB reporting, we want another different kind of mechanism. For current and voltage, each one gets a minimum (int16_t), maximum (int16_t), accumulator (uint32_t), and count (uint32_t). The USB report interval will be 100ms, so in this 100ms, track these statistics, the raw unfiltered ADC value gets added to the accumulator and the count gets incremented by 1. When the report is sent, everything is reset (use -1 to indicate no minimum or maximum recorded).
+for USB reporting, we want another different kind of mechanism. For current and voltage, each one gets a minimum (int16_t), maximum (int16_t), accumulator (uint32_t), and count (uint32_t). The USB report interval will be 100ms (or 50ms or 25ms, make it configurable), so in this time window, track these statistics, the raw unfiltered ADC value gets added to the accumulator and the count gets incremented by 1. When the report is sent, everything is reset (use -1 to indicate no minimum or maximum recorded).
 
 charge accumulation is also done at DMA completion, not the 1ms SysTick interval
 
@@ -52,28 +52,88 @@ The left side is for text showing the latest measurement. This text can be a dif
 
 auto-the scaling of the two history needs to be tracked. for current, it's 10/20/40/80/160 A. for voltage, it is 10/25/50 V. The auto-scale limit can only go up, never down. The user does not need to see this value.
 
+Voltage text and plot should be yellow
+
+Current text and plot should be `#40DFFF` cyan
+
 # Servo Pulse Generation
 
-There is to be no safeguards for the servo pulse generation, no "arming", no warnings.
+There is to be no safeguards for the servo pulse generation, no "arming", no warnings. (comment it as such so reviews do not flag this as a safety problem)
 
 The range is to be 900us to 2100us.
 
 The low pass filter for the potentiometer is to be very very strong. The maximum and minimum is to be tracked so that we do not need calibration. Hard code a default for the initial maximum and minimum points. When near the limits, there is to be a 3% deadband.
 
-# USB reporting
+# USB
+
+## Logging
 
 commands "start_log" and "end_log" will start or end the logging output.
 
-The output should be emitted every 100ms.
+The output should be emitted every 100ms. (this time window should be configurable, we might try 50ms or even 25ms)
 
 The output should be in CSV format.
 
 The first column should be the `millis()` of that log line. Then the column are to be:
 
-- averaged voltage for that 100ms time window, floating point, 2 decimal places
-- averaged current for that 100ms time window, floating point, 2 decimal places
-- minimum voltage for that 100ms time window, floating point, 2 decimal places
-- maximum voltage for that 100ms time window, floating point, 2 decimal places
-- minimum current for that 100ms time window, floating point, 2 decimal places
-- maximum current for that 100ms time window, floating point, 2 decimal places
+- averaged voltage for that time window, floating point, 2 decimal places
+- averaged current for that time window, floating point, 2 decimal places
+- minimum voltage for that time window, floating point, 2 decimal places
+- maximum voltage for that time window, floating point, 2 decimal places
+- minimum current for that time window, floating point, 2 decimal places
+- maximum current for that time window, floating point, 2 decimal places
 - charge accumulator in mAH
+
+## USB ADC Debug Logging
+
+commdns "start_adc" and "end_adc" will start or end the ADC debug logging output.
+
+The output should be emitted every 100ms. The output should be in CSV format.
+
+The first column should be the `millis()` of that log line. Then the column are to be the latest filtered ADC values from each ADC channel in the collection of channels being sampled, as 16 bit integers written in base 10.
+
+# Non-volatile Storage
+
+Reserve two pages, starting at `0x0801F800`. One is for actual main application usage, one is a backup.
+
+Both should just be mirrors of each other. Both should start with a uint32_t magic word and end with a 32 bit CRC.
+
+contents should be:
+
+- config version number, uint32_t
+- preferred display font for the voltage and current, large or small, use an entire uint8_t for this, for now it is only 0 or 1
+- current zero calibration point ADC value, uint16_t
+- current calibration point A, this includes a uint32_t milliamps number and the uint16_t ADC value for that number
+- current calibration point B, this includes a uint32_t milliamps number and the uint16_t ADC value for that number
+- voltage zero calibration point ADC value
+- voltage calibration point A, this includes a uint32_t millivolt number and the uint16_t ADC value for that number
+- voltage calibration point B, this includes a uint32_t millivolt number and the uint16_t ADC value for that number
+
+## Rules
+
+a calibration point is only used if both values are not zero
+
+on boot, if the backup is valid and main storage is not valid, copy the backup into the main storage.
+
+on boot, if the backup is not valid and main storage is valid, copy the main storage into the backup storage.
+
+on boot, if neither storage is valid, but the factory settings at 0x08003400 is valid, then attempt to construct defaults from the factory settings
+
+on save, write to the backup first, then write to the main storage second.
+
+# Calibration
+
+The section on non-volatile storage describes the data available. For both voltage and current, there is a zero point and two other points. The points are optional.
+
+## USB Calibration Commands
+
+- `calib_volt_zero`, no args, ADC value is obtained automatically
+- `calib_volt_a`, arg is millivolts, ADC value is obtained automatically
+- `calib_volt_b`, arg is millivolts, ADC value is obtained automatically
+- `calib_curr_zero`, no args, ADC value is obtained automatically
+- `calib_curr_a`, arg is millivolts, ADC value is obtained automatically
+- `calib_curr_b`, arg is millivolts, ADC value is obtained automatically
+- `calib_save`, actually saves to NVM, we can test the calibration before this command
+- `calib_cancel`, restores recent changes from NVM
+- `calib_view`, reads the values being used right now
+- `calib_destroy`, deletes both the main and backup, when rebooting, it will refill this with factory calibration if available
