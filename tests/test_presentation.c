@@ -116,13 +116,13 @@ void spi_transfer_word(uint16_t word)
     gpio_set = gpio_clear = 0;
 }
 
-void lcd_draw_text_5x10(int x, int y, const char *text, uint16_t foreground, uint16_t background)
+void lcd_draw_unscii(int x, int y, const char *text, uint16_t foreground, uint16_t background)
 {
     assert(!trace.version && !strcmp(text, firmware_version));
-    assert(x == 318 - 5 * (int)strlen(text) && y == 2);
+    assert(x == 318 - 8 * (int)strlen(text) && y == 2);
     assert(foreground == 0xFFFF && background == 0);
     assert(trace.clears ? trace.words <= 7 : trace.words == 7 + 320 * 240);
-    check_glyphs(&wm_font_5x10, text);
+    check_glyphs(&wm_unscii_8, text);
     trace.version = true;
 }
 

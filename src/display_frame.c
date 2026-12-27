@@ -7,7 +7,6 @@
 
 #include "display_frame.h"
 
-#include "data/lcd_assets.h"
 #include "display_text.h"
 
 #include <string.h>
@@ -17,6 +16,20 @@
 #define CYAN     0x46FFU
 #define MAGENTA  0xF81FU
 #define RED      0xF800U
+
+/* Precompute the four-bit coverage ramps in RGB565, rounded per channel. */
+#define LEVEL(c, a) (((c) * (a) + 7U) / 15U)
+#define SHADE(c, a) ((LEVEL((c) >> 11, a) << 11) | \
+                     (LEVEL(((c) >> 5) & 63U, a) << 5) | LEVEL((c) & 31U, a))
+#define RAMP(c) { SHADE(c,  0), SHADE(c,  1), SHADE(c,  2), SHADE(c,  3), \
+                  SHADE(c,  4), SHADE(c,  5), SHADE(c,  6), SHADE(c,  7), \
+                  SHADE(c,  8), SHADE(c,  9), SHADE(c, 10), SHADE(c, 11), \
+                  SHADE(c, 12), SHADE(c, 13), SHADE(c, 14), SHADE(c, 15) }
+
+static const uint16_t white[16] = RAMP(WHITE);
+static const uint16_t volts[16] = RAMP(YELLOW);
+static const uint16_t amps[16] = RAMP(CYAN);
+static const uint16_t watts[16] = RAMP(MAGENTA);
 
 _Static_assert(sizeof(display_column_t) == 2, "Plot storage budget");
 
@@ -32,8 +45,10 @@ static const uint32_t ranges[WM_CHANNEL_COUNT][5] = {
 static bool prepare_plots(display_frame_t *frame, const wm_runtime_snapshot_t *snapshot);
 static void project(display_column_t *columns, unsigned width, const wm_curve_t *curve,
                     uint32_t limit);
+static void position_reading(display_reading_t *label, bool large, bool current);
 static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
                       unsigned y, uint16_t *pixels);
+static void draw_reading(const display_fields_t *f, bool current, int row, uint16_t *pixels);
 static void draw_footer(const display_fields_t *f, unsigned y, uint16_t *pixels);
 static unsigned power_width(uint32_t mw);
 
@@ -49,6 +64,7 @@ bool display_prepare(display_frame_t *frame, const wm_runtime_snapshot_t *snapsh
         return false;
     }
     display_fields_t *f = &frame->fields;
+    bool layout_changed = f->large != snapshot->large;
     f->large = snapshot->large;
     f->revision = snapshot->meter.revision;
     wm_live_values_t values = wm_live_values(&snapshot->meter);
@@ -57,20 +73,26 @@ bool display_prepare(display_frame_t *frame, const wm_runtime_snapshot_t *snapsh
     {
         if (snapshot->meter.fresh)
         {
-            display_voltage(f->voltage, values.voltage_mv);
-            display_current(f->current, values.current_ma);
+            display_voltage(f->voltage.text, values.voltage_mv);
+            display_current(f->current.text, values.current_ma);
             display_power(f->power, values.power_mw);
         }
         else
         {
-            memcpy(f->voltage, "--.--V", sizeof "--.--V");
-            memcpy(f->current, "--.--A", sizeof "--.--A");
+            memcpy(f->voltage.text, "--.-V", sizeof "--.-V");
+            memcpy(f->current.text, "--.-A", sizeof "--.-A");
             memcpy(f->power, "--W", sizeof "--W");
         }
+        f->power_x = 60U - display_aa_width(&wm_roboto_16, f->power, strlen(f->power)) / 2U;
         display_capacity(f->capacity, snapshot->meter.charge_ma_us);
         display_time(f->elapsed, snapshot->elapsed_ms);
         f->fault = snapshot->pwm.fault;
         display_pulse(f->pulse, snapshot->pwm.width_us, f->fault);
+    }
+    if (latch_numbers || layout_changed)
+    {
+        position_reading(&f->voltage, f->large, false);
+        position_reading(&f->current, f->large, true);
     }
     return true;
 }
@@ -92,28 +114,32 @@ void display_meter_row(const display_frame_t *frame, const display_rect_t *rect,
     else if (y < 225)
     {
         pixels[120] = WHITE;
-        if (rect->x < 120 && y >= 205 && y < 221)
+        if (rect->x < 120 && y >= 207 && y < 219)
         {
-            unsigned x = 60U - 4U * strlen(f->power);
-            display_text_row(pixels + x, 120U - x, y - 205, f->power, &wm_font_8x16, 1, MAGENTA);
+            display_aa_row(pixels, 120, f->power_x, (int)y - 219, &wm_roboto_16,
+                           f->power, strlen(f->power), watts);
         }
         for (unsigned x = 121; x <= 120U + f->bar; ++x)
         {
             pixels[x] = MAGENTA;
         }
     }
-    else if (y >= 228 && y < 238)
+    else if (y >= 229 && y < 237)
     {
-        draw_footer(f, y - 228, pixels);
+        draw_footer(f, y - 229, pixels);
     }
 }
 
 void display_fast_row(unsigned y, uint16_t pixels[DISPLAY_WIDTH])
 {
     memset(pixels, 0, DISPLAY_WIDTH * sizeof(*pixels));
-    if (y >= 104 && y < 136)
+    static const char label[] = "PC STREAM MODE";
+    if (y >= 114 && y < 126)
     {
-        display_text_row(pixels + 48, 224, y - 104, "PC STREAM MODE", &wm_font_8x16, 2, WHITE);
+        unsigned n = sizeof label - 1U;
+        unsigned width = display_aa_width(&wm_roboto_16, label, n);
+        display_aa_row(pixels, DISPLAY_WIDTH, (DISPLAY_WIDTH - width) / 2U, (int)y - 126,
+                       &wm_roboto_16, label, n, white);
     }
 }
 
@@ -199,6 +225,36 @@ static void project(display_column_t *columns, unsigned width, const wm_curve_t 
 // Text, plot bands and bar
 // -----------------------------------------------------------------------------
 
+static void position_reading(display_reading_t *label, bool large, bool current)
+{
+    /* Measure once per numeric update. Roboto 16's A extends one pixel
+     * past its advance, so shift that label one pixel left. */
+    unsigned divider = display_divider(large);
+    unsigned right = divider - (large ? 7U : 4U) - (current ? 1U : 0U);
+    unsigned length = strlen(label->text);
+    if (!large)
+    {
+        unsigned width = display_aa_width(&wm_roboto_16, label->text, length);
+        if (width <= right - 4U)
+        {
+            label->x = right - width;
+            label->count = length;
+            label->unit_count = 0;
+            return;
+        }
+    }
+
+    /* Large readings center independently of the unit. Extreme calibration
+     * gains can overflow a small label. Keep those units below the number. */
+    const wm_aa_font_t *font = large ? &wm_roboto_64 : &wm_roboto_16;
+    label->count = strspn(label->text, "0123456789.-");
+    unsigned width = display_aa_width(font, label->text, label->count);
+    label->x = large ? divider / 2U - width / 2U : divider - 4U - width;
+    label->unit_count = length - label->count;
+    label->unit_x = right - display_aa_width(&wm_roboto_16, label->text + label->count,
+                                             label->unit_count);
+}
+
 static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
                       unsigned y, uint16_t *pixels)
 {
@@ -206,15 +262,11 @@ static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
     wm_channel_t ch = y < 100 ? WM_VOLTAGE : WM_CURRENT;
     unsigned row = y < 100 ? y : y - 101U;
     unsigned d = display_divider(f->large);
-    unsigned scale = f->large ? 4U : 1U;
-    unsigned top = 50U - 8U * scale;
     uint16_t color = ch == WM_VOLTAGE ? YELLOW : CYAN;
     pixels[d] = WHITE;
-    if (rect->x < d && row >= top && row < top + 16U * scale)
+    if (rect->x < d)
     {
-        const char *text = ch == WM_VOLTAGE ? f->voltage : f->current;
-        unsigned x = d - 4U - strlen(text) * 8U * scale;
-        display_text_row(pixels + x, d - x, row - top, text, &wm_font_8x16, scale, color);
+        draw_reading(f, ch == WM_CURRENT, row, pixels);
     }
     if (rect->x + rect->width > d + 1U)
     {
@@ -229,14 +281,32 @@ static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
     }
 }
 
+static void draw_reading(const display_fields_t *f, bool current, int row, uint16_t *pixels)
+{
+    const display_reading_t *label = current ? &f->current : &f->voltage;
+    const uint16_t *shades = current ? amps : volts;
+    unsigned divider = display_divider(f->large);
+    if (f->large ? (row >= 26 && row < 74) : (row >= 44 && row < 56))
+    {
+        const wm_aa_font_t *font = f->large ? &wm_roboto_64 : &wm_roboto_16;
+        display_aa_row(pixels, divider, label->x, row - (f->large ? 73 : 56),
+                       font, label->text, label->count, shades);
+    }
+    else if (label->unit_count)
+    {
+        display_aa_row(pixels, divider, label->unit_x, row - (f->large ? 18 : 72),
+                       &wm_roboto_16, label->text + label->count, label->unit_count, shades);
+    }
+}
+
 static void draw_footer(const display_fields_t *f, unsigned y, uint16_t *pixels)
 {
-    unsigned time_x = (DISPLAY_WIDTH - 5U * strlen(f->elapsed)) / 2U;
-    unsigned pulse_x = DISPLAY_WIDTH - 5U * strlen(f->pulse);
-    display_text_row(pixels, 75, y, f->capacity, &wm_font_5x10, 1, WHITE);
-    display_text_row(pixels + time_x, 55, y, f->elapsed, &wm_font_5x10, 1, WHITE);
+    unsigned time_x = (DISPLAY_WIDTH - 8U * strlen(f->elapsed)) / 2U;
+    unsigned pulse_x = DISPLAY_WIDTH - 2U - 8U * strlen(f->pulse);
+    display_text_row(pixels + 2, 104, y, f->capacity, &wm_unscii_8, 1, WHITE);
+    display_text_row(pixels + time_x, 80, y, f->elapsed, &wm_unscii_8, 1, WHITE);
     display_text_row(pixels + pulse_x, DISPLAY_WIDTH - pulse_x, y, f->pulse,
-                     &wm_font_5x10, 1, f->fault ? RED : WHITE);
+                     &wm_unscii_8, 1, f->fault ? RED : WHITE);
 }
 
 unsigned display_divider(bool large)

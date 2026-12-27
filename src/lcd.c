@@ -89,8 +89,8 @@ void lcd_draw_splash(const wm_splash_asset_t *images, size_t count)
         lcd_clear(0);
     }
 
-    int x = (int)WM_LCD_WIDTH - 2 - (int)strlen(firmware_version) * wm_font_5x10.width;
-    lcd_draw_text_5x10(x, 2, firmware_version, 0xFFFF, 0);
+    int x = (int)WM_LCD_WIDTH - 2 - (int)strlen(firmware_version) * wm_unscii_8.width;
+    lcd_draw_unscii(x, 2, firmware_version, 0xFFFF, 0);
 }
 
 static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH])

@@ -10,12 +10,68 @@
 
 #include <string.h>
 
-static void reading(char *out, uint32_t milli, char unit);
+static const wm_aa_glyph_t *find_glyph(const wm_aa_font_t *font, char code);
+static char *decimal(char *out, uint32_t tenths);
 static uint32_t rounded(uint32_t value, uint32_t divisor);
 static char *digits(char *out, uint64_t value, unsigned minimum);
 
 // -----------------------------------------------------------------------------
-// Bitmap rows
+// Proportional four-bit coverage on a black background
+// -----------------------------------------------------------------------------
+
+void display_aa_row(uint16_t *pixels, unsigned width, int x, int row,
+                    const wm_aa_font_t *font, const char *text, unsigned count,
+                    const uint16_t shades[16])
+{
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const wm_aa_glyph_t *g = find_glyph(font, text[i]);
+        if (!g)
+        {
+            continue;
+        }
+        unsigned y = row - g->top;
+        if (y < g->height)
+        {
+            const uint8_t *mask = font->pixels + g->offset;
+            unsigned p = y * g->width;
+            int left = x + g->left;
+            for (int col = 0; col < g->width; ++col, ++p)
+            {
+                /* Odd-width glyphs can start a row in the low nibble. */
+                uint8_t alpha = (p & 1U) ? mask[p / 2] & 15U : mask[p / 2] >> 4;
+                if (alpha && (unsigned)(left + col) < width)
+                {
+                    pixels[left + col] = shades[alpha];
+                }
+            }
+        }
+        x += g->advance;
+    }
+}
+
+unsigned display_aa_width(const wm_aa_font_t *font, const char *text, unsigned count)
+{
+    unsigned width = 0;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const wm_aa_glyph_t *g = find_glyph(font, text[i]);
+        if (g)
+        {
+            width += g->advance;
+        }
+    }
+    return width;
+}
+
+static const wm_aa_glyph_t *find_glyph(const wm_aa_font_t *font, char code)
+{
+    const char *p = strchr(font->codes, code);
+    return p && code ? &font->glyphs[p - font->codes] : NULL;
+}
+
+// -----------------------------------------------------------------------------
+// Fixed-width bitmap rows
 // -----------------------------------------------------------------------------
 
 void display_text_row(uint16_t *pixels, unsigned width, unsigned row, const char *text,
@@ -59,19 +115,59 @@ const uint8_t *display_glyph(const wm_bitmap_font_t *font, uint8_t code)
 // Meter fields
 // -----------------------------------------------------------------------------
 
-void display_voltage(char out[7], uint32_t mv)
+void display_voltage(char out[8], uint32_t mv)
 {
-    reading(out, mv, 'V');
+    /* Even extreme calibration gains fit four digits and a decimal point.
+     * Round from the original sample again whenever the unit changes. */
+    uint32_t tenths = rounded(mv, 100U);
+    if (tenths < 10000U)
+    {
+        memcpy(decimal(out, tenths), "V", 2);
+    }
+    else if (rounded(mv, 100000U) < 10000U)
+    {
+        memcpy(decimal(out, rounded(mv, 100000U)), "kV", 3);
+    }
+    else
+    {
+        memcpy(decimal(out, rounded(mv, 100000000U)), "MV", 3);
+    }
 }
 
 void display_current(char out[7], uint32_t ma)
 {
-    reading(out, ma, 'A');
+    uint32_t tenths = rounded(ma, 100U);
+    uint32_t whole = rounded(ma, 1000U);
+    if (tenths < 1000U)
+    {
+        memcpy(decimal(out, tenths), "A", 2);
+    }
+    else if (whole < 100000U)
+    {
+        memcpy(digits(out, whole, 1), "A", 2);
+    }
+    else
+    {
+        memcpy(digits(out, rounded(ma, 1000000U), 1), "kA", 3);
+    }
 }
 
 void display_power(char out[6], uint32_t mw)
 {
-    reading(out, mw, 'W');
+    uint32_t tenths = rounded(mw, 100U);
+    uint32_t whole = rounded(mw, 1000U);
+    if (tenths < 1000U)
+    {
+        memcpy(decimal(out, tenths), "W", 2);
+    }
+    else if (whole < 10000U)
+    {
+        memcpy(digits(out, whole, 1), "W", 2);
+    }
+    else
+    {
+        memcpy(out, "OVRW", 5);
+    }
 }
 
 void display_capacity(char out[16], uint64_t ma_us)
@@ -107,42 +203,12 @@ void display_pulse(char out[8], uint16_t us, bool fault)
 // Integer formatting
 // -----------------------------------------------------------------------------
 
-static void reading(char *out, uint32_t milli, char unit)
+static char *decimal(char *out, uint32_t tenths)
 {
-    /* Choose precision after rounding directly from the original value.
-     * A carry can increase the number of digits required by the whole part. */
-    uint32_t hundredths = rounded(milli, 10U);
-    uint32_t tenths = rounded(milli, 100U);
-    uint32_t whole = rounded(milli, 1000U);
-    if (unit != 'W' && hundredths < 10000U)
-    {
-        out = digits(out, hundredths / 100U, 1);
-        *out++ = '.';
-        out = digits(out, hundredths % 100U, 2);
-    }
-    else if (tenths < (unit == 'W' ? 1000U : 10000U))
-    {
-        out = digits(out, tenths / 10U, 1);
-        *out++ = '.';
-        *out++ = '0' + tenths % 10U;
-    }
-    else if (unit == 'W' && whole >= 10000U)
-    {
-        memcpy(out, "OVRW", 5);
-        return;
-    }
-    else if (whole >= 100000U)
-    {
-        /* Even extreme calibration inputs must fit the six-cell field. */
-        out = digits(out, rounded(milli, 1000000U), 1);
-        *out++ = 'k';
-    }
-    else
-    {
-        out = digits(out, whole, 1);
-    }
-    *out++ = unit;
-    *out = '\0';
+    out = digits(out, tenths / 10U, 1);
+    *out++ = '.';
+    *out++ = '0' + tenths % 10U;
+    return out;
 }
 
 static uint32_t rounded(uint32_t value, uint32_t divisor)

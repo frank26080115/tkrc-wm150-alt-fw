@@ -1,5 +1,29 @@
 # LCD artwork and fonts
 
+## Meter fonts
+
+[The meter font tables](meter_fonts.c) contain the glyphs used by both
+layouts. The build uses these tables directly. Only regeneration requires
+LVGL source files, Pillow and fontTools.
+
+- Small readings, power and the centered `PC STREAM MODE` label use Roboto 16 from LVGL 6.1.2.
+- Large readings use Roboto Regular rasterized at 64 px. The digits are
+  centered independently of the Roboto 16 units in the upper right.
+- Both Roboto sizes store two 4-bit coverage values per byte. Each glyph
+  starts on a byte boundary. The renderer uses RGB565 color ramps on black.
+- The footer and splash version use UNSCII 8 repacked into 8 by 8 monochrome cells.
+
+To reproduce the tables, use the LVGL 6.1.2 tree from the sibling
+`b6neo-alt-firmware` repository. These versions used FreeType 2.13.3.
+
+```powershell
+python -m pip install Pillow==11.3.0 fonttools==4.61.1
+python tools/generate_meter_fonts.py ../b6neo-alt-firmware/libs/lvgl-6.1.2
+```
+
+See [font credits and licenses](meter-font-licenses.txt). The normal
+firmware build does not link LVGL.
+
 ## Boot splash collection
 
 The application builds from the generated C tables. To change the collection,
@@ -55,8 +79,10 @@ the C decoder in all four modes and decodes every linked record.
 
 ### Sizing with the five supplied PNGs
 
-All sizes are in bytes. Firmware figures use Arm GCC 10.3.1, `-Os` and
-the 92,160-byte application slot. Each column is a separate build.
+All sizes are in bytes. These earlier comparison builds predate the
+completed meter and Roboto fonts. Each used Arm GCC 10.3.1, `-Os` and
+the 92,160-byte application slot. See the [release record](../../docs/new-firmware-impl/04-streaming-and-release.md#release-record)
+for current flash and RAM usage.
 
 | Image or measurement | 320 × 240, mixed | 320 × 240, 8 | 320 × 240, 4 | 160 × 120, mixed | 160 × 120, 8 | 160 × 120, 4 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -107,19 +133,3 @@ One byte per run follows the palette. Runs can span rows.
 count before writing any rows. For 160 × 120 it repeats each pixel twice and
 outputs each row twice. The LCD always receives 320 × 240 pixels. An empty
 collection or invalid record gives a black background with the version.
-
-## Stock assets and fonts
-
-`lcd_assets.c` contains the stock splash, ammeter icon, and four single-byte
-fonts. The linker discards the unused stock splash. Pillow is only needed to
-regenerate the new splash collection.
-
-To regenerate the tables, place the original V1.16 update at
-`reverse-engineering/mfg-provided-fw-update.upg` and run
-`python tools/generate_lcd_assets.py` from the repository root.
-The generator verifies the input, converts both palettes to RGB565, and stores
-each font character code followed by its bitmap rows. The 7x14 font uses the
-8x16 exclamation mark cropped to fit the stock startup warning. The 5x10
-table adds `v` and `.` for the version, `h` and `u` for the footer units,
-and the letters and space in `PWM OFF`. The meter scales the 8x16 glyphs
-at draw time for the large layout and the PC streaming screen.

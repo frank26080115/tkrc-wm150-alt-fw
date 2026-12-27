@@ -69,7 +69,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 The [splash-screen specification](fw-design-splash-screen.md) defines the presentation and default compression. The source artwork in `art/splash/` currently comprises `splash_1.png` through `splash_5.png`, each 320 × 240. See the [generation commands and measured sizes](../src/data/readme.md) for all four storage modes.
 
 1. Take the least significant bit of **each of the five raw conversions in the first full scan**. Assign PA3, PA4, PA6, PA7 and PB0 to seed bits 0 through 4 respectively. Seed the global pseudorandom generator once, then select one image from the compiled collection. There are only 32 possible seeds and repeats are expected. Handle seed zero. For a single image use index 0. For an empty collection fall back to black with the version.
-2. Render the selected 320 × 240 image, generally on a black background. Then draw the application version from `src/version.c` in white at the top right using the smallest 5 × 10 font. Supply missing glyphs, including `v` and `.` for `v2.0`. Derive X from the actual string length.
+2. Render the selected 320 × 240 image, generally on a black background. Then draw the application version from `src/version.c` in white at the top right using UNSCII 8 with a two-pixel margin. Derive X from the actual string length.
 3. Keep the completed image and version visible for **2,000 ms** before switching to the meter. Use a nonblocking deadline. Measure from completion of the overlay so decoding and SPI time do not shorten the presentation.
 
 **Generation.** Run `python tools/splash_generator.py` to use [splash.json](../art/splash/splash.json). The supplied collection uses 320 × 240 throughout, with eight colors for the robot in `splash_1.png` and four for each other image. Each file may override either the size or the palette count. Command-line `--size` and `--colors` override the corresponding field across the collection. Preserve the aspect ratio and fit the whole image on black. Convert to RGB565 before ranking colors by frequency. The supplied settings skip shades within 48 units of a selected entry in expanded RGB to retain distinct accents. Zero disables that filter. Map each pixel to its nearest palette entry.
@@ -222,7 +222,7 @@ Publish the fault independently of ADC snapshots so the display can show it even
 
 ## 6. Display and rendering
 
-**PC STREAM MODE overrides both layouts.** Clear the meter and draw exactly `PC STREAM MODE` once, with no live numbers, graphs, footer, animations or subsequent refreshes during acquisition. **Proposed** placement is white on black, 8 × 16 font at 2× scale. Its 14 cells occupy 224 × 32 pixels starting at (48, 104). Keep this screen through USB interruptions. The next boot follows the ordinary splash and layout sequence. The remaining display rules apply only in meter mode.
+**PC STREAM MODE overrides both layouts.** Clear the meter and draw exactly `PC STREAM MODE` once, with no live numbers, graphs, footer, animations or subsequent refreshes during acquisition. Center the white Roboto 16 label on black at X = 160 with baseline Y = 126. Keep this screen through USB interruptions. The next boot follows the ordinary splash and layout sequence. The remaining display rules apply only in meter mode.
 
 ### Pixel contract
 
@@ -245,11 +245,11 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | --- | --- | --- |
 | Two plot bands | Y = 0–99 and 101–200, each 100 px high | Voltage above current. Use the same divider X = D in both. |
 | Horizontal rules | Y = 100, 201 and 225 | White from X = 0 to 319. |
-| Power text | X = 0–119, Y = 202–224 | Center 8 × 16 text vertically and horizontally. Always append `W`. |
+| Power text | X = 0–119, Y = 202–224 | Center Roboto 16 at X = 60 with baseline Y = 219. Always append `W`. |
 | Power divider and fill | X = 120 rule, X = 121–319 fill, Y = 202–224 | Always restore the unused portion to black when the bar shrinks. |
-| Bottom bar | Y = 226–239, 14 px high | 5 × 10 text at Y = 228–237. Capacity left and elapsed time centered in white. Pulse width right, white during operation and red on fault. |
+| Bottom bar | Y = 226–239, 14 px high | UNSCII 8 at Y = 229–236. Capacity starts at X = 2, elapsed time centers at X = 160 and the pulse field ends at X = 317. Use white except on pulse faults. |
 
-**Servo fault indication.** When PWM is disabled by a fault, clear the entire pulse-width field and show **`PWM OFF` in red** (RGB565 `0xF800`) on black. Reserve 35 pixels for the seven cells and supply the missing 5 × 10 glyphs for `P`, `W`, `M`, space, `O` and `F`. Invalidate this field immediately and repaint it at the next display opportunity, even if no new measurement arrives. Preserve the indication across layout changes and ADC recovery until reboot. Leave all other text colors unchanged. This field appears only on the meter layouts.
+**Servo fault indication.** When PWM is disabled by a fault, clear the entire pulse-width field and show **`PWM OFF` in red** (RGB565 `0xF800`) on black. Reserve X = 262–317 for seven 8-pixel cells. Invalidate this field immediately and repaint it at the next display opportunity, even if no new measurement arrives. Preserve the indication across layout changes and ADC recovery until reboot. Leave all other text colors unchanged. This field appears only on the meter layouts.
 
 ### Layout selection and text
 
@@ -264,16 +264,18 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 
 **Selection rules.** For random mode use a separate, equally weighted draw from the seeded global generator after splash selection. For knob mode use raw PB0 from the latest valid full scan at the end of the 2,000 ms splash. This gives the knob voltage time to settle. Codes 0–2,047 select small and 2,048–4,095 select large. Ignore learned endpoints and servo filtering for this decision. Latch the choice before drawing the first meter frame. The delay applies only to font selection. The first valid full scan still sets the first servo pulse.
 
-**Proposed layouts.** Implement both layouts with one renderer. A layout descriptor supplies the scale and shared divider. An explicit change redraws the complete screen, retains history and scale, and preserves the latest numeric snapshot.
+**Meter layouts.** Switching layouts redraws the complete screen, retains history and scale, and repositions the latest numeric snapshot. Coordinates for the two readings below are relative to the top of each 100-pixel band.
 
-| Active layout | Cell | Six characters | Divider D | Plot X range | Plot width |
-| --- | ---: | ---: | ---: | --- | ---: |
-| Small | 8 × 16 | 48 px | 56 | 57–319 | 263 px |
-| Large | 32 × 64 | 192 px | 200 | 201–319 | 119 px |
+| Active layout | Digits | Unit | Divider D | Plot X range | Plot width |
+| --- | --- | --- | ---: | --- | ---: |
+| Small | Roboto 16, right aligned, baseline Y = 56 | Inline | 56 | 57–319 | 263 px |
+| Large | Native Roboto 64, centered at X = 100, baseline Y = 73 | Roboto 16, upper right, baseline Y = 18 | 200 | 201–319 | 119 px |
 
-Use the 8 × 16 bitmap at 1× or 4× integer expansion. Reserve four pixels on each side of a six-cell string such as `160.0A` or `50.00V`. The small size also sets the power font. Right-align values and center them vertically. If a different cell width is chosen, recompute `D = 6 × cell_width + 8` and `plot_width = 319 − D`. The existing 10 × 20 table lacks `V`. The 5 × 10 table lacks `h` and `u`. Supply missing footer glyphs or agree on different unit labels.
+Use the [four-bit glyph subsets](../src/data/readme.md#meter-fonts) with rounded RGB565 coverage on black. Leave four pixels of padding on each side of the small field and seven around the large text. Account for the extra pixel on the right of `A`. Only redraw detached units when they change. Preserve the dividers and plot regions on text updates.
 
-**Proposed formatting.** Show voltage with two decimals and current with two below 100 A, one from 100 A upward. Reduce precision after rounding when needed to fit six cells including the unit. For power, the value must use at most four characters including the decimal point, with at most one fractional digit. Use tenths through `99.9W` and whole watts from `100W` through `9999W`. Round before choosing a format. Use `OVRW` when the rounded integer no longer fits. Show whole `mAh`, `HH:MM:SS` since boot and the commanded pulse in microseconds (for example `1500us`). Erase any unused cells on shorter replacements.
+**Reading precision.** Show one decimal for voltage. Round current to tenths first. Use one decimal through `99.9A`, then round the original mA value to whole amps. For example, 99,949 mA displays as `99.9A`, 99,950 mA as `100A` and 100,500 mA as `101A`. Missing samples show `--.-` with the unit and `--W` for power. For extreme calibration gains, keep the number visible by using metric prefixes and putting the unit below an oversized small reading. These rules apply only to the display. CSV precision is unchanged.
+
+**Other fields.** Use tenths through `99.9W`, whole watts from `100W` through `9999W` and `OVRW` above that range. Round before choosing the format. Show whole `mAh`, `HH:MM:SS` since boot and the commanded pulse in microseconds (for example `1500us`). Clear unused pixels on shorter replacements.
 
 **D7 — Power bar.** For nonnegative power in watts, the requested width in pixels is `200 × sqrt(P / 8000)`. There are **199** drawable pixels to the right of the divider. Use `w = min(199, floor(sqrt(P_mW / 200)))`, implementable with integer square root. Draw no pixels at zero and otherwise fill X = 121 through `120 + w`. At 500, 2,000 and 8,000 W, widths are 50, 100 and 199. This reaches the physical limit at 7,920.2 W. Keep X = 120 white at every power level.
 
@@ -480,7 +482,7 @@ Pages 126 and 127 belong exclusively to the new application settings. There is n
 
 **Policy.** If the application and its artwork outgrow the current slot, claim more internal flash. The old factory calibration location may become part of the application. Keep the loader and both settings pages outside the image. The runtime settings driver may erase or program only pages 126 and 127 in every layout.
 
-**Current layout.** Using eight colors for all five full-resolution splashes exceeds 57 KiB. The mixed collection currently fits that limit with 388 bytes left. The 90 KiB slot reaches the start of settings and preserves the vector address. If more space is needed, remove the legacy calibration workflow and move the base down to the first page after the loader. These are alternative build configurations, never overlapping allocations within one image.
+**Current layout.** The [current application](new-firmware-impl/04-streaming-and-release.md#release-record) with native meter fonts and five mixed-palette splashes exceeds 57 KiB. The 90 KiB slot reaches the start of settings and preserves the vector address. If more space is needed, remove the legacy calibration workflow and move the base down to the first page after the loader. These are alternative build configurations, never overlapping allocations within one image.
 
 | Application layout | Start inclusive | End exclusive | Pages | Capacity |
 | --- | --- | --- | --- | ---: |

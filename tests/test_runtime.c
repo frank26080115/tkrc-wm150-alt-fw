@@ -379,7 +379,7 @@ static void test_faults(void)
     {
         runtime_poll();
     }
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, 0xF800);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
     advance(10);
     runtime_poll();
     assert(ranks == 5);
@@ -396,7 +396,7 @@ static void test_faults(void)
         runtime_poll();
     }
     assert(panel_pixels[0][200] == 0xFFFF);
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, 0xF800);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
     assert(runtime_start_stream(WM_FAST));
     runtime_poll();
     finish_fast_image();
@@ -413,7 +413,7 @@ static void test_faults(void)
     assert(ppm_mock_starts == 1 && snapshot().meter.fresh);
     boot();
     assert(!snapshot().pwm.fault);
-    panel_expect_text(290, 228, "1740us", &wm_font_5x10, 1, 0xFFFF);
+    panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, 0xFFFF);
     runtime_scan_isr(scan, 2);  /* Wrong scan table. */
     assert(snapshot().adc_faults == 1 && ppm_mock_low());
 }

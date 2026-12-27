@@ -46,6 +46,8 @@ _Static_assert(sizeof rows[0] >= sizeof frame.trace[0], "One previous plot per i
 static void check_deadline(uint32_t now);
 static void queue_frame(const wm_runtime_snapshot_t *snapshot);
 static void queue_changes(const display_fields_t *previous);
+static void queue_reading(unsigned y, const display_reading_t *old, const display_reading_t *next);
+static void queue_pulse(void);
 static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height);
 static void send_next_row(void);
 static void prepare_row(const display_rect_t *rect);
@@ -69,7 +71,7 @@ void screen_meter(bool first)
 
     if (tx.fault_patch)
     {
-        /* Finish these ten rows even if a layout or curve changed too. */
+        /* Finish the footer patch even if a layout or curve changed too. */
         send_next_row();
         return;
     }
@@ -85,7 +87,7 @@ void screen_meter(bool first)
         frame.fields.fault = true;
         display_pulse(frame.fields.pulse, 0, true);
         tx.fault_patch = true;
-        queue_rect(285, 228, 35, 10);
+        queue_pulse();
     }
     else if (schedule.valid && (snapshot.large != frame.fields.large ||
                                 snapshot.meter.revision != frame.fields.revision))
@@ -189,31 +191,23 @@ static void queue_changes(const display_fields_t *previous)
 {
     const display_fields_t *f = &frame.fields;
     unsigned d = display_divider(f->large);
-    unsigned height = f->large ? 64U : 16U;
-    unsigned top = (100U - height) / 2U;
     if (strcmp(previous->pulse, f->pulse))
     {
-        queue_rect(285, 228, 35, 10);
+        queue_pulse();
     }
-    if (strcmp(previous->voltage, f->voltage))
-    {
-        queue_rect(4, top, d - 8, height);
-    }
-    if (strcmp(previous->current, f->current))
-    {
-        queue_rect(4, top + 101, d - 8, height);
-    }
+    queue_reading(0, &previous->voltage, &f->voltage);
+    queue_reading(101, &previous->current, &f->current);
     if (strcmp(previous->power, f->power))
     {
-        queue_rect(40, 205, 40, 16);
+        queue_rect(35, 207, 50, 12);
     }
     if (strcmp(previous->capacity, f->capacity))
     {
-        queue_rect(0, 228, 75, 10);
+        queue_rect(2, 229, 104, 8);
     }
     if (strcmp(previous->elapsed, f->elapsed))
     {
-        queue_rect(132, 228, 55, 10);
+        queue_rect(120, 229, 80, 8);
     }
     if (previous->bar != f->bar)
     {
@@ -230,6 +224,31 @@ static void queue_changes(const display_fields_t *previous)
     {
         queue_rect(d + 1, 101, 319 - d, 100);
     }
+}
+
+static void queue_reading(unsigned y, const display_reading_t *old, const display_reading_t *next)
+{
+    if (!strcmp(old->text, next->text))
+    {
+        return;
+    }
+    /* A layout change always gets a full redraw. Otherwise leave stationary
+     * units on the LCD, including across the 99.9 A to 100 A transition. */
+    bool unit_changed = strcmp(old->text + old->count, next->text + next->count) != 0;
+    if (frame.fields.large)
+    {
+        unsigned top = unit_changed ? 6U : 26U;
+        queue_rect(4, y + top, 192, 74U - top);
+    }
+    else
+    {
+        queue_rect(4, y + 44, 48, unit_changed ? 28 : 12);
+    }
+}
+
+static void queue_pulse(void)
+{
+    queue_rect(262, 229, 56, 8);  /* All seven UNSCII cells, including PWM OFF. */
 }
 
 static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height)

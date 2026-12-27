@@ -22,10 +22,36 @@ void panel_reset(void)
     memset(panel_pixels, 0xA5, sizeof panel_pixels);
 }
 
+void panel_expect_roboto(unsigned x, unsigned baseline, const char *text,
+                         const wm_aa_font_t *font, uint16_t color)
+{
+    /* Decode a whole glyph at a time and blend directly from the RGB565
+     * channels, independently of the firmware's row clipping and ramps. */
+    for (; *text; ++text)
+    {
+        const char *code = strchr(font->codes, *text);
+        assert(code);
+        const wm_aa_glyph_t *g = &font->glyphs[code - font->codes];
+        for (unsigned i = 0; i < g->width * g->height; ++i)
+        {
+            unsigned byte = font->pixels[g->offset + i / 2];
+            unsigned a = (i % 2) ? byte % 16 : byte / 16;
+            unsigned r = ((color >> 11) * a + 7) / 15;
+            unsigned green = (((color >> 5) & 63) * a + 7) / 15;
+            unsigned b = ((color & 31) * a + 7) / 15;
+            unsigned px = x + g->left + i % g->width;
+            unsigned py = baseline + g->top + i / g->width;
+            assert(px < 320 && py < 240);
+            assert(panel_pixels[py][px] == ((r << 11) | (green << 5) | b));
+        }
+        x += g->advance;
+    }
+}
+
 void panel_expect_text(unsigned x, unsigned y, const char *text, const wm_bitmap_font_t *font,
                        unsigned scale, uint16_t color)
 {
-    /* Both UI fonts store one byte per source row, leftmost bit first. */
+    /* The fixed fonts tested here store one byte per row, leftmost bit first. */
     assert(font->width <= 8 && x + strlen(text) * font->width * scale <= 320);
     assert(y + font->height * scale <= 240);
     while (*text)
@@ -54,12 +80,12 @@ void panel_expect_text(unsigned x, unsigned y, const char *text, const wm_bitmap
 
 void panel_expect_fast(void)
 {
-    panel_expect_text(48, 104, "PC STREAM MODE", &wm_font_8x16, 2, 0xFFFF);
+    panel_expect_roboto(92, 126, "PC STREAM MODE", &wm_roboto_16, 0xFFFF);
     for (unsigned y = 0; y < 240; ++y)
     {
         for (unsigned x = 0; x < 320; ++x)
         {
-            if (y < 104 || y >= 136 || x < 48 || x >= 272)
+            if (y < 114 || y >= 126 || x < 92 || x >= 228)
             {
                 assert(panel_pixels[y][x] == 0);
             }

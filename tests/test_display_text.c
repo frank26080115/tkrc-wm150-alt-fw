@@ -10,6 +10,7 @@
 static void test_readings(void);
 static void test_footer(void);
 static void test_unit_glyphs(void);
+static void test_coverage_rows(void);
 static void test_scaled_rows(void);
 static void check_glyphs(const wm_bitmap_font_t *font, const char *required);
 static void check_row(const wm_bitmap_font_t *font, const char *text, unsigned scale);
@@ -23,8 +24,9 @@ int main(void)
     test_readings();
     test_footer();
     test_unit_glyphs();
+    test_coverage_rows();
     test_scaled_rows();
-    puts("WM150 meter text and scaled bitmap row tests passed");
+    puts("WM150 meter text, antialiased and fixed bitmap row tests passed");
     return 0;
 }
 
@@ -35,35 +37,35 @@ static void test_readings(void)
         uint32_t milli;
         const char *voltage, *current, *power;
     } cases[] = {
-        {0,          "0.00V",  "0.00A",  "0.0W"},
-        {4,          "0.00V",  "0.00A",  "0.0W"},
-        {5,          "0.01V",  "0.01A",  "0.0W"},
-        {50,         "0.05V",  "0.05A",  "0.1W"},
-        {9995,       "10.00V", "10.00A", "10.0W"},
-        {50000,      "50.00V", "50.00A", "50.0W"},
-        {99949,      "99.95V", "99.95A", "99.9W"},
-        {99950,      "99.95V", "99.95A", "100W"},
-        {99994,      "99.99V", "99.99A", "100W"},
-        {99995,      "100.0V", "100.0A", "100W"},
-        {100499,     "100.5V", "100.5A", "100W"},
-        {100500,     "100.5V", "100.5A", "101W"},
-        {160000,     "160.0V", "160.0A", "160W"},
-        {999949,     "999.9V", "999.9A", "1000W"},
-        {999950,     "1000V",  "1000A",  "1000W"},
-        {9999499,    "9999V",  "9999A",  "9999W"},
-        {9999500,    "10000V", "10000A", "OVRW"},
-        {99999499,   "99999V", "99999A", "OVRW"},
-        {99999500,   "100kV",  "100kA",  "OVRW"},
-        {UINT32_MAX, "4295kV", "4295kA", "OVRW"}
+        {0,          "0.0V",    "0.0A",  "0.0W"},
+        {49,         "0.0V",    "0.0A",  "0.0W"},
+        {50,         "0.1V",    "0.1A",  "0.1W"},
+        {9995,       "10.0V",   "10.0A", "10.0W"},
+        {50000,      "50.0V",   "50.0A", "50.0W"},
+        {99949,      "99.9V",   "99.9A", "99.9W"},
+        {99950,      "100.0V",  "100A",  "100W"},
+        {100000,     "100.0V",  "100A",  "100W"},
+        {100499,     "100.5V",  "100A",  "100W"},
+        {100500,     "100.5V",  "101A",  "101W"},
+        {160000,     "160.0V",  "160A",  "160W"},
+        {999949,     "999.9V",  "1000A", "1000W"},
+        {999950,     "1.0kV",   "1000A", "1000W"},
+        {9999499,    "10.0kV",  "9999A", "9999W"},
+        {9999500,    "10.0kV",  "10000A", "OVRW"},
+        {99999499,   "100.0kV", "99999A", "OVRW"},
+        {99999500,   "100.0kV", "100kA",  "OVRW"},
+        {999949999,  "999.9kV", "1000kA", "OVRW"},
+        {999950000,  "1.0MV",   "1000kA", "OVRW"},
+        {UINT32_MAX, "4.3MV",   "4295kA", "OVRW"}
     };
 
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i)
     {
-        char v[8] = "???????", a[8] = "???????", w[7] = "??????";
+        char v[9] = "????????", a[8] = "???????", w[7] = "??????";
         display_voltage(v, cases[i].milli);
         display_current(a, cases[i].milli);
         display_power(w, cases[i].milli);
-        assert(!v[7] && !a[7] && !w[6]);
+        assert(!v[8] && !a[7] && !w[6]);
         assert(!strcmp(v, cases[i].voltage));
         assert(!strcmp(a, cases[i].current));
         assert(!strcmp(w, cases[i].power));
@@ -105,28 +107,45 @@ static void test_footer(void)
 
 static void test_unit_glyphs(void)
 {
-    check_glyphs(&wm_font_5x10, "0123456789:vmAhus.PWM OFF");
-    check_glyphs(&wm_font_8x16, "0123456789.-kVAWOVRPC STREAM MODE");
-    assert(!display_glyph(&wm_font_5x10, '?'));
+    assert(strspn("0123456789.-kMVAWOR", wm_roboto_16.codes) == strlen("0123456789.-kMVAWOR"));
+    assert(strspn("0123456789.-", wm_roboto_64.codes) == strlen("0123456789.-"));
+    check_glyphs(&wm_unscii_8, "0123456789:mAhusPWM OFFv.");
+    assert(display_aa_width(&wm_roboto_16, "PC STREAM MODE", 14) == 136);
+    assert(!display_glyph(&wm_unscii_8, '?'));
+}
+
+static void test_coverage_rows(void)
+{
+    /* Second row of an odd-width mask starts in the low nibble. Exercise
+     * clipping on both edges and a transparent pixel over existing ink. */
+    const wm_aa_glyph_t glyph = {0, 3, 2, 4, 0, -2};
+    const uint8_t mask[] = {0x10, 0x34, 0x56};
+    const wm_aa_font_t font = {"X", &glyph, mask};
+    const uint16_t shades[16] = {0, 11, 22, 33, 44, 55, 66};
+    uint16_t row[] = {1, 2, 3, 4, 5};
+    assert(display_aa_width(&font, "X?X", 3) == 8);
+    display_aa_row(row + 1, 3, 1, -2, &font, "X", 1, shades);
+    assert(row[0] == 1 && row[1] == 2 && row[2] == 11 && row[3] == 4 && row[4] == 5);
+    display_aa_row(row + 1, 3, -1, -1, &font, "X", 1, shades);
+    assert(row[0] == 1 && row[1] == 55 && row[2] == 66 && row[3] == 4 && row[4] == 5);
 }
 
 static void test_scaled_rows(void)
 {
-    check_row(&wm_font_5x10, "PWM OFF", 1);
-    check_row(&wm_font_8x16, "50.00V", 1);
-    check_row(&wm_font_8x16, "PC STREAM MODE", 2);
-    check_row(&wm_font_8x16, "160.0A", 4);
-    check_row(&wm_font_10x20, "0123", 1);
+    check_row(&wm_unscii_8, "1500us", 1);
+    check_row(&wm_unscii_8, "PWM OFF", 1);
+    check_row(&wm_unscii_8, "v2.0", 1);
+    check_row(&wm_unscii_8, "123", 2);
 
     /* The lowercase h starts with an ascender at column 1. Clipping can
      * end inside that expanded column and must not erase the next cell. */
     uint16_t row[] = {1, 2, 3, 4, 5};
-    display_text_row(row, 3, 4, "h", &wm_font_5x10, 2, 0xFFFF);
+    display_text_row(row, 3, 4, "h", &wm_unscii_8, 2, 0xFFFF);
     assert(!row[0] && !row[1] && row[2] == 0xFFFF && row[3] == 4);
-    display_text_row(row, 5, 20, "h", &wm_font_5x10, 2, 0);
-    display_text_row(row, 5, 0, "h", &wm_font_5x10, 0, 0);
+    display_text_row(row, 5, 20, "h", &wm_unscii_8, 2, 0);
+    display_text_row(row, 5, 0, "h", &wm_unscii_8, 0, 0);
     assert(row[2] == 0xFFFF && row[3] == 4 && row[4] == 5);
-    display_text_row(row, 5, 5, "?", &wm_font_5x10, 1, 0xFFFF);
+    display_text_row(row, 5, 5, "?", &wm_unscii_8, 1, 0xFFFF);
     assert(!row[0] && !row[1] && !row[2] && !row[3] && !row[4]);
 }
 

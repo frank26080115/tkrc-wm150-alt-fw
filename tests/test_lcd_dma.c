@@ -315,7 +315,7 @@ uint32_t get_tick_ms(void) { return now; }
 // -----------------------------------------------------------------------------
 
 const char firmware_version[] = "v2.0";
-const wm_bitmap_font_t wm_font_5x10 = {0};
+const wm_bitmap_font_t wm_unscii_8 = {0};
 uint32_t ui_random(void) { return 0; }
 void delay_ms(uint32_t ms) { (void)ms; }
 
@@ -326,7 +326,7 @@ bool splash_decode(const wm_splash_asset_t *asset, splash_row_writer_t callback)
     return false;
 }
 
-void lcd_draw_text_5x10(int x, int y, const char *text, uint16_t color, uint16_t background)
+void lcd_draw_unscii(int x, int y, const char *text, uint16_t color, uint16_t background)
 {
     (void)x;
     (void)y;

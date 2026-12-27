@@ -68,7 +68,7 @@ failed check and remaining work. Never program the device in this run.
 
 ## Release record
 
-**26 December 2026 · ready for first flash, hardware untested.** HID v4
+**27 December 2026 · ready for first flash, hardware untested.** HID v4
 and application v2.0. No target or probe access. See the [operator guide](../../README.md#first-installation)
 and the [acceptance matrix](acceptance.md) for D1–D10 and all 23 host cases.
 
@@ -77,15 +77,16 @@ and the [acceptance matrix](acceptance.md) for D1–D10 and all 23 host cases.
 | BIN from repository root | Address | Bytes | Flash free | SHA-256 |
 | --- | --- | ---: | ---: | --- |
 | `bootloader/build/hid_bootloader.bin` | `0x08000000` | 6,812 | 6,500 | `63a179b36618dce6d4ff16a2abc69b7c598d406d3929426b4dcdfc236ac4bb61` |
-| `build/wm150.bin` | `0x08009000` | 58,236 | 33,924 | `174e06615d55342536b012dd4f7aa83bbb465db712a717873c261314a1eb4192` |
+| `build/wm150.bin` | `0x08009000` | 65,800 | 26,360 | `d9ef06e39dbfa08c8ac5c5c8d048e38bb759f207797165654cd20ff1f3d6ad0a` |
 
 | ELF | Text | Data | BSS | SRAM gap before BSS | Free after 2,048-byte stack reserve |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `hid_bootloader.elf` | 6,812 | 0 | 1,100 | 0 | 17,332 |
-| `wm150.elf` | 57,500 | 732 | 11,828 | 4 | 5,868 |
+| `wm150.elf` | 65,064 | 732 | 11,840 | 4 | 5,856 |
 
-The application grew from 55,632 to 58,236 stamped bytes and from
-12,416 to 12,560 bytes of data plus BSS. All five splashes fit. The
+Using UNSCII 8 for the splash version and Roboto 16 for the centered
+stream label freed 1,436 bytes of flash compared with the 67,236-byte
+build. Static RAM is unchanged. All five splashes fit. The
 loader retains its 13 KiB region. The 90 KiB application slot ends
 before `0x0801F800`. Settings stay on pages 126 and 127.
 
@@ -99,14 +100,19 @@ before `0x0801F800`. Settings stay on pages 126 and 127.
   passed.
 - [Release checker](../../tools/check_release.py) matched both BINs to the
   ELFs and maps and checked all 65 vector words each. MSP is `0x20005000`,
-  with Thumb reset vectors `0x08001935` and `0x080102E1` respectively.
+  with Thumb reset vectors `0x08001935` and `0x08010549` respectively.
   Inspected the handoff in source and disassembly. The loader releases PA8,
   stops SysTick, sets VTOR and loads the application MSP and reset vector.
   Application startup initializes RAM, clears inherited interrupts and
   validates the 72 MHz clock before reuse. TIMER2 is inactive and the map
   contains no floating-point formatting.
-- `load_image` accepted the 58,236-byte `WMF1` / `W150` image with CRC32
-  `31666940`. Replayed the Python uploader through the C loader in simulated
+- The simulated panel matched all seven approved scenes in both layouts
+  pixel for pixel. [Screen tests](../../tests/test_screen.c) also cover
+  partial updates across 100 A, large-to-small label replacements, layout
+  changes before the next reading and the red fault field. Regenerating the
+  [font tables](../../src/data/readme.md#meter-fonts) reproduced identical bytes.
+- `load_image` accepted the 65,800-byte `WMF1` / `W150` image with CRC32
+  `34C57CC1`. Replayed the Python uploader through the C loader in simulated
   USB and flash for this BIN and a 92,160-byte image. Both verified readback,
   acknowledgements and untouched settings. The updater rejects 92,161 bytes.
 - [CLI](../../src/cli.c), [transport scheduling](../../src/stream.c) and

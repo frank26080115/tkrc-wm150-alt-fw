@@ -55,7 +55,8 @@ size: $(TARGET).bin
 STORE_SOURCES := src/settings_store.c src/meter_curve.c
 SERVO_SOURCES := src/middle/ppm.c tests/ppm/hardware.c
 SPLASH_SOURCES := src/splash_decoder.c src/data/splash_data.c
-SCREEN_SOURCES := src/screen.c src/display_frame.c src/display_text.c src/data/lcd_assets.c tests/panel.c
+SCREEN_SOURCES := src/screen.c src/display_frame.c src/display_text.c \
+                  src/data/meter_fonts.c tests/panel.c
 RUNTIME_SOURCES := src/runtime.c src/fast_stream.c src/meter_session.c src/meter_model.c \
                    src/data/splash_data.c $(STORE_SOURCES)
 
@@ -93,12 +94,12 @@ test: test-cli | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) tests/test_splash.c $(SPLASH_SOURCES) -o $(BUILD_DIR)/test_splash.exe
 	$(BUILD_DIR)/test_splash.exe
 	$(HOST_CC) -Itests/presentation $(HOST_FLAGS) tests/test_presentation.c src/lcd.c \
-	    $(SPLASH_SOURCES) src/data/lcd_assets.c src/version.c -o $(BUILD_DIR)/test_presentation.exe
+	    $(SPLASH_SOURCES) src/data/meter_fonts.c src/version.c -o $(BUILD_DIR)/test_presentation.exe
 	$(BUILD_DIR)/test_presentation.exe
 	$(HOST_CC) $(HOST_FLAGS) -Itests/lcd_dma -I$(GD32_PERIPH)/Include tests/test_lcd_dma.c \
 	    src/lcd.c src/middle/spi.c $(GD32_PERIPH)/Source/gd32f10x_spi.c -o $(BUILD_DIR)/test_lcd_dma.exe
 	$(BUILD_DIR)/test_lcd_dma.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_display_text.c src/display_text.c src/data/lcd_assets.c \
+	$(HOST_CC) $(HOST_FLAGS) tests/test_display_text.c src/display_text.c src/data/meter_fonts.c \
 	    -o $(BUILD_DIR)/test_display_text.exe
 	$(BUILD_DIR)/test_display_text.exe
 	$(HOST_CC) $(HOST_FLAGS) tests/test_screen.c $(SCREEN_SOURCES) src/meter_model.c src/meter_curve.c \

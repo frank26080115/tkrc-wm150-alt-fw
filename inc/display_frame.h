@@ -11,10 +11,18 @@
 
 typedef struct
 {
-    char voltage[7], current[7], power[6];
+    /* Inline labels use the full string. Otherwise the unit starts at count. */
+    char text[8];
+    uint8_t x, count, unit_x, unit_count;
+} display_reading_t;
+
+typedef struct
+{
+    display_reading_t voltage, current;
+    char power[6];
     char capacity[16], elapsed[12], pulse[8];
     bool large, fault;
-    uint8_t bar;
+    uint8_t bar, power_x;
     uint32_t revision;
 } display_fields_t;
 

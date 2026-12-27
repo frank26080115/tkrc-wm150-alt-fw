@@ -11,51 +11,35 @@
 #include "wm_hardware.h"
 
 // -----------------------------------------------------------------------------
-// Function prototypes
+// Splash version text
 // -----------------------------------------------------------------------------
 
-static void draw_text(int x, int y, const char *text, const wm_bitmap_font_t *font,
-                      uint16_t foreground, uint16_t background);
-
-// -----------------------------------------------------------------------------
-// Images and text
-// -----------------------------------------------------------------------------
-
-void lcd_draw_indexed_image(int x, int y, const wm_indexed_image_t *image)
+void lcd_draw_unscii(int x, int y, const char *text, uint16_t foreground, uint16_t background)
 {
-    int width = image->width;
-    int height = image->height;
-    if (width < 1 || height < 1 || x < 0 || y < 0 ||
-        x > (int)WM_LCD_WIDTH - width || y > (int)WM_LCD_HEIGHT - height)
+    const wm_bitmap_font_t *font = &wm_unscii_8;
+    int width = font->width;
+    int height = font->height;
+    int row_bytes = (width + 7) / 8;
+    if (x < 0 || y < 0 || y > (int)WM_LCD_HEIGHT - height)
     {
         return;
     }
 
-    lcd_set_write_window(x, y, x + width - 1, y + height - 1);
-    for (int pixel = 0; pixel < width * height; ++pixel)
+    while (*text && x <= (int)WM_LCD_WIDTH - width)
     {
-        lcd_write_data(image->palette[image->pixels[pixel]]);
+        const uint8_t *glyph = display_glyph(font, (uint8_t)*text++);
+        lcd_set_write_window(x, y, x + width - 1, y + height - 1);
+        for (int row = 0; row < height; ++row)
+        {
+            for (int col = 0; col < width; ++col)
+            {
+                int byte = row * row_bytes + col / 8;
+                bool set = glyph && (glyph[byte] & (1U << (col % 8)));
+                lcd_write_data(set ? foreground : background);
+            }
+        }
+        x += width;
     }
-}
-
-void lcd_draw_text_5x10(int x, int y, const char *text, uint16_t foreground, uint16_t background)
-{
-    draw_text(x, y, text, &wm_font_5x10, foreground, background);
-}
-
-void lcd_draw_text_7x14(int x, int y, const char *text, uint16_t foreground, uint16_t background)
-{
-    draw_text(x, y, text, &wm_font_7x14, foreground, background);
-}
-
-void lcd_draw_text_8x16(int x, int y, const char *text, uint16_t foreground, uint16_t background)
-{
-    draw_text(x, y, text, &wm_font_8x16, foreground, background);
-}
-
-void lcd_draw_text_10x20(int x, int y, const char *text, uint16_t foreground, uint16_t background)
-{
-    draw_text(x, y, text, &wm_font_10x20, foreground, background);
 }
 
 // -----------------------------------------------------------------------------
@@ -256,37 +240,5 @@ void lcd_draw_pixel(int x, int y, uint16_t color)
     {
         lcd_set_write_window(x, y, x, y);
         lcd_write_data(color);
-    }
-}
-
-// -----------------------------------------------------------------------------
-// Font helpers
-// -----------------------------------------------------------------------------
-
-static void draw_text(int x, int y, const char *text, const wm_bitmap_font_t *font,
-                      uint16_t foreground, uint16_t background)
-{
-    int width = font->width;
-    int height = font->height;
-    int row_bytes = (width + 7) / 8;
-    if (x < 0 || y < 0 || y > (int)WM_LCD_HEIGHT - height)
-    {
-        return;
-    }
-
-    while (*text && x <= (int)WM_LCD_WIDTH - width)
-    {
-        const uint8_t *glyph = display_glyph(font, (uint8_t)*text++);
-        lcd_set_write_window(x, y, x + width - 1, y + height - 1);
-        for (int row = 0; row < height; ++row)
-        {
-            for (int col = 0; col < width; ++col)
-            {
-                int byte = row * row_bytes + col / 8;
-                bool set = glyph && (glyph[byte] & (1U << (col % 8)));
-                lcd_write_data(set ? foreground : background);
-            }
-        }
-        x += width;
     }
 }

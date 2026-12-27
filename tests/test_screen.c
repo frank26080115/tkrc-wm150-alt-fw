@@ -21,6 +21,7 @@ static wm_model_t history;
 static bool overwrite;
 
 static void test_layout_pixels(void);
+static void test_text_replacements(void);
 static void test_history_and_gaps(void);
 static void test_scale_and_revision(void);
 static void test_cadence(void);
@@ -45,6 +46,7 @@ static void check_pattern(unsigned count, unsigned divider, unsigned voltage_ran
 int main(void)
 {
     test_layout_pixels();
+    test_text_replacements();
     test_history_and_gaps();
     test_scale_and_revision();
     test_cadence();
@@ -64,17 +66,25 @@ static void test_layout_pixels(void)
         latest(2000, 4000);
         render(true);
         unsigned d = large ? 200U : 56U;
-        unsigned scale = large ? 4U : 1U;
-        unsigned y = large ? 18U : 42U;
         assert(panel_windows == 1 && panel_words == 320 * 240);
         rules(d);
         bar(199);
-        panel_expect_text(4, y, "50.00V", &wm_font_8x16, scale, VOLTS);
-        panel_expect_text(4, y + 101, "160.0A", &wm_font_8x16, scale, AMPS);
-        panel_expect_text(40, 205, "8000W", &wm_font_8x16, 1, POWER);
-        panel_expect_text(0, 228, "35mAh", &wm_font_5x10, 1, WHITE);
-        panel_expect_text(140, 228, "01:02:03", &wm_font_5x10, 1, WHITE);
-        panel_expect_text(290, 228, "1740us", &wm_font_5x10, 1, WHITE);
+        if (large)
+        {
+            panel_expect_roboto(38, 73, "50.0", &wm_roboto_64, VOLTS);
+            panel_expect_roboto(46, 174, "160", &wm_roboto_64, AMPS);
+            panel_expect_roboto(183, 18, "V", &wm_roboto_16, VOLTS);
+            panel_expect_roboto(182, 119, "A", &wm_roboto_16, AMPS);
+        }
+        else
+        {
+            panel_expect_roboto(11, 56, "50.0V", &wm_roboto_16, VOLTS);
+            panel_expect_roboto(14, 157, "160A", &wm_roboto_16, AMPS);
+        }
+        panel_expect_roboto(35, 219, "8000W", &wm_roboto_16, POWER);
+        panel_expect_text(2, 229, "35mAh", &wm_unscii_8, 1, WHITE);
+        panel_expect_text(128, 229, "01:02:03", &wm_unscii_8, 1, WHITE);
+        panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, WHITE);
         for (unsigned x = d + 1; x < 320; ++x)
         {
             column(x, 0, 100, 100, VOLTS);
@@ -85,16 +95,92 @@ static void test_layout_pixels(void)
         render(false);
         rules(d);
         bar(0);
-        panel_expect_text(4 + 8 * scale, y, "0.00V", &wm_font_8x16, scale, VOLTS);
-        panel_expect_text(4 + 8 * scale, y + 101, "0.00A", &wm_font_8x16, scale, AMPS);
+        if (large)
+        {
+            panel_expect_roboto(56, 73, "0.0", &wm_roboto_64, VOLTS);
+            panel_expect_roboto(56, 174, "0.0", &wm_roboto_64, AMPS);
+        }
+        else
+        {
+            panel_expect_roboto(20, 56, "0.0V", &wm_roboto_16, VOLTS);
+            panel_expect_roboto(19, 157, "0.0A", &wm_roboto_16, AMPS);
+        }
         for (unsigned row = 0; row < 100; ++row)
         {
-            for (unsigned x = 0; x < 4 + 8 * scale; ++x)
+            for (unsigned x = 0; x < (large ? 56U : 19U); ++x)
             {
                 assert(!panel_pixels[row][x] && !panel_pixels[101 + row][x]);
             }
         }
         assert(panel_words < 320 * 240 * 2);
+    }
+}
+
+static void test_text_replacements(void)
+{
+    /* Compare partial DMA windows with a clean full render. Include the
+     * rounding transition at 100 A and the widest supported footer. */
+    static uint16_t partial[240][320];
+    for (unsigned large = 0; large < 2; ++large)
+    {
+        setup(large);
+        latest(4095, 2498);
+        state.elapsed_ms = UINT32_MAX;
+        state.meter.charge_ma_us = UINT64_MAX;
+        state.pwm.width_us = UINT16_MAX;
+        render(true);
+        panel_expect_text(2, 229, "5124095576mAh", &wm_unscii_8, 1, WHITE);
+        panel_expect_text(120, 229, "1193:02:47", &wm_unscii_8, 1, WHITE);
+        panel_expect_text(262, 229, "65535us", &wm_unscii_8, 1, WHITE);
+        if (large)
+        {
+            panel_expect_roboto(38, 174, "99.9", &wm_roboto_64, AMPS);
+        }
+        else
+        {
+            panel_expect_roboto(12, 56, "102.4", &wm_roboto_16, VOLTS);
+            panel_expect_roboto(42, 72, "V", &wm_roboto_16, VOLTS);
+            panel_expect_roboto(10, 157, "99.9A", &wm_roboto_16, AMPS);
+        }
+        state.elapsed_ms = 0;
+        state.meter.charge_ma_us = 0;
+        state.pwm.width_us = 900;
+        latest(150, 2499);
+        state.now_ms += 200;
+        render(false);
+        if (large)
+        {
+            panel_expect_roboto(46, 174, "100", &wm_roboto_64, AMPS);
+        }
+        else
+        {
+            panel_expect_roboto(14, 157, "100A", &wm_roboto_16, AMPS);
+        }
+        memcpy(partial, panel_pixels, sizeof partial);
+        panel_reset();
+        render(true);
+        assert(!memcmp(partial, panel_pixels, sizeof partial));
+
+        /* At zero volts a current-only update leaves power and bar alone. */
+        latest(0, 2498);
+        state.now_ms += 200;
+        render(false);
+        unsigned words = panel_words;
+        latest(0, 2499);
+        state.now_ms += 200;
+        render(false);
+        assert(panel_words == words + (large ? 192 * 48 : 48 * 12));
+        state.large = !large;
+        render(false);
+        if (state.large)
+        {
+            panel_expect_roboto(46, 174, "100", &wm_roboto_64, AMPS);
+            panel_expect_roboto(182, 119, "A", &wm_roboto_16, AMPS);
+        }
+        else
+        {
+            panel_expect_roboto(14, 157, "100A", &wm_roboto_16, AMPS);
+        }
     }
 }
 
@@ -171,9 +257,9 @@ static void test_scale_and_revision(void)
     render(false);
     column(319, 0, 100, 0, VOLTS);
     column(319, 101, 100, 0, AMPS);
-    panel_expect_text(4, 18, "102.4V", &wm_font_8x16, 4, VOLTS);
-    panel_expect_text(4, 119, "163.8A", &wm_font_8x16, 4, AMPS);
-    panel_expect_text(44, 205, "OVRW", &wm_font_8x16, 1, POWER);
+    panel_expect_roboto(20, 73, "102.4", &wm_roboto_64, VOLTS);
+    panel_expect_roboto(46, 174, "164", &wm_roboto_64, AMPS);
+    panel_expect_roboto(38, 219, "OVRW", &wm_roboto_16, POWER);
     bar(199);
 
     /* A new calibration reprojects retained samples before the next
@@ -188,10 +274,10 @@ static void test_scale_and_revision(void)
     render(false);
     column(319, 0, 100, 40, VOLTS);
     column(319, 101, 100, 49, AMPS);
-    panel_expect_text(12, 42, "5.00V", &wm_font_8x16, 1, VOLTS);
+    panel_expect_roboto(20, 56, "5.0V", &wm_roboto_16, VOLTS);
     state.now_ms += 200;
     render(false);
-    panel_expect_text(4, 42, "15.00V", &wm_font_8x16, 1, VOLTS);
+    panel_expect_roboto(11, 56, "15.0V", &wm_roboto_16, VOLTS);
 }
 
 // -----------------------------------------------------------------------------
@@ -226,11 +312,11 @@ static void test_cadence(void)
         if (t == 100)
         {
             bar(100);
-            panel_expect_text(44, 205, "500W", &wm_font_8x16, 1, POWER);
+            panel_expect_roboto(40, 219, "500W", &wm_roboto_16, POWER);
         }
         if (t == 200)
         {
-            panel_expect_text(40, 205, "2000W", &wm_font_8x16, 1, POWER);
+            panel_expect_roboto(35, 219, "2000W", &wm_roboto_16, POWER);
         }
     }
     assert(!screen_stats().missed);
@@ -264,22 +350,23 @@ static void test_pwm_fault_refresh(void)
     unsigned words = panel_words;
     state.pwm = (ppm_status_t){.fault = true};
     render(false);
-    assert(panel_words == words + 35 * 10);
+    assert(panel_words == words + 56 * 8);
     assert(screen_stats().number_updates == 1);
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, RED);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, RED);
     state.large = true;
     state.meter.fresh = false;
     state.now_ms += 200;
     render(false);
-    panel_expect_text(4, 18, "--.--V", &wm_font_8x16, 4, VOLTS);
+    panel_expect_roboto(65, 73, "--.-", &wm_roboto_64, VOLTS);
+    panel_expect_roboto(183, 18, "V", &wm_roboto_16, VOLTS);
     state.meter.fresh = true;
     state.now_ms += 200;
     render(false);
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, RED);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, RED);
 
     setup(false);
     render(true);
-    panel_expect_text(290, 228, "1740us", &wm_font_5x10, 1, WHITE);
+    panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, WHITE);
     put(100, 100);
     state.now_ms += 100;
     screen_meter(false);
@@ -293,10 +380,10 @@ static void test_pwm_fault_refresh(void)
     {
         screen_meter(false);
     }
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, RED);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, RED);
     render(false);
     rules(200);
-    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, RED);
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, RED);
 }
 
 static void test_slow_display(void)
