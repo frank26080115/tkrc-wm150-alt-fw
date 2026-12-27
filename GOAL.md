@@ -1,7 +1,7 @@
-This is a RC power meter, the ToolkitRC WM150, it's simply able to read voltage and current and display it on a screen.
+The ToolkitRC WM150 is an RC power meter. It reads voltage and current and displays them on a screen.
 
-I want to add an additional firmware feature: USB virtual serial port, then use it for live streaming the voltage and current data so a PC can log the data.
+I want to stream that data over a USB virtual serial port so a PC can log it, either as timestamped CSV or as a much faster stream of raw ADC samples.
 
-So far we've decompiled the C code and understand most of it. We also know enough about the hardware.
+We've figured out enough of the original firmware and hardware to write our own. We'll also redo the UI, servo control and calibration.
 
-The plan is to write out the code to maintain original functionality, then also add in the USB device library, then implement USB CDC for a virtual serial port. Then it should be easy to schedule in a simple print function over that virtual serial port with just the timestamped voltage and current.
+Follow `docs/new-fw-design-detailed.md` for what the firmware should do and `docs/new-firmware-impl/` for the four-step plan.

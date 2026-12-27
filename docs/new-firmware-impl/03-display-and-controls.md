@@ -49,3 +49,7 @@ the static streaming screen is tested through its real entry point and the
 application builds. Leave stream commands, wire output and release checks
 to [run 4](04-streaming-and-release.md). Record the transport, display
 and command entry points, session behavior and reusable test fixtures.
+
+## Handoff
+
+Pending implementation.
