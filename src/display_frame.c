@@ -16,6 +16,8 @@
 #define CYAN     0x46FFU
 #define MAGENTA  0xF81FU
 #define RED      0xF800U
+#define GRID_GREY 0x2104U  /* #222222 in RGB565 */
+#define GRID_STEP 40U      /* One second at 25 ms per history column. */
 
 #if WM_COMPACT_FONTS
 #define RAMP(c) { 0, (c) }
@@ -281,6 +283,17 @@ static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
     }
     if (rect->x + rect->width > d + 1U)
     {
+        /* Fixed dots behind the trace. Only touch grid columns on alternate
+         * rows, counting back from the newest sample at the right edge. */
+        if ((row & 1U) == 0)
+        {
+            unsigned x = DISPLAY_WIDTH - 1U;
+            while (x > d + GRID_STEP)
+            {
+                x -= GRID_STEP;
+                pixels[x] = GRID_GREY;
+            }
+        }
         const display_column_t *col = frame->trace[ch];
         for (unsigned x = d + 1; x < DISPLAY_WIDTH; ++x, ++col)
         {

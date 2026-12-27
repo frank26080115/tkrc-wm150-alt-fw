@@ -585,7 +585,9 @@ static void column(unsigned x, unsigned top, unsigned previous, unsigned y, uint
     for (unsigned row = 0; row < 100; ++row)
     {
         bool lit = (previous <= row && row <= y) || (y <= row && row <= previous);
-        assert(panel_pixels[top + row][x] == (lit ? color : 0));
+        bool dot = x < 319 && (319 - x) % 40 == 0 && row % 2 == 0;
+        uint16_t background = dot ? 0x2104U : 0;
+        assert(panel_pixels[top + row][x] == (lit ? color : background));
     }
 }
 
