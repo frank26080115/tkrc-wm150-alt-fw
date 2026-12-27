@@ -460,6 +460,18 @@ size_t runtime_fast_read(uint8_t *out, size_t capacity)
 // Foreground edits and asynchronous completion
 // -----------------------------------------------------------------------------
 
+bool runtime_set_pwm(int32_t width_us)
+{
+    /* Switch sources and update the shadow compare atomically with respect
+     * to the next scan, ADC shutdown and USB session changes. */
+    uint32_t mask = lock();
+    bool ok = app.phase == METER && app.stream == WM_INTERACTIVE && app.job == IDLE &&
+              app.adc == RUNNING && !cli_session_changed() &&
+              ppm_override(width_us, wm_filtered_q4(&model.latest, WM_RANK_KNOB));
+    __set_PRIMASK(mask);
+    return ok;
+}
+
 bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value)
 {
     if (!editable())

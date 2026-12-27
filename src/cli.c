@@ -21,7 +21,7 @@
 
 typedef enum
 {
-    VERSION, REBOOT, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
+    VERSION, REBOOT, SET_PWM, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
     START_LOG, END_LOG, START_ADC, END_ADC, START_FAST
 } operation_t;
 
@@ -37,6 +37,7 @@ typedef struct
 static const command_t commands[] = {
     {"version", "Show firmware version", VERSION, 0, 0},
     {"reboot", "Restart the meter", REBOOT, 0, 0},
+    {"pwm", "<us> 900-2100, negative for knob", SET_PWM, 0, 0},
     {"start_log", "[25|50|100] Measurement CSV, ms", START_LOG, 0, 0},
     {"end_log", "Stop measurement CSV", END_LOG, 0, 0},
     {"start_adc", "ADC CSV, 100 ms", START_ADC, 0, 0},
@@ -431,7 +432,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         return;
     }
     if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR &&
-        cmd->op != START_LOG)
+        cmd->op != START_LOG && cmd->op != SET_PWM)
     {
         text("ERR no arguments expected\r\n");
         return;
@@ -458,6 +459,18 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     case REBOOT:
         system_reset();
         return;
+    case SET_PWM:
+    {
+        bool negative = args && *args == '-';
+        if (!positive_decimal(negative ? args + 1 : args, &value) || (!negative && value > INT32_MAX))
+        {
+            text("ERR expected 900-2100 us or a negative integer\r\n");
+            return;
+        }
+        text(runtime_set_pwm(negative ? -1 : (int32_t)value) ? "OK\r\n" :
+             "ERR PWM unavailable or outside 900-2100 us\r\n");
+        return;
+    }
     case LAYOUT:
         set_layout(args);
         return;

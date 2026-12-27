@@ -55,6 +55,7 @@ bool runtime_take_completion(wm_completion_t *result);
 bool runtime_clear(wm_channel_t channel, wm_point_t point);
 bool runtime_cancel(void);
 bool runtime_layout(wm_font_policy_t policy);
+bool runtime_set_pwm(int32_t width_us);
 
 /* Replacing a CSV stream discards its window. Only a matching stop succeeds.
  * WM_FAST latches immediately. The caller must abandon further input parsing.

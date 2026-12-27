@@ -12,6 +12,7 @@
 
 static void test_first_pulse(void);
 static void test_travel(void);
+static void test_override(void);
 static void test_hold_and_reboot(void);
 static void test_shutdown(void);
 static void boot(void);
@@ -27,6 +28,7 @@ int main(void)
 {
     test_first_pulse();
     test_travel();
+    test_override();
     test_hold_and_reboot();
     test_shutdown();
     puts("WM150 servo output tests passed");
@@ -65,6 +67,23 @@ static void test_travel(void)
     ppm_sample(0);
     ppm_sample(WM_ADC_Q4_MAX);
     sweep(0, WM_ADC_Q4_MAX);
+}
+
+static void test_override(void)
+{
+    boot();
+    assert(!ppm_override(1500, 0));
+    ppm_sample(2048 * 16);
+    TIMER_SWEVG(TIMER0) = 0;
+    TIMER_CNT(TIMER0) = 1234;
+    assert(ppm_override(1701, 0));
+    ppm_sample(0);
+    assert(TIMER_CH0CV(TIMER0) == 1701 && ppm_status().low_q4 == 410 * 16);
+    assert(ppm_override(-1, 2048 * 16));
+    assert(TIMER_CH0CV(TIMER0) == 1500);
+    assert(TIMER_CNT(TIMER0) == 1234 && !TIMER_SWEVG(TIMER0) && ppm_mock_starts == 1);
+    ppm_sample(0);
+    assert(TIMER_CH0CV(TIMER0) == 2100);
 }
 
 static void test_hold_and_reboot(void)

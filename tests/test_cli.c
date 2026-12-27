@@ -34,6 +34,7 @@ static bool scanning, fast_table, fail_write, fail_start, alternating;
 
 void USBD_LP_CAN0_RX0_IRQHandler(void);
 static void test_commands(void);
+static void test_pwm(void);
 static void test_stalls(void);
 static void test_lifecycle(void);
 static void test_interruptions(void);
@@ -82,6 +83,7 @@ int main(void)
     test_csv_windows();
     test_stream_switches();
     test_fast_usb();
+    test_pwm();
     puts("WM150 USB CDC, controls, live settings and streaming tests passed");
     return 0;
 }
@@ -101,7 +103,7 @@ static void test_commands(void)
 
     exchange("help\r");
     const char *bindings[] = {
-        "version", "reboot", "layout", "layout_save", "calib_view", "calib_clear",
+        "version", "reboot", "pwm", "layout", "layout_save", "calib_view", "calib_clear",
         "start_log", "end_log", "start_adc", "end_adc", "start_fast",
         "calib_volt_zero", "calib_volt_a", "calib_volt_b",
         "calib_curr_zero", "calib_curr_a", "calib_curr_b",
@@ -145,6 +147,55 @@ static void test_commands(void)
     assert(strstr(reply, "ERR ") && !resets);
     exchange("reboot\r\n");
     assert(resets == 1);
+}
+
+static void test_pwm(void)
+{
+    preset(NULL);
+    set_scan(1200, 819);
+    boot();
+    ppm_status_t initial = snapshot().pwm;
+    exchange("pwm 1501\r");
+    assert(!strcmp(reply, "pwm 1501\r\nOK\r\n> ") && snapshot().pwm.width_us == 1501);
+
+    /* PB0 still appears in ADC diagnostics, but cannot change servo travel. */
+    scan[WM_RANK_KNOB] = 4095;
+    for (unsigned i = 0; i < 10000; ++i)
+    {
+        step(true);
+    }
+    assert(snapshot().pwm.high_q4 == initial.high_q4 && snapshot().pwm.width_us == 1501);
+    exchange("layout_save\r");
+    settle();
+    assert(strstr(reply, "OK write=ok ADC=running") && snapshot().pwm.width_us == 1501);
+    enumerate();
+    exchange("start_adc\rpwm -1\rend_adc\r");
+    assert(snapshot().stream == WM_INTERACTIVE && snapshot().pwm.width_us == 1501);
+
+    const char *bad[] = {"pwm\r", "pwm 0\r", "pwm -0\r", "pwm 899\r", "pwm 2101\r",
+                         "pwm 4294967295\r", "pwm 4294968796\r", "pwm -\r", "pwm -1x\r",
+                         "pwm 1500 1600\r", "pwm 1500.5\r"};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+    {
+        exchange(bad[i]);
+        assert(strstr(reply, "ERR ") && snapshot().pwm.width_us == 1501);
+    }
+    exchange("pwm -42\r");
+    assert(!strcmp(reply, "pwm -42\r\nOK\r\n> ") && snapshot().pwm.width_us == 900);
+    assert(snapshot().pwm.high_q4 > initial.high_q4);
+    exchange("pwm 2100\r");
+    assert(snapshot().pwm.width_us == 2100);
+    runtime_adc_fault_isr();
+    exchange("pwm 1500\r");
+    assert(strstr(reply, "ERR ") && snapshot().pwm.fault && ppm_mock_low());
+    exchange("pwm -1\r");
+    assert(strstr(reply, "ERR ") && ppm_mock_low());
+
+    set_scan(1200, 819);
+    boot();
+    assert(snapshot().pwm.width_us == initial.width_us);
+    exchange("pwm 900\rstart_fast\rpwm -1\r");
+    assert(snapshot().stream == WM_FAST && snapshot().pwm.width_us == 900);
 }
 
 static void test_stalls(void)

@@ -73,6 +73,8 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | --- | --- |
 | `version` | Prints the same [version string](src/version.c) as the LCD splash screen. |
 | `reboot` | Calls `NVIC_SystemReset()`. Reopen the port after the normal boot sequence. |
+| `pwm 1500` | Override the knob with a pulse width in whole microseconds, from 900 through 2100. |
+| `pwm -1` | Any negative integer returns control to the knob. |
 | `help` or `help <command>` | List commands or show usage. |
 | `layout` | Show the active layout, staged policy and saved policy. |
 | `layout small` or `layout large` | Preview a size immediately. |
@@ -85,6 +87,12 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | `calib_clear <channel> <point>` | Remove `zero`, `a` or `b` from the working `volt` or `curr` calibration. |
 | `calib_cancel` or `calib_save` | Discard or save just the calibration edits. |
 | `calib_destroy` | Erase both settings pages, including the layout. Reboot to use defaults. |
+
+The override survives USB disconnects and settings saves. Reboot restores
+knob control. **Check the knob position before releasing the override.**
+The next pulse can jump to the current filtered position. Stop CSV before
+sending `pwm`. Fast mode holds the last command until reboot. A latched
+`PWM OFF` fault blocks both forms of the command.
 
 Wait for completion after a capture or save. A capture uses 953 new scans
 and reports the raw range. Accepted calibration changes affect the meter
@@ -159,7 +167,7 @@ and large layout choices on the device.
 To try the compact fonts without editing the header, run
 `build.bat WM_COMPACT_FONTS=1 all test`. This writes
 `build/compact/wm150.bin` separately from `build/wm150.bin` and saves
-7,932 bytes of flash with the supplied artwork. After building the loader and
+7,924 bytes of flash with the supplied artwork. After building the loader and
 compact application, run `python -B tools/check_release.py --compact` to verify
 that image. The checker prints the full application path before testing.
 

@@ -25,6 +25,7 @@ _Static_assert(KNOB_HIGH_SEED_Q4 > KNOB_LOW_SEED_Q4 && KNOB_HIGH_SEED_Q4 <= WM_A
                "Invalid knob endpoint seeds");
 
 static ppm_status_t output;
+static bool manual;
 
 // -----------------------------------------------------------------------------
 // Function prototypes
@@ -51,11 +52,12 @@ void setup_pulse_timer0(void)
     TIMER_CAR(WM_PULSE_OUTPUT_TIMER) = WM_PULSE_OUTPUT_AUTO_RELOAD;
     TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) = PWM_CONFIG;
     output = (ppm_status_t){.low_q4 = KNOB_LOW_SEED_Q4, .high_q4 = KNOB_HIGH_SEED_Q4};
+    manual = false;
 }
 
 void ppm_sample(uint16_t knob_q4)
 {
-    if (output.fault)
+    if (output.fault || manual)
     {
         return;
     }
@@ -73,6 +75,29 @@ void ppm_sample(uint16_t knob_q4)
          * even at full travel. There is no arming step or startup warning. */
         start_output();
     }
+}
+
+bool ppm_override(int32_t width_us, uint16_t knob_q4)
+{
+    if (!output.active || output.fault)
+    {
+        return false;
+    }
+    if (width_us < 0)
+    {
+        /* Apply the live position before a following start_fast can freeze it. */
+        manual = false;
+        ppm_sample(knob_q4);
+        return !output.fault;
+    }
+    if ((uint32_t)width_us < PULSE_MIN_US || (uint32_t)width_us > PULSE_MAX_US)
+    {
+        return false;
+    }
+    manual = true;
+    output.width_us = (uint16_t)width_us;
+    TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
+    return true;
 }
 
 void ppm_fault(void)

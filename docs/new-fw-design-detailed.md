@@ -207,6 +207,8 @@ In normal meter operation PA8 must generate a single 50 Hz servo signal with **9
 3. Let `u = clamp((filtered − low) / (high − low), 0, 1)`. Require `high > low`. Give each end a 3% deadband. Define `t = clamp((u − 0.03) / 0.94, 0, 1)` and set `pulse_us = round(2100 − 1200 × t)`. The original direction is **low ADC → long pulse**. With the initial endpoints, codes 410, 2,048 and 3,686 give 2,100, 1,500 and 900 µs respectively.
 4. After installation, use a scope with the driven load disconnected to measure first pulse, actual travel, lag and noise. Tune the endpoint constants and filter if needed.
 
+**Manual control.** In interactive mode, `pwm <us>` accepts 900 through 2100 whole microseconds. Freeze endpoint learning and ignore knob movement for pulse generation. Continue sampling and filtering PB0 for diagnostics and handoff. A negative integer restores knob control using the latest filtered position. Both changes use the normal timer rollover. Reject zero, malformed values and out-of-range widths without changing the output. The override survives USB session changes and settings saves, and clears on reboot. Neither command can clear a fault.
+
 **Normal-mode ADC failure — Stop PWM completely.** If ADC startup fails, keep the output disabled. During operation, a DMA error, invalid scan sequence or unexpected loss of complete five-channel scans must disable TIMER0 CH0 and its primary output, stop the pulse timer and drive PA8 low. Prevent further compare updates from restarting pulses. No pulse train may remain, even at 900 µs.
 
 - Detect a stalled scan counter from an independent timebase such as SysTick. A stalled DMA interrupt cannot detect its own absence. Check sequence progress even when the raw ADC values are constant.
@@ -316,6 +318,7 @@ Use the existing USB CDC ACM virtual COM port and Embedded CLI. The current deve
 
 | Input | State transition and result |
 | --- | --- |
+| `pwm <us>` | Interactive only. Set the servo width in microseconds or use a negative value to resume knob control. |
 | `start_log` or `start_log 25`, `start_log 50`, `start_log 100` | Select measurement CSV and start a fresh window. Default 100 ms. Reject other periods. |
 | `end_log` | Stop measurement CSV and discard its unfinished window. |
 | `start_adc` | Select filtered ADC diagnostic CSV, fixed 100 ms period. |
