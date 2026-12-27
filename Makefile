@@ -53,6 +53,8 @@ size: $(TARGET).bin
 	@$(PYTHON) -B -c "from pathlib import Path; from bootloader.py_tool.fw_update import APP_BASE, APP_END; used = Path('$<').stat().st_size; total = APP_END - APP_BASE; print(f'Application flash   {used:,} of {total:,} bytes used   {total-used:,} bytes free ({(total-used)/1024:.2f} KiB)')"
 
 STORE_SOURCES := src/settings_store.c src/meter_curve.c
+SERVO_SOURCES := src/middle/ppm.c tests/ppm/hardware.c
+SPLASH_SOURCES := src/splash_decoder.c src/data/splash_data.c
 
 test: | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_curve.c src/meter_curve.c -o $(BUILD_DIR)/test_meter_curve.exe
@@ -68,12 +70,26 @@ test: | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_session.c src/meter_session.c src/meter_model.c \
 	    $(STORE_SOURCES) -o $(BUILD_DIR)/test_meter_session.exe
 	$(BUILD_DIR)/test_meter_session.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_meter.c \
-	    src/measurements.c src/calibration.c -o $(BUILD_DIR)/test_meter.exe
-	$(BUILD_DIR)/test_meter.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_splash.c \
-	    src/splash_decoder.c src/data/splash_data.c -o $(BUILD_DIR)/test_splash.exe
+	$(HOST_CC) $(HOST_FLAGS) -Itests/adc -I$(GD32_PERIPH)/Include tests/test_adc.c \
+	    src/middle/adc.c $(GD32_PERIPH)/Source/gd32f10x_adc.c -o $(BUILD_DIR)/test_adc.exe
+	$(BUILD_DIR)/test_adc.exe
+	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include tests/test_ppm.c \
+	    $(SERVO_SOURCES) -o $(BUILD_DIR)/test_ppm.exe
+	$(BUILD_DIR)/test_ppm.exe
+	$(HOST_CC) $(HOST_FLAGS) -Itests/timebase -I$(GD32_PERIPH)/Include tests/test_timebase.c \
+	    src/init.c src/sys_utils.c -o $(BUILD_DIR)/test_timebase.exe
+	$(BUILD_DIR)/test_timebase.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_fast_stream.c src/fast_stream.c -o $(BUILD_DIR)/test_fast_stream.exe
+	$(BUILD_DIR)/test_fast_stream.exe
+	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include tests/test_runtime.c \
+	    src/runtime.c src/fast_stream.c src/meter_session.c src/meter_model.c src/data/splash_data.c \
+	    $(STORE_SOURCES) $(SERVO_SOURCES) -o $(BUILD_DIR)/test_runtime.exe
+	$(BUILD_DIR)/test_runtime.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_splash.c $(SPLASH_SOURCES) -o $(BUILD_DIR)/test_splash.exe
 	$(BUILD_DIR)/test_splash.exe
+	$(HOST_CC) -Itests/presentation $(HOST_FLAGS) tests/test_presentation.c src/lcd.c src/screen.c \
+	    $(SPLASH_SOURCES) src/data/lcd_assets.c src/version.c -o $(BUILD_DIR)/test_presentation.exe
+	$(BUILD_DIR)/test_presentation.exe
 	$(HOST_CC) $(HOST_FLAGS) -Itests/usb $(USB_INCLUDES) \
 	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
 	    src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe

@@ -1,12 +1,28 @@
 #ifndef WM150_MIDDLE_PPM_H
 #define WM150_MIDDLE_PPM_H
 
-/* Single-channel 50 Hz servo output. Setup leaves the timer stopped until
- * startup checks are complete. Pulse widths are in microseconds. */
-#include "wm_common.h"
+/* PA8 servo output. The runtime serializes the scan, watchdog and fault
+ * calls. The foreground can read status even when scans have stopped. */
+#include <stdbool.h>
+#include <stdint.h>
 
+typedef struct
+{
+    uint16_t width_us;      /* Last command, zero when disabled. */
+    uint16_t low_q4;        /* Learned PB0 endpoints in ADC counts x 16. */
+    uint16_t high_q4;
+    bool active;
+    bool fault;
+} ppm_status_t;
+
+/* Boot only. PA8 stays low until the first complete normal scan. */
 void setup_pulse_timer0(void);
-void start_pulse_pwm(void);
-void set_pulse_width_us(uint16_t width_us);
+
+/* Supply the filtered PB0 position on each normal scan. Omitting calls
+ * during a flash pause or in fast mode holds the last pulse and endpoints. */
+void ppm_sample(uint16_t knob_q4);
+void ppm_watchdog(void);   /* Every millisecond, including fast mode. */
+void ppm_fault(void);      /* Disable output until reboot. */
+ppm_status_t ppm_status(void);
 
 #endif /* WM150_MIDDLE_PPM_H */

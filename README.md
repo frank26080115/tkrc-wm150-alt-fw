@@ -1,7 +1,12 @@
 # tkrc-wm150-alt-fw
 
-Application firmware for the ToolkitRC WM150 with a GD32F103CBT6. The meter
-follows the stock V1.16 application and adds a USB serial console.
+Application firmware for the ToolkitRC WM150 with a GD32F103CBT6.
+This is an intermediate, hardware-untested build. Do not flash it.
+See the [implementation plan](docs/new-firmware-impl/README.md).
+
+The meter starts on the first complete five-channel ADC scan. PA8 immediately
+follows the knob, including full travel, with no arming step. A normal-mode
+ADC failure or detected PWM fault drives PA8 low until reboot.
 
 ## USB serial console
 
@@ -19,8 +24,8 @@ The application uses the GigaDevice CDC example ID `28E9:018A` and product
 string `GD32-CDC_ACM` for development. The device descriptor uses class
 `02` and subclass `02` for [Windows Usbser.sys](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids).
 The [HID bootloader](bootloader/README.md) has its own USB identity. The
-console runs during calibration and normal operation. Automatic measurement
-streaming is still planned.
+console accepts commands after the two-second splash. The numeric display
+is temporary. Calibration, layout and streaming commands are still pending.
 
 ## Build and test
 
@@ -33,7 +38,8 @@ for two seconds. [splash.json](art/splash/splash.json) selects the resolution
 and palette size for each image. See the [generation commands and size comparison](src/data/readme.md)
 for the 320 × 240 and 160 × 120 modes with four or eight colors.
 
-Run `build.bat test` or `make test` to exercise measurements, calibration,
+Run `build.bat test` or `make test` to exercise startup, ADC, servo output,
+measurement, calibration, settings recovery, fast stream production,
 splash decoding, USB enumeration and CLI commands on the host.
 The tests use a native C compiler, defaulting to Clang. Set `HOST_CC` to
 select another compiler.
@@ -67,9 +73,9 @@ The firmware can write two pages outside the application when it runs.
 
 | Address | Use |
 | --- | --- |
-| `0x08003400` | A blank page starts calibration. The firmware saves progress after the zero, 5 A, 10 A and knob stages. After the last stage it waits for a restart. |
-| `0x0801F800` | A blank page receives operating defaults on the first normal startup. |
+| `0x0801F800` | Main calibration and layout record |
+| `0x0801FC00` | Backup copy |
 
-Keep both pages free of bootloader code. The port rejects mismatched completed
-calibration records and refuses to erase pages containing data beyond the
-expected record. The application has been tested with simulated inputs only.
+Blank pages use nominal calibration and the small layout in RAM until an
+explicit save. Boot can repair a damaged mirror from a valid one. The old
+factory page at `0x08003400` is unused.

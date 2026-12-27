@@ -1,4 +1,4 @@
-/* ADC0 continuous conversion and the interleaved DMA window used by WM150. */
+/* Continuous ADC0 scans into two alternating halves of DMA0 channel 0. */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -14,35 +14,47 @@
 // -----------------------------------------------------------------------------
 
 #define ADC_TIMEOUT_MS  11U
+#define DMA_INTERRUPTS  (DMA_INT_HTF | DMA_INT_FTF | DMA_INT_ERR)
+#define DMA_EVENTS      (DMA_FLAG_HTF | DMA_FLAG_FTF | DMA_FLAG_ERR)
 
-static volatile uint16_t samples[WM_ADC_DMA_FRAME_COUNT][WM_ADC_SCAN_LENGTH];
+/* The interrupt takes a single snapshot of the channel zero status bits. */
+_Static_assert(WM_ADC_DMA_CHANNEL == DMA_CH0, "DMA interrupt flag position");
+
+static const uint8_t full_channels[WM_ADC_SCAN_LENGTH] = {
+    [WM_RANK_AUX] = WM_AUX_SENSE_ADC_CHANNEL,
+    [WM_RANK_VOLTAGE] = WM_VOLTAGE_SENSE_ADC_CHANNEL,
+    [WM_RANK_CURRENT] = WM_CURRENT_SENSE_ADC_CHANNEL,
+    [WM_RANK_UNKNOWN] = WM_UNKNOWN_SENSE_ADC_CHANNEL,
+    [WM_RANK_KNOB] = WM_PULSE_CONTROL_ADC_CHANNEL
+};
+static const uint8_t fast_channels[] = {
+    WM_VOLTAGE_SENSE_ADC_CHANNEL, WM_CURRENT_SENSE_ADC_CHANNEL
+};
+
+static volatile uint16_t samples[2U * WM_ADC_SCAN_LENGTH];
+static volatile unsigned active_count;
+static volatile uint32_t expected_event;
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static void setup_adc_dma(void);
-static bool wait_for_dma(uint32_t flag, uint32_t start);
+static bool deliver_scan(unsigned count, uint32_t event);
+static void setup_adc_dma(unsigned count);
 static bool adc_run_calibration(void);
 static bool wait_for_calibration(uint32_t mask);
-static uint32_t sum_rank(unsigned rank);
 
 // -----------------------------------------------------------------------------
-// Scan setup and startup
+// Scan setup and shutdown
 // -----------------------------------------------------------------------------
 
-void setup_adc0_scan(void)
+bool adc_start(bool fast)
 {
-    /* GD32's adc_regular_channel_config uses zero-based ranks. */
-    static const uint8_t channels[WM_ADC_SCAN_LENGTH] = {
-        [WM_AUX_SENSE_ADC_RANK - 1] = WM_AUX_SENSE_ADC_CHANNEL,
-        [WM_VOLTAGE_SENSE_ADC_RANK - 1] = WM_VOLTAGE_SENSE_ADC_CHANNEL,
-        [WM_CURRENT_SENSE_ADC_RANK - 1] = WM_CURRENT_SENSE_ADC_CHANNEL,
-        [WM_UNKNOWN_SENSE_ADC_RANK - 1] = WM_UNKNOWN_SENSE_ADC_CHANNEL,
-        [WM_PULSE_CONTROL_ADC_RANK - 1] = WM_PULSE_CONTROL_ADC_CHANNEL
-    };
+    const uint8_t *channels = fast ? fast_channels : full_channels;
+    unsigned count = fast ? sizeof fast_channels : sizeof full_channels;
 
     rcu_periph_clock_enable(RCU_ADC0);
+    adc_stop();
     gpio_init(GPIOA, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ,
               WM_AUX_SENSE_PIN | WM_VOLTAGE_SENSE_PIN | WM_CURRENT_SENSE_PIN | WM_UNKNOWN_SENSE_PIN);
     gpio_init(WM_PULSE_CONTROL_PORT, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ, WM_PULSE_CONTROL_PIN);
@@ -51,110 +63,120 @@ void setup_adc0_scan(void)
     adc_special_function_config(WM_ADC_PERIPH, ADC_SCAN_MODE, ENABLE);
     adc_special_function_config(WM_ADC_PERIPH, ADC_CONTINUOUS_MODE, ENABLE);
     adc_data_alignment_config(WM_ADC_PERIPH, ADC_DATAALIGN_RIGHT);
-    adc_channel_length_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, WM_ADC_SCAN_LENGTH);
-    for (unsigned i = 0; i < WM_ADC_SCAN_LENGTH; ++i)
+    adc_channel_length_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, count);
+    for (unsigned i = 0; i < count; ++i)
     {
         adc_regular_channel_config(WM_ADC_PERIPH, i, channels[i], WM_ADC_SAMPLE_TIME);
     }
     adc_external_trigger_source_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL,
                                        ADC0_1_2_EXTTRIG_REGULAR_NONE);
     adc_external_trigger_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, ENABLE);
-    setup_adc_dma();
-}
-
-bool adc_start_scan_dma(uint8_t *boot_seed)
-{
     if (!adc_run_calibration())
     {
+        adc_stop();
         return false;
     }
 
+    setup_adc_dma(count);
+    expected_event = DMA_FLAG_HTF;
+    active_count = count;
+    NVIC_SetPriority(WM_ADC_DMA_IRQ, 1U);
+    NVIC_ClearPendingIRQ(WM_ADC_DMA_IRQ);
+    NVIC_EnableIRQ(WM_ADC_DMA_IRQ);
     dma_channel_enable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
     adc_dma_mode_enable(WM_ADC_PERIPH);
     adc_software_trigger_enable(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL);
+    return true;
+}
 
-    /* At half transfer the first scan is stable for another 3.36 ms.
-     * Waiting until full transfer would race the circular DMA wrap. */
-    uint32_t start = get_tick_ms();
-    if (!wait_for_dma(DMA_FLAG_HTF, start))
+void adc_stop(void)
+{
+    NVIC_DisableIRQ(WM_ADC_DMA_IRQ);
+    active_count = 0U;
+    adc_disable(WM_ADC_PERIPH);
+    adc_dma_mode_disable(WM_ADC_PERIPH);
+    dma_channel_disable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
+    dma_interrupt_disable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, DMA_INTERRUPTS);
+    dma_interrupt_flag_clear(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, DMA_FLAG_G);
+    NVIC_ClearPendingIRQ(WM_ADC_DMA_IRQ);
+}
+
+// -----------------------------------------------------------------------------
+// DMA completion
+// -----------------------------------------------------------------------------
+
+void DMA0_Channel0_IRQHandler(void)
+{
+    /* Serialize with the higher-priority SysTick watchdog through publication.
+     * A pending vector alone after shutdown never represents a new scan. */
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    unsigned count = active_count;
+    uint32_t event = DMA_INTF(WM_ADC_DMA_PERIPH) & DMA_EVENTS;
+    if (count && event && !deliver_scan(count, event))
+    {
+        runtime_adc_fault_isr();
+    }
+    __set_PRIMASK(mask);
+}
+
+static bool deliver_scan(unsigned count, uint32_t event)
+{
+    /* Any error, both completions together or an unexpected half means
+     * we cannot establish which scan is next. Check the live write position
+     * as well. At full transfer the count may read zero before reloading. */
+    uint32_t remaining = DMA_CHCNT(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
+    bool first = event == DMA_FLAG_HTF;
+    if (event != expected_event || remaining > 2U * count ||
+        first != (remaining > 0U && remaining <= count))
     {
         return false;
     }
-    uint8_t seed = 0;
-    for (unsigned rank = 0; rank < WM_ADC_SCAN_LENGTH; ++rank)
-    {
-        seed |= (samples[0][rank] & 1U) << rank;
-    }
-    *boot_seed = seed;
+    dma_interrupt_flag_clear(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, event);
 
-    /* The metering functions still need all 64 scans populated. */
-    return wait_for_dma(DMA_FLAG_FTF, start);
-}
-
-static bool wait_for_dma(uint32_t flag, uint32_t start)
-{
-    while (dma_flag_get(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, flag) == RESET)
+    uint16_t scan[WM_ADC_SCAN_LENGTH];
+    unsigned offset = first ? 0U : count;
+    for (unsigned i = 0; i < count; ++i)
     {
-        if (!adc_scan_healthy() || get_tick_ms() - start >= ADC_TIMEOUT_MS)
+        scan[i] = samples[offset + i];
+        if (scan[i] > WM_ADC_FULL_SCALE)
         {
             return false;
         }
     }
-    return adc_scan_healthy();
-}
-
-// -----------------------------------------------------------------------------
-// Measurement inputs
-// -----------------------------------------------------------------------------
-
-uint32_t current_adc_sum(void)
-{
-    return sum_rank(WM_CURRENT_SENSE_ADC_RANK);
-}
-
-uint32_t voltage_adc_sum(void)
-{
-    return sum_rank(WM_VOLTAGE_SENSE_ADC_RANK);
-}
-
-uint32_t auxiliary_adc_sum(void)
-{
-    return sum_rank(WM_AUX_SENSE_ADC_RANK);
-}
-
-uint16_t average_pulse_control_adc(void)
-{
-    return (uint16_t)(sum_rank(WM_PULSE_CONTROL_ADC_RANK) / WM_ADC_DMA_FRAME_COUNT);
-}
-
-bool adc_scan_healthy(void)
-{
-    return dma_flag_get(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, DMA_FLAG_ERR) == RESET;
+    /* DMA keeps running with CPU interrupts masked. Never hand the runtime
+     * a possibly overwritten half, even when the next IRQ is still pending. */
+    if (DMA_INTF(WM_ADC_DMA_PERIPH) & DMA_EVENTS)
+    {
+        return false;
+    }
+    expected_event = first ? DMA_FLAG_FTF : DMA_FLAG_HTF;
+    runtime_scan_isr(scan, count);
+    /* An intentional stop at this boundary discards all following data. */
+    return !active_count || !(DMA_INTF(WM_ADC_DMA_PERIPH) & DMA_EVENTS);
 }
 
 // -----------------------------------------------------------------------------
 // Supporting functions
 // -----------------------------------------------------------------------------
 
-static void setup_adc_dma(void)
+static void setup_adc_dma(unsigned count)
 {
     dma_parameter_struct config = {
-        .periph_addr = (uint32_t)(uintptr_t)&ADC_RDATA(WM_ADC_PERIPH),
+        .periph_addr = (uintptr_t)&ADC_RDATA(WM_ADC_PERIPH),
         .periph_width = DMA_PERIPHERAL_WIDTH_16BIT,
         .periph_inc = DMA_PERIPH_INCREASE_DISABLE,
-        .memory_addr = (uint32_t)(uintptr_t)samples,
+        .memory_addr = (uintptr_t)samples,
         .memory_width = DMA_MEMORY_WIDTH_16BIT,
         .memory_inc = DMA_MEMORY_INCREASE_ENABLE,
-        .number = WM_ADC_DMA_FRAME_COUNT * WM_ADC_SCAN_LENGTH,
+        .number = 2U * count,
         .direction = DMA_PERIPHERAL_TO_MEMORY,
         .priority = DMA_PRIORITY_ULTRA_HIGH
     };
-
-    /* The stock half/full callbacks are empty. Read the rolling window
-     * directly on SysTick and leave transfer interrupts disabled. */
     dma_deinit(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
     dma_init(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, &config);
     dma_circulation_enable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
+    dma_interrupt_enable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, DMA_INTERRUPTS);
 }
 
 static bool adc_run_calibration(void)
@@ -182,14 +204,4 @@ static bool wait_for_calibration(uint32_t mask)
         }
     }
     return true;
-}
-
-static uint32_t sum_rank(unsigned rank)
-{
-    uint32_t sum = 0;
-    for (unsigned i = 0; i < WM_ADC_DMA_FRAME_COUNT; ++i)
-    {
-        sum += samples[i][rank - 1U];
-    }
-    return sum;
 }

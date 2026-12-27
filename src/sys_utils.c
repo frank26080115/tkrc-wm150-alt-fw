@@ -1,4 +1,4 @@
-/* System reset, SysTick timekeeping and TIMER2 notifications on PB11. */
+/* TIMER1 timekeeping, periodic runtime service and reset/UI helpers. */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -6,17 +6,16 @@
 
 #include "sys_utils.h"
 
-#include "cli.h"
-#include "main.h"
+#include "runtime.h"
 #include "wm_hardware.h"
+
+#include <stdbool.h>
 
 // -----------------------------------------------------------------------------
 // Configuration and types
 // -----------------------------------------------------------------------------
 
 #define COMPARE_PERIOD       (WM_COMPARE_TIMER_AUTO_RELOAD + 1U)
-#define ALERT_TONE           8U
-#define ALERT_REPEAT_STEPS   18U
 
 typedef struct
 {
@@ -37,45 +36,42 @@ static const tone_t tones[] = {
 };
 
 static volatile uint32_t tick_ms;
+static volatile uint16_t last_count;
+static volatile uint8_t half_tick;
 static uint32_t ui_random_state;
 static volatile uint16_t tone_selection;
-static volatile uint8_t sequence_step;
-static volatile bool voltage_alert;
+static volatile bool sequence_pending;
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static void start_tone_sequence(uint16_t selection, uint16_t delay_ticks);
-static void advance_tone_sequence(void);
 static void toggle_tone_output(void);
 static void start_tone_output(void);
-static void stop_tone_output(void);
 static void arm_compare(uint16_t channel, uint32_t interrupt, uint16_t delay_ticks);
 
 // -----------------------------------------------------------------------------
-// Interrupt dispatch
+// Timekeeping and runtime dispatch
 // -----------------------------------------------------------------------------
 
 void SysTick_Handler(void)
 {
-    /* The stock SysTick handler at 0x0800C82C branches to 0x0800EEE0. */
-    ++tick_ms;
-    wm_periodic_tick();
+    sync_tick_ms();
+    runtime_tick_isr(get_tick_ms());
 }
 
-void TIMER2_IRQHandler(void)
+void sync_tick_ms(void)
 {
-    if (timer_interrupt_flag_get(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH1) == SET)
-    {
-        timer_interrupt_flag_clear(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH1);
-        toggle_tone_output();
-    }
-    if (timer_interrupt_flag_get(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH2) == SET)
-    {
-        timer_interrupt_flag_clear(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH2);
-        advance_tone_sequence();
-    }
+    /* SysTick can be pending after a flash operation. Serialize this sample
+     * with the ISR so the same interval can only be counted once. */
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    uint16_t now = TIMER_CNT(TIMER1);
+    uint32_t elapsed = (uint16_t)(now - last_count) + half_tick;
+    last_count = now;
+    half_tick = elapsed & 1U;
+    tick_ms += elapsed / 2U;
+    __set_PRIMASK(mask);
 }
 
 // -----------------------------------------------------------------------------
@@ -102,8 +98,6 @@ void delay_ms(uint32_t milliseconds)
     }
     while (get_tick_ms() - start < milliseconds)
     {
-        /* Calibration can wait indefinitely for the operator. */
-        cli_process();
         __WFI();
     }
 }
@@ -130,38 +124,24 @@ uint32_t ui_random(void)
 }
 
 // -----------------------------------------------------------------------------
-// Notifications and alarms
+// Dormant tone generator. The runtime never enables TIMER2 or invokes this API.
 // -----------------------------------------------------------------------------
 
 void start_notification_tones(uint16_t selection)
 {
-    if (!voltage_alert && selection > 0U && selection <= ALERT_TONE)
-    {
-        start_tone_sequence(selection, 15000U);
-    }
-}
-
-void set_voltage_alert(bool active)
-{
-    if (active == voltage_alert)
-    {
-        return;
-    }
-    voltage_alert = active;
-    if (active)
-    {
-        start_tone_sequence(ALERT_TONE, 1000U);
-    }
-    else
+    if (selection > 0U && selection <= sizeof tones / sizeof tones[0])
     {
         stop_alert_tone();
+        tone_selection = selection;
+        sequence_pending = true;
+        arm_compare(WM_ALERT_SEQUENCE_CHANNEL, TIMER_INT_CH2, 15000U);
     }
 }
 
-/* The calibration sequence uses a sustained tone between steps. */
+/* Sustained tone until explicitly stopped. */
 void schedule_alert_tone(uint16_t selection)
 {
-    if (!voltage_alert && selection > 0U && selection <= ALERT_TONE)
+    if (selection > 0U && selection <= sizeof tones / sizeof tones[0])
     {
         stop_alert_tone();
         tone_selection = selection;
@@ -172,41 +152,33 @@ void schedule_alert_tone(uint16_t selection)
 void stop_alert_tone(void)
 {
     timer_interrupt_disable(WM_COMPARE_TIMER, TIMER_INT_CH2);
-    stop_tone_output();
-    sequence_step = 0U;
+    timer_interrupt_disable(WM_COMPARE_TIMER, TIMER_INT_CH1);
+    gpio_bit_reset(WM_ALERT_OUTPUT_PORT, WM_ALERT_OUTPUT_PIN);
+    sequence_pending = false;
 }
 
-// -----------------------------------------------------------------------------
-// TIMER2 compare events
-// -----------------------------------------------------------------------------
-
-static void start_tone_sequence(uint16_t selection, uint16_t delay_ticks)
+/* Retain the generator without binding the TIMER2 interrupt vector. */
+void notification_timer_event(void)
 {
-    stop_alert_tone();
-    tone_selection = selection;
-    sequence_step = 1U;
-    arm_compare(WM_ALERT_SEQUENCE_CHANNEL, TIMER_INT_CH2, delay_ticks);
-}
-
-/* CH2 stays at the same counter value and fires once per 40 ms period.
- * A notification lasts one period. The alarm repeats every 18 periods.
- */
-static void advance_tone_sequence(void)
-{
-    if (sequence_step == 1U)
+    if (timer_interrupt_flag_get(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH1) == SET)
     {
-        start_tone_output();
+        timer_interrupt_flag_clear(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH1);
+        toggle_tone_output();
     }
-    else if (sequence_step == 2U)
+    if (timer_interrupt_flag_get(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH2) == SET)
     {
-        if (!voltage_alert)
+        /* CH2 repeats every 40 ms. A notification lasts one period. */
+        timer_interrupt_flag_clear(WM_COMPARE_TIMER, TIMER_INT_FLAG_CH2);
+        if (sequence_pending)
+        {
+            sequence_pending = false;
+            start_tone_output();
+        }
+        else
         {
             stop_alert_tone();
-            return;
         }
-        stop_tone_output();
     }
-    sequence_step = (sequence_step == ALERT_REPEAT_STEPS) ? 1U : sequence_step + 1U;
 }
 
 static void toggle_tone_output(void)
@@ -224,12 +196,6 @@ static void toggle_tone_output(void)
 static void start_tone_output(void)
 {
     arm_compare(WM_ALERT_TOGGLE_CHANNEL, TIMER_INT_CH1, 100U);
-}
-
-static void stop_tone_output(void)
-{
-    timer_interrupt_disable(WM_COMPARE_TIMER, TIMER_INT_CH1);
-    gpio_bit_reset(WM_ALERT_OUTPUT_PORT, WM_ALERT_OUTPUT_PIN);
 }
 
 static void arm_compare(uint16_t channel, uint32_t interrupt, uint16_t delay_ticks)

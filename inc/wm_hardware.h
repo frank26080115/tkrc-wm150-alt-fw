@@ -22,9 +22,8 @@
  * Peripheral and channel names use GigaDevice numbering.
  */
 
-/* ADC0 regular scan, 64 interleaved frames of five halfwords via circular DMA.
- * Rank 1 is PA3/IN3 and feeds a second voltage threshold in the alert logic.
- * Rank 4 is PA7/IN7. The physical signals on PA3 and PA7 are unverified.
+/* Two circular DMA halves, one complete scan each. Normal ranks below are
+ * one-based. Fast scans use PA4 then PA6. PA3 and PA7 remain unidentified.
  */
 #define WM_ADC_PERIPH                     ADC0
 #define WM_ADC_DMA_PERIPH                 DMA0
@@ -32,7 +31,6 @@
 #define WM_ADC_DMA_IRQ                    DMA0_Channel0_IRQn
 #define WM_ADC_SAMPLE_TIME                ADC_SAMPLETIME_239POINT5
 #define WM_ADC_SCAN_LENGTH                5U
-#define WM_ADC_DMA_FRAME_COUNT            WM_ADC_WINDOW
 
 #define WM_AUX_SENSE_PIN                  GPIO_PIN_3
 #define WM_AUX_SENSE_ADC_CHANNEL          ADC_CHANNEL_3
@@ -99,11 +97,8 @@ _Static_assert(WM_ADC_SCAN_LENGTH == WM_RANK_COUNT &&
 #define WM_PULSE_OUTPUT_CHANNEL           TIMER_CH_0
 #define WM_PULSE_OUTPUT_PRESCALER         71U
 #define WM_PULSE_OUTPUT_AUTO_RELOAD       19999U
-#define WM_PULSE_OUTPUT_INITIAL_US        WM_PULSE_MIN_US
 
-/* TIMER2 CH1 toggles the alert GPIO in software and CH2 sequences tones.
- * The stock CH3 callback table appears empty. Measurements run on SysTick.
- */
+/* Dormant tone generator. The application leaves PB11 low and TIMER2 off. */
 #define WM_ALERT_OUTPUT_PORT              GPIOB
 #define WM_ALERT_OUTPUT_PIN               GPIO_PIN_11
 #define WM_COMPARE_TIMER                  TIMER2
@@ -112,17 +107,8 @@ _Static_assert(WM_ADC_SCAN_LENGTH == WM_RANK_COUNT &&
 #define WM_COMPARE_TIMER_AUTO_RELOAD      59999U
 #define WM_ALERT_TOGGLE_CHANNEL           TIMER_CH_1
 #define WM_ALERT_SEQUENCE_CHANNEL         TIMER_CH_2
-#define WM_PERIODIC_TASK_CHANNEL          TIMER_CH_3
 
-/* Legacy aliases for the stock startup path until the runtime switches
- * to the mirrored settings driver. Only that old path uses page 13. */
-#define WM_FLASH_PAGE_SIZE               WM_SETTINGS_PAGE_SIZE
+/* HID loader handoff. The only application writes use middle/settings_flash.h. */
 #define WM_APPLICATION_FLASH_ADDRESS     0x08009000UL
-#define WM_CALIBRATION_FLASH_ADDRESS     0x08003400UL
-#define WM_SETTINGS_FLASH_ADDRESS        WM_SETTINGS_MAIN_ADDRESS
-#define WM_CALIBRATION_ID_ADDRESS        0x1FFFF7ACUL
-
-_Static_assert(WM_CALIBRATION_FLASH_ADDRESS % WM_FLASH_PAGE_SIZE == 0, "Calibration page");
-_Static_assert(WM_SETTINGS_FLASH_ADDRESS % WM_FLASH_PAGE_SIZE == 0, "Settings page");
 
 #endif /* WM_HARDWARE_H */

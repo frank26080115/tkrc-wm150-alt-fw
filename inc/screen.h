@@ -1,12 +1,11 @@
 #ifndef WM150_SCREEN_H
 #define WM150_SCREEN_H
 
-/* Foreground rendering of a measurement snapshot. Redraw on entry and
- * when the startup guard clears, then update only the changing readouts.
- */
-#include "wm_types.h"
+/* Foreground LCD owner. Stop submitting new meter work while draining. */
+#include <stdbool.h>
 
-void draw_measurement_screen(const wm_measurements_t *m);
-void update_measurement_screen(const wm_measurements_t *m);
+bool screen_idle(void);
+void screen_meter(bool first);
+void screen_fast(void);
 
 #endif /* WM150_SCREEN_H */

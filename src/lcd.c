@@ -76,13 +76,12 @@ void lcd_init(void)
     lcd_write_command(0x29);                  /* Display on */
 }
 
-void lcd_draw_splash(void)
+void lcd_draw_splash(const wm_splash_asset_t *images, size_t count)
 {
     _Static_assert(WM_SPLASH_WIDTH == WM_LCD_WIDTH && WM_SPLASH_HEIGHT == WM_LCD_HEIGHT,
                    "Splash output must cover the LCD");
     lcd_set_write_window(0, 0, WM_LCD_WIDTH - 1, WM_LCD_HEIGHT - 1);
-    if (!wm_splash_count ||
-        !splash_decode(&wm_splash_images[ui_random() % wm_splash_count], write_splash_row))
+    if (!count || !splash_decode(&images[ui_random() % count], write_splash_row))
     {
         lcd_clear(0);
     }

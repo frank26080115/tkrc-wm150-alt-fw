@@ -63,7 +63,7 @@ void usb_cdc_init(void)
     usbd_init(&device, &cdc_desc, &serial_class);
     usbd_connect(&device);
 
-    /* No SOF callbacks or remote wakeup. Sampling and tone IRQs take priority. */
+    /* No SOF callbacks or remote wakeup. SysTick and ADC DMA take priority. */
     USBD_CTL &= ~(CTL_SOFIE | CTL_ESOFIE);
     NVIC_SetPriority(USBD_LP_CAN0_RX0_IRQn, 2U);
     NVIC_ClearPendingIRQ(USBD_LP_CAN0_RX0_IRQn);
