@@ -22,8 +22,8 @@
  * Peripheral and channel names use GigaDevice numbering.
  */
 
-/* Two circular DMA halves, one complete scan each. Normal ranks below are
- * one-based. Fast scans use PA4 then PA6. PA3 and PA7 remain unidentified.
+/* Each DMA half holds one normal scan or 15 fast PA4/PA6 scans. Normal
+ * ranks below are one-based. PA3 and PA7 remain unidentified.
  */
 #define WM_ADC_PERIPH                     ADC0
 #define WM_ADC_DMA_PERIPH                 DMA0
@@ -31,6 +31,13 @@
 #define WM_ADC_DMA_IRQ                    DMA0_Channel0_IRQn
 #define WM_ADC_SAMPLE_TIME                ADC_SAMPLETIME_239POINT5
 #define WM_ADC_SCAN_LENGTH                5U
+
+/* TIMER2 update drives ADC0 only in terminal fast mode. APB1 timers run
+ * at 72 MHz. At 12 MHz ADC clock the two conversions take 14 or 9 us,
+ * including 12.5 conversion cycles per channel. */
+#define WM_FAST_TIMER                     TIMER2
+#define WM_FAST_TIMER_RELOAD              (72U * WM_FAST_PAIR_US - 1U)
+#define WM_FAST_SAMPLE_TIME               (WM_FAST_100KHZ ? ADC_SAMPLETIME_41POINT5 : ADC_SAMPLETIME_71POINT5)
 
 #define WM_AUX_SENSE_PIN                  GPIO_PIN_3
 #define WM_AUX_SENSE_ADC_CHANNEL          ADC_CHANNEL_3
@@ -98,7 +105,7 @@ _Static_assert(WM_ADC_SCAN_LENGTH == WM_RANK_COUNT &&
 #define WM_PULSE_OUTPUT_PRESCALER         71U
 #define WM_PULSE_OUTPUT_AUTO_RELOAD       19999U
 
-/* Dormant tone generator. The application leaves PB11 low and TIMER2 off. */
+/* Dormant tone generator. PB11 stays low. Fast mode owns TIMER2 exclusively. */
 #define WM_ALERT_OUTPUT_PORT              GPIOB
 #define WM_ALERT_OUTPUT_PIN               GPIO_PIN_11
 #define WM_COMPARE_TIMER                  TIMER2

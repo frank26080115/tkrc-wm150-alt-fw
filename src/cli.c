@@ -17,7 +17,7 @@
 #include "embedded_cli.h"
 
 #define LINE_MAX_BYTES  62U
-#define CSV_REPLY_SPACE 6U     /* Longest stop reply and prompt. */
+#define CSV_REPLY_SPACE 512U   /* Reserve OK and the complete fast header even during CSV. */
 
 typedef enum
 {
@@ -93,11 +93,13 @@ static void unknown(EmbeddedCli *cli, CliCommand *cmd);
 static void set_layout(const char *args);
 static bool clear_point(char *args);
 static void show_calibration(void);
+static void fast_header(void);
+static void fast_curve(const wm_session_t *s, wm_channel_t channel);
 static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal);
 static void show_storage(const wm_store_t *store);
 static void finish_request(void);
 static bool positive_decimal(const char *args, uint32_t *value);
-static void adc_code(uint16_t q4);
+static void adc_code(uint32_t q4);
 static void number(uint32_t n);
 static void text(const char *s);
 static void write_char(EmbeddedCli *cli, char c);
@@ -393,6 +395,7 @@ static bool select_stream(operation_t op, const char *args)
     text("OK\r\n");
     if (mode == WM_FAST)
     {
+        fast_header();
         cli_detach();
     }
     return true;
@@ -577,6 +580,51 @@ static bool clear_point(char *args)
 // Reports and completion events
 // -----------------------------------------------------------------------------
 
+/* Queue one JSON line before detaching. The first byte after LF is binary.
+ * Only fixed ASCII keys, the version token and decimal numbers go on wire. */
+static void fast_header(void)
+{
+    wm_session_t s;
+    runtime_session(&s);
+    text("{\"format\":\"wm150-v1\",\"firmware\":\"");
+    text(firmware_version);
+    text("\",\"rate_hz\":");
+    number(1000000U / WM_FAST_PAIR_US);
+    text(",\"current_delay_ns\":");
+    number(WM_FAST_100KHZ ? 4500U : 7000U);
+    text(",\"adc_bits\":12,\"bytes_per_pair\":4,\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"]");
+    text(",\"voltage_mV\":");
+    fast_curve(&s, WM_VOLTAGE);
+    text(",\"current_mA\":");
+    fast_curve(&s, WM_CURRENT);
+    text("}\n");
+}
+
+/* Export the effective curve, including nominal fallbacks and unsaved edits.
+ * A nominal voltage slope anchor can extend beyond the ADC range. */
+static void fast_curve(const wm_session_t *s, wm_channel_t channel)
+{
+    const wm_channel_cal_t *cal = &s->working.channel[channel];
+    const wm_curve_t *curve = &s->curves.channel[channel];
+    uint32_t x = curve->zero_q4, y = 0;
+    text("{\"source\":\"");
+    text(cal->a.value || cal->b.value ? "measured" : "nominal");
+    text("\",\"points\":[[");
+    adc_code(x);
+    text(",0]");
+    for (unsigned i = 0; i < 2 && curve->span_q4[i]; ++i)
+    {
+        x += curve->span_q4[i];
+        y += curve->rise[i];
+        text(",[");
+        adc_code(x);
+        text(",");
+        number(y);
+        text("]");
+    }
+    text("]}");
+}
+
 static void show_calibration(void)
 {
     wm_session_t s;
@@ -721,7 +769,7 @@ static bool positive_decimal(const char *args, uint32_t *value)
     return n != 0;
 }
 
-static void adc_code(uint16_t q4)
+static void adc_code(uint32_t q4)
 {
     number(q4 / 16U);
     unsigned remainder = q4 % 16U;

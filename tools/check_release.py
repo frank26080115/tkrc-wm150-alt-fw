@@ -23,8 +23,11 @@ STACK_RESERVE = 2048
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compact", action="store_true", help="Check the compact font build")
+    parser.add_argument("--100khz", dest="fast_100khz", action="store_true",
+                        help="Check the experimental 100 kHz build")
     args = parser.parse_args()
-    target = ROOT / ("build/compact" if args.compact else "build") / "wm150"
+    directory = ROOT / ("build/compact" if args.compact else "build")
+    target = (directory / "100khz" if args.fast_100khz else directory) / "wm150"
     print(f"Checking application {target.with_suffix('.bin')}", flush=True)
     require((fw.APP_BASE, fw.APP_END, fw.PAGE_SIZE) == (0x08009000, 0x0801F800, 1024),
             "Updater disagrees with the 90-page slot ending before settings")

@@ -124,7 +124,7 @@ uint32_t ui_random(void)
 }
 
 // -----------------------------------------------------------------------------
-// Dormant tone generator. The runtime never enables TIMER2 or invokes this API.
+// Dormant tone generator. TIMER2 is reserved for ADC triggering in fast mode.
 // -----------------------------------------------------------------------------
 
 void start_notification_tones(uint16_t selection)

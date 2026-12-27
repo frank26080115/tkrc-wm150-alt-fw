@@ -42,6 +42,12 @@ int main(void)
     return 0;
 }
 
+static bool push_pair(wm_fast_stream_t *q, uint16_t voltage, uint16_t current)
+{
+    uint16_t codes[] = {voltage, current};
+    return wm_fast_push(q, codes, 1);
+}
+
 static void test_wire_examples(void)
 {
     static const uint8_t expected[] = {
@@ -51,11 +57,11 @@ static void test_wire_examples(void)
     };
     wm_fast_stream_t q;
     wm_fast_init(&q);
-    assert(wm_fast_push(&q, 0, 0));
-    assert(wm_fast_push(&q, 0xABC, 0x123));
-    assert(wm_fast_push(&q, 0xFFF, 0xFFF));
-    assert(!wm_fast_push(&q, 4096, 0));
-    assert(!wm_fast_push(&q, 0, 4096));
+    assert(push_pair(&q, 0, 0));
+    assert(push_pair(&q, 0xABC, 0x123));
+    assert(push_pair(&q, 0xFFF, 0xFFF));
+    assert(!push_pair(&q, 4096, 0));
+    assert(!push_pair(&q, 0, 4096));
     uint8_t bytes[16] = {0};
     assert(wm_fast_read(&q, bytes, 3) == 0);
     assert(wm_fast_read(&q, bytes, 7) == 4 && bytes[4] == 0);
@@ -74,7 +80,7 @@ static void test_raw_stream(void)
     for (unsigned i = 0; i < 12000; ++i)
     {
         sample_t sample = stimulus(i);
-        assert(wm_fast_push(&q, sample.voltage, sample.current));
+        assert(push_pair(&q, sample.voltage, sample.current));
         /* Vary transfer size to force reads across the physical ring wrap. */
         if (i % 13 == 12)
         {
@@ -115,13 +121,13 @@ static void test_stall_and_reconnect(void)
     assert(sizeof(q.bytes) == 1920);
     for (unsigned i = 0; i < 600; ++i)
     {
-        assert(wm_fast_push(&q, i, 4095 - i) == (i < 480));
+        assert(push_pair(&q, i, 4095 - i) == (i < 480));
     }
     assert(q.total == 600 && q.dropped == 120);
     assert(wm_fast_read(&q, packet, sizeof(packet)) == 60);
     for (unsigned i = 600; i < 615; ++i)
     {
-        assert(wm_fast_push(&q, i, 4095 - i));
+        assert(push_pair(&q, i, 4095 - i));
     }
 
     /* Verify the transfer already in progress after recycled slots are
@@ -144,11 +150,11 @@ static void test_stall_and_reconnect(void)
     assert(!wm_fast_read(&q, packet, sizeof(packet)));
     for (unsigned i = 0; i < 480; ++i)
     {
-        assert(wm_fast_push(&q, 0, 0));
+        assert(push_pair(&q, 0, 0));
     }
     wm_fast_discard(&q);
     assert(q.discarded == 480 && q.dropped == 120 && q.total == 1095);
-    assert(wm_fast_push(&q, 123, 456));
+    assert(push_pair(&q, 123, 456));
     assert(wm_fast_read(&q, packet, sizeof(packet)) == 4);
     sample_t fresh;
     assert(decode(&reader, packet, 4, &fresh) == 1);
@@ -161,7 +167,7 @@ static void test_resync(void)
     wm_fast_init(&q);
     for (unsigned i = 0; i < 3; ++i)
     {
-        assert(wm_fast_push(&q, i, 777 + i));
+        assert(push_pair(&q, i, 777 + i));
     }
     uint8_t bytes[12];
     assert(wm_fast_read(&q, bytes, sizeof(bytes)) == 12);

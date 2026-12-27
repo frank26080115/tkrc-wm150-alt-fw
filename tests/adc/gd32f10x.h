@@ -10,11 +10,12 @@ typedef enum { DISABLE, ENABLE } ControlStatus;
 #define BITS(low, high) (BIT((high) + 1U) - BIT(low))
 #define GET_BITS(value, low, high) (((value) & BITS(low, high)) >> (low))
 #define ADC_BASE 0U
+#define TIMER_BASE 0x1000U
 #define GPIO_BASE 0x2000U
-extern volatile uint32_t adc_registers[32];
-#define REG32(addr) adc_registers[(addr) / 4U]
+extern volatile uint32_t adc_registers[32], timer_registers[32];
+#define REG32(addr) ((addr) >= TIMER_BASE ? timer_registers : adc_registers)[((addr) % 0x400U) / 4U]
 
-enum { RCU_ADC0, RCU_ADC0RST, RCU_ADC1RST, RCU_ADC2RST, DMA0_Channel0_IRQn };
+enum { RCU_ADC0, RCU_TIMER2, RCU_ADC0RST, RCU_ADC1RST, RCU_ADC2RST, DMA0_Channel0_IRQn };
 void rcu_periph_clock_enable(unsigned clock);
 void rcu_periph_reset_enable(unsigned reset);
 #define rcu_periph_reset_disable(reset) ((void)(reset))

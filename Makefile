@@ -11,9 +11,13 @@ BUILD_DIR := build
 # Optional side-by-side build. Otherwise use the default in inc/wm_config.h.
 ifeq ($(WM_COMPACT_FONTS),1)
 BUILD_DIR := build/compact
-FONT_FLAGS := -DWM_COMPACT_FONTS=1
-override HOST_FLAGS += $(FONT_FLAGS)
+CONFIG_FLAGS += -DWM_COMPACT_FONTS=1
 endif
+ifeq ($(WM_FAST_100KHZ),1)
+BUILD_DIR := $(BUILD_DIR)/100khz
+CONFIG_FLAGS += -DWM_FAST_100KHZ=1
+endif
+override HOST_FLAGS += $(CONFIG_FLAGS)
 TARGET := $(BUILD_DIR)/wm150
 LINKER_SCRIPT := linker/wm150_app.ld
 CMSIS_DEVICE := libs/CMSIS/GD/GD32F10x
@@ -36,7 +40,7 @@ OBJECT_DIRS := $(sort $(patsubst %/,%,$(dir $(OBJECTS))))
 ARCH_FLAGS := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DGD32F10X_MD -Iinc -Ilibs/CMSIS -I$(CMSIS_DEVICE)/Include -I$(GD32_PERIPH)/Include
 USB_INCLUDES := -I$(CLI) -I$(USBD)/device/Include -I$(USBD)/usbd/Include -I$(CDC)/Include
-CPPFLAGS += $(USB_INCLUDES) $(FONT_FLAGS)
+CPPFLAGS += $(USB_INCLUDES) $(CONFIG_FLAGS)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra --specs=nano.specs -ffreestanding -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs -T$(LINKER_SCRIPT)
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map

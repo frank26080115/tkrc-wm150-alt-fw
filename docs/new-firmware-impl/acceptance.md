@@ -9,6 +9,13 @@ the builds, results and image hashes.
 
 ## Meter and USB
 
+Run the fast acquisition cases with `WM_FAST_100KHZ` set to 0 and 1 in
+[wm_config.h](../../inc/wm_config.h). The default 50 kHz build uses TIMER2
+reload 1,439 and 71.5 ADC sampling cycles. The experimental 100 kHz build
+uses reload 719 and 41.5 cycles. Both use a 72 MHz timer clock, prescaler 0
+and one PA4/PA6 scan per update. Each completed DMA half contains 15 pairs
+and supplies one 60-byte binary write every 300 µs or 150 µs respectively.
+
 | Case | Behavior checked | Production files | Host checks |
 | --- | --- | --- | --- |
 | 1 · D1, D3 | Erased boot without factory data, 0 / 819 / 4095 → 0 / 32 / 160 A, power, charge, CSV and first mirrored save | `settings_store.c`, `meter_curve.c`, `meter_model.c`, `stream_csv.c` | `test_codec_and_blank_boot`, `test_defaults_and_zero`, `test_preview_charge`, `test_default_current`, `test_stream_switches`, `test_saves` |
@@ -17,11 +24,11 @@ the builds, results and image hashes.
 | 4 · D6, D8 | 10 s across tick wrap, 400 history pairs, 400 / 200 / 100 log rows and 100 ADC rows in separate runs | `meter_model.c`, `runtime.c`, `stream.c` | `test_elapsed_time`, `test_charge_and_cadence`, `test_csv_cadence` |
 | 5 · D2, D8 | Close both raw windows at emission, 107 ms → `12307`, nonlinear mean → `5.00` A, reset extrema and sums, reject invalid windows | `meter_model.c`, `meter_curve.c`, `stream_csv.c`, `runtime.c`, `stream.c` | `test_log_boundary`, `test_nonlinear_window`, `test_fractional_window`, `test_invalid_windows`, `test_csv_windows` |
 | 6 · D8, D9 | Replace CSV, ignore stale stops, keep metering during stalls, resume with one extended window or latest ADC snapshot | `cli.c`, `stream.c`, `runtime.c`, `middle/usb_cdc.c` | `test_commands`, `test_stream_switches`, `test_csv_windows`, `test_meter_and_windows`, `test_row_limits` |
-| 7 · D5, D9 | From console or either CSV, finish started row, discard unfinished window, one acknowledgement, static label and DMA offsets 0/5 → 0/2 | `cli.c`, `stream.c`, `runtime.c`, `middle/adc.c`, `screen.c` | `test_transport_handoff`, `test_stream_switches`, `test_fast_usb`, `test_scan_order_and_transition`, `test_fast_entry`, `test_fast_label` |
+| 7 · D5, D9 | From console or either CSV, finish started row, discard unfinished window, one acknowledgement and LF-terminated JSON header, static label and DMA halfword offsets 0/5 → 0/30 | `cli.c`, `stream.c`, `runtime.c`, `middle/adc.c`, `screen.c` | `test_transport_handoff`, `test_stream_switches`, `test_fast_usb`, `test_scan_order_and_transition`, `test_fast_entry`, `test_fast_label` |
 | 8 · D9 | Discard same-packet and later commands through delays and ADC recovery, including `reboot` | `cli.c`, `stream.c`, `runtime.c`, `sys_utils.c`, `middle/usb_cdc.c` | `test_fast_usb`, `test_fast_entry`, `test_elapsed_time` |
-| 9 · D5, D9 | Close, suspend, reconfiguration, USB reset and reopen discard stale data and resume binary only. MCU reset restores five ranks | `middle/usb_cdc.c`, `stream.c`, `runtime.c`, `fast_stream.c` | `test_fast_usb`, `test_fast_sessions`, `test_stall_and_reconnect`, `test_fast_entry` |
+| 9 · D5, D9 | Close, suspend, reconfiguration, USB reset and reopen discard queued data and partial DMA batches. Resume with fresh binary batches only. MCU reset restores five ranks | `middle/adc.c`, `middle/usb_cdc.c`, `stream.c`, `runtime.c`, `fast_stream.c` | `test_fast_usb`, `test_fast_sessions`, `test_stall_and_reconnect`, `test_fast_entry` |
 | 10 · D5 | Independently decode 12,000 raw PA4/PA6 pairs in 48,000 bytes, including rails, impulses, CR/LF, fragmented reads and ring wrap | `runtime.c`, `fast_stream.c`, `stream.c` | `test_wire_examples`, `test_raw_stream`, `test_fast_entry`, `test_fast_delivery` |
-| 11 · D5, D9 | Realign after any single-byte loss. Tags miss whole-pair loss. A full 480-pair ring drops complete pairs without a text report | `fast_stream.c`, `stream.c`, `runtime.c`, `middle/usb_cdc.c` | `test_resync`, `test_stall_and_reconnect`, `test_fast_usb`, `test_fast_delivery` |
+| 11 · D5, D9 | Realign after any single-byte loss. Tags miss whole-pair loss. A full 480-pair ring drops incoming 15-pair batches without a text report | `fast_stream.c`, `stream.c`, `runtime.c`, `middle/usb_cdc.c` | `test_resync`, `test_stall_and_reconnect`, `test_fast_usb`, `test_fast_delivery` |
 
 ## Outputs, display and boot
 
@@ -34,7 +41,7 @@ the builds, results and image hashes.
 | 16 · D1 | Default policy 2, random and fixed choices, settled PB0 split at 2048, independence from calibration, reject 4–255 with valid CRC | `runtime.c`, `meter_session.c`, `settings_store.c` | `test_boot`, `test_ui_choices`, `test_validation`, `test_saves`, `test_cli.c` → `test_lifecycle` |
 | 17 · D6, D7 | Startup, gaps, wrap and layout change preserve the latest 263 or 119 paired columns ending at X = 319. Scales increase independently | `meter_model.c`, `display_frame.c` | `test_history`, `test_history_and_gaps`, `test_scale_and_revision` |
 | 18 · D7 | Rules, X = 120 divider, 0–199 fill, clipped traces with readable values, both Roboto layouts and the UNSCII footer, 5 Hz numbers and 10 Hz animation | `display_frame.c`, `display_text.c`, `screen.c`, `middle/spi.c` | `test_layout_pixels`, `test_text_replacements`, `test_coverage_rows`, `test_readings`, `test_scale_and_revision`, `test_unit_glyphs`, `test_cadence`, `test_window_and_rows` |
-| 19 · D10 | All 32 seeds, empty/single/multiple images, four encodings and 2 s after the version overlay. PB11 starts low, TIMER2 stays unbound and tone functions stay out of the linked image | `runtime.c`, `lcd.c`, `splash_decoder.c`, `init.c`, `sys_utils.c` | `test_boot`, `test_ui_choices`, `test_splash_selection`, `test_splash_fallback`, `test_mode`, `test_splash_generator.py`, `test_timebase.c`, `tools/check_release.py` |
+| 19 · D10 | All 32 seeds, empty/single/multiple images, four encodings and 2 s after the version overlay. PB11 starts low, the TIMER2 interrupt stays unbound and tone functions stay out of the linked image | `runtime.c`, `lcd.c`, `splash_decoder.c`, `init.c`, `sys_utils.c` | `test_boot`, `test_ui_choices`, `test_splash_selection`, `test_splash_fallback`, `test_mode`, `test_splash_generator.py`, `test_timebase.c`, `tools/check_release.py` |
 
 ## Installation, settings and calibration
 

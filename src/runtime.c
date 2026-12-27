@@ -18,7 +18,7 @@
 #include "wm_hardware.h"
 
 #define SPLASH_MS       2000U
-#define ADC_STALL_MS       3U  /* Even the slower table completes every 105 us. */
+#define ADC_STALL_MS       3U  /* Longest DMA half is 300 us at 50 kHz. */
 #define ADC_RETRY_MS      10U
 
 typedef enum { WAIT_SEED, SHOW_SPLASH, METER, DRAW_FAST, ENTER_FAST, STREAMING } phase_t;
@@ -34,7 +34,7 @@ typedef struct
     phase_t phase;
     volatile wm_stream_t stream;
     volatile acquisition_t adc;
-    volatile bool fast_table, stop_requested, seeded;
+    volatile bool fast_table, stop_requested, seeded, discard_fast_block;
     volatile uint32_t progress_ms, faults;
     uint32_t origin_ms, splash_ms;
     uint8_t seed;
@@ -183,14 +183,23 @@ void runtime_scan_isr(const uint16_t *scan, unsigned count)
         return;
     }
     uint32_t now = get_tick_ms();
-    if (count != (app.fast_table ? 2U : WM_RANK_COUNT))
+    if (count != (app.fast_table ? WM_FAST_DMA_WORDS : WM_RANK_COUNT))
     {
         runtime_adc_fault_isr();
         return;
     }
     if (app.fast_table)
     {
-        wm_fast_push(&pairs, scan[0], scan[1]);
+        if (app.discard_fast_block)
+        {
+            app.discard_fast_block = false;
+            pairs.total += WM_FAST_BATCH_PAIRS;
+            pairs.discarded += WM_FAST_BATCH_PAIRS;
+        }
+        else
+        {
+            wm_fast_push(&pairs, scan, WM_FAST_BATCH_PAIRS);
+        }
     }
     else if (app.stream != WM_FAST)
     {
@@ -289,6 +298,7 @@ static void start_table(bool fast)
         wm_model_gap(&model, get_tick_ms());
     }
     app.fast_table = fast;
+    app.discard_fast_block = false;
     app.adc = STARTING;
     bool armed = adc_start(fast);
     uint32_t mask = lock();
@@ -424,7 +434,11 @@ void runtime_session_lost(void)
 {
     if (app.stream == WM_FAST)
     {
+        /* The half currently filling can contain samples from both sessions. */
+        uint32_t mask = lock();
         wm_fast_discard(&pairs);
+        app.discard_fast_block = app.fast_table && (app.adc == RUNNING || app.adc == ARMED);
+        __set_PRIMASK(mask);
         return;
     }
     runtime_stop_stream(app.stream);

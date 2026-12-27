@@ -22,7 +22,9 @@ typedef struct
 
 /* Initialize once before enabling two-channel acquisition. */
 void wm_fast_init(wm_fast_stream_t *q);
-bool wm_fast_push(wm_fast_stream_t *q, uint16_t voltage, uint16_t current);
+/* Publish a complete interleaved voltage/current block or drop it whole.
+ * Count is the number of pairs, not the number of ADC halfwords. */
+bool wm_fast_push(wm_fast_stream_t *q, const uint16_t *codes, unsigned count);
 
 /* Foreground only. Copy and consume complete pairs. Capacity and result
  * are bytes. Keep the returned data until the transport accepts it. */

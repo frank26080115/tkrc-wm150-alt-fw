@@ -15,6 +15,7 @@
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "The DMA writer requires lock-free cursors");
 _Static_assert(WM_ADC_FULL_SCALE == 4095U, "Fast tags require 12-bit samples");
+_Static_assert(WM_FAST_CAPACITY % WM_FAST_BATCH_PAIRS == 0, "Whole DMA batches");
 
 static unsigned advance(unsigned cursor, unsigned count);
 static unsigned available(unsigned head, unsigned tail);
@@ -31,24 +32,39 @@ void wm_fast_init(wm_fast_stream_t *q)
     q->total = q->dropped = q->discarded = 0;
 }
 
-bool wm_fast_push(wm_fast_stream_t *q, uint16_t voltage, uint16_t current)
+bool wm_fast_push(wm_fast_stream_t *q, const uint16_t *codes, unsigned count)
 {
     unsigned head = atomic_load_explicit(&q->head, memory_order_relaxed);
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_acquire);
-    ++q->total;
-    if (available(head, tail) == WM_FAST_CAPACITY ||
-        voltage > WM_ADC_FULL_SCALE || current > WM_ADC_FULL_SCALE)
+    q->total += count;
+    if (count > WM_FAST_CAPACITY - available(head, tail))
     {
-        ++q->dropped;
+        q->dropped += count;
         return false;
     }
 
-    uint8_t *pair = q->bytes + slot(head) * WM_FAST_PAIR_BYTES;
-    pair[0] = voltage & 0x3FU;
-    pair[1] = 0x40U | (voltage >> 6);
-    pair[2] = 0x80U | (current & 0x3FU);
-    pair[3] = 0xC0U | (current >> 6);
-    atomic_store_explicit(&q->head, advance(head, 1), memory_order_release);
+    /* Reserve and publish once per DMA half, keeping barriers out of the loop. */
+    unsigned pos = slot(head);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        uint16_t voltage = *codes++;
+        uint16_t current = *codes++;
+        if ((voltage | current) > WM_ADC_FULL_SCALE)
+        {
+            q->dropped += count;
+            return false;
+        }
+        uint8_t *pair = q->bytes + pos * WM_FAST_PAIR_BYTES;
+        pair[0] = voltage & 0x3FU;
+        pair[1] = 0x40U | (voltage >> 6);
+        pair[2] = 0x80U | (current & 0x3FU);
+        pair[3] = 0xC0U | (current >> 6);
+        if (++pos == WM_FAST_CAPACITY)
+        {
+            pos = 0;
+        }
+    }
+    atomic_store_explicit(&q->head, advance(head, count), memory_order_release);
     return true;
 }
 

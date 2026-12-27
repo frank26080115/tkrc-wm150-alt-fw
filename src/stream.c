@@ -13,8 +13,7 @@
 #include "sys_utils.h"
 
 #define OUTPUT_SIZE (2U * WM_REPLY_SPACE)
-#define BATCH_PAIRS 15U
-#define BATCH_BYTES (BATCH_PAIRS * WM_FAST_PAIR_BYTES)
+#define BATCH_BYTES (WM_FAST_BATCH_PAIRS * WM_FAST_PAIR_BYTES)
 
 _Static_assert(OUTPUT_SIZE >= WM_CSV_CAPACITY, "One CSV row must fit");
 _Static_assert(BATCH_BYTES < USB_CDC_PACKET_SIZE, "Avoid a trailing USB ZLP");
@@ -27,10 +26,8 @@ static uint8_t output[OUTPUT_SIZE];
 static unsigned head, queued;
 static uint32_t boundary_ms;
 static unsigned interval_ms;
-static bool partial_batch;
 
 static void emit_csv(wm_stream_t mode);
-static void prepare_batch(void);
 static void transmit(void);
 
 // -----------------------------------------------------------------------------
@@ -71,7 +68,9 @@ void stream_fast_poll(void)
     }
     if (!queued)
     {
-        prepare_batch();
+        /* One DMA half produces exactly one short USB transfer. */
+        head = 0;
+        queued = runtime_fast_read(output, BATCH_BYTES);
     }
     transmit();
 }
@@ -94,7 +93,6 @@ bool stream_start(wm_stream_t mode, unsigned period_ms)
 void stream_reset(void)
 {
     head = queued = 0;
-    partial_batch = false;
 }
 
 // -----------------------------------------------------------------------------
@@ -122,32 +120,6 @@ static void emit_csv(wm_stream_t mode)
 
     /* A late row starts the next interval at its actual emission time. */
     boundary_ms = now;
-}
-
-static void prepare_batch(void)
-{
-    unsigned count = runtime_fast_available();
-    if (!count)
-    {
-        return;
-    }
-    if (count < BATCH_PAIRS)
-    {
-        /* A batch fills in 630 us. Flush a short tail if an ADC outage
-         * interrupts the stream, even when there are no further scans. */
-        if (!partial_batch)
-        {
-            boundary_ms = get_tick_ms();
-            partial_batch = true;
-        }
-        if (get_tick_ms() - boundary_ms < 2U)
-        {
-            return;
-        }
-    }
-    partial_batch = false;
-    head = 0;
-    queued = runtime_fast_read(output, BATCH_BYTES);
 }
 
 // -----------------------------------------------------------------------------

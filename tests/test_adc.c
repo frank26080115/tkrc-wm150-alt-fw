@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-volatile uint32_t adc_registers[32];
+volatile uint32_t adc_registers[32], timer_registers[32];
 unsigned irq_mask, irq_priority, irq_enabled, irq_pending;
 uint32_t dma_flags, dma_remaining, dma_interrupts;
 unsigned dma_enabled, dma_circular;
@@ -17,9 +17,9 @@ static unsigned previous_length;
 static uint32_t tick, stuck_calibration, calibration_seen;
 static uint32_t event_during_copy, event_during_callback;
 static volatile uint16_t *buffer;
-static unsigned length, scans, faults;
+static unsigned length, half_words, scans, faults;
 static bool stop_on_scan;
-static uint16_t received[WM_ADC_SCAN_LENGTH];
+static uint16_t received[WM_FAST_DMA_WORDS];
 
 void DMA0_Channel0_IRQHandler(void);
 static void test_scan_order_and_transition(void);
@@ -66,12 +66,14 @@ static void test_scan_order_and_transition(void)
     start(true);
     buffer[0] = 0;
     buffer[1] = 4095;
-    interrupt(DMA_FLAG_HTF, 2);
+    assert(half_words == 30);
+    interrupt(DMA_FLAG_HTF, half_words);
     assert(scans == 1 && received[0] == 0 && received[1] == 4095);
+    assert(received[28] == 128 && received[29] == 129);
     interrupt(DMA_FLAG_FTF, 0);
-    assert(scans == 2 && received[0] == 102 && received[1] == 103);
+    assert(scans == 2 && received[0] == 130 && received[1] == 131 && received[29] == 159);
     interrupt(DMA_FLAG_HTF, 1);
-    interrupt(DMA_FLAG_FTF, 4);
+    interrupt(DMA_FLAG_FTF, 2 * half_words);
     assert(scans == 4 && !faults);
     adc_stop();
     check_stopped();
@@ -96,7 +98,7 @@ static void test_bad_completions(void)
     check_stopped();
 
     start(true);
-    interrupt(DMA_FLAG_HTF, 3);  /* Stale half, already writing that buffer. */
+    interrupt(DMA_FLAG_HTF, half_words + 1);  /* Already writing that buffer. */
     assert(!scans && faults == 1);
     check_stopped();
     start(false);
@@ -106,7 +108,7 @@ static void test_bad_completions(void)
     check_stopped();
 
     start(true);
-    buffer[1] = 4096;
+    buffer[half_words - 1] = 4096;
     interrupt(DMA_FLAG_HTF, 2);
     assert(!scans && faults == 1);
     check_stopped();
@@ -162,6 +164,7 @@ static void start(bool fast)
     const unsigned pair[] = {4, 6};
     const unsigned *channels = fast ? pair : full;
     length = fast ? 2 : 5;
+    half_words = fast ? 30 : 5;
     stop_on_scan = false;
     scans = faults = event_during_copy = event_during_callback = calibration_seen = 0;
     dma_flags = DMA_FLAG_FTF | DMA_FLAG_ERR;
@@ -173,15 +176,30 @@ static void start(bool fast)
     assert(calibration_seen == (length == previous_length ? 0U : (ADC_CTL1_CLB | ADC_CTL1_RSTCLB)));
     previous_length = length;
     assert(ADC_CTL0(ADC0) == ADC_CTL0_SM);
-    assert(ADC_CTL1(ADC0) == (ADC_CTL1_ADCON | ADC_CTL1_CTN | ADC_CTL1_DMA |
-                              ADC_CTL1_ETERC | ADC_CTL1_SWRCST | ADC0_1_2_EXTTRIG_REGULAR_NONE));
+    uint32_t trigger = fast ? ADC0_1_EXTTRIG_REGULAR_T2_TRGO :
+                       (ADC_CTL1_CTN | ADC_CTL1_SWRCST | ADC0_1_2_EXTTRIG_REGULAR_NONE);
+    assert(ADC_CTL1(ADC0) == (ADC_CTL1_ADCON | ADC_CTL1_DMA | ADC_CTL1_ETERC | trigger));
+    unsigned sample_time = ADC_SAMPLETIME_239POINT5;
+    if (fast)
+    {
+        sample_time = WM_FAST_100KHZ ? ADC_SAMPLETIME_41POINT5 : ADC_SAMPLETIME_71POINT5;
+        assert(TIMER_CTL0(TIMER2) == TIMER_CTL0_CEN && !TIMER_PSC(TIMER2));
+        assert(TIMER_CTL1(TIMER2) == TIMER_TRI_OUT_SRC_UPDATE);
+        assert(TIMER_SWEVG(TIMER2) == TIMER_SWEVG_UPG && !TIMER_DMAINTEN(TIMER2));
+        assert(TIMER_CAR(TIMER2) == (WM_FAST_100KHZ ? 719U : 1439U));
+        assert(72000000U / (TIMER_CAR(TIMER2) + 1U) == (WM_FAST_100KHZ ? 100000U : 50000U));
+    }
+    else
+    {
+        assert(!TIMER_CTL0(TIMER2));
+    }
     assert(ADC_RSQ0(ADC0) == ((length - 1U) << 20));
     for (unsigned i = 0; i < length; ++i)
     {
         assert(((ADC_RSQ2(ADC0) >> (5U * i)) & 31U) == channels[i]);
-        assert(((ADC_SAMPT1(ADC0) >> (3U * channels[i])) & 7U) == ADC_SAMPLETIME_239POINT5);
+        assert(((ADC_SAMPT1(ADC0) >> (3U * channels[i])) & 7U) == sample_time);
     }
-    for (unsigned i = 0; i < 2U * length; ++i)
+    for (unsigned i = 0; i < 2U * half_words; ++i)
     {
         buffer[i] = 100U + i;
     }
@@ -198,14 +216,15 @@ static void interrupt(uint32_t flags, unsigned remaining)
 
 static void check_stopped(void)
 {
+    assert(!TIMER_CTL0(TIMER2));
     assert(!irq_enabled && !irq_pending && !dma_interrupts && !dma_enabled && !dma_flags);
     assert(!(ADC_CTL1(ADC0) & (ADC_CTL1_ADCON | ADC_CTL1_DMA)));
 }
 
 void runtime_scan_isr(const uint16_t *scan, unsigned count)
 {
-    assert(irq_mask && count == length && !dma_flags);
-    assert(scan != buffer && scan != buffer + length);
+    assert(irq_mask && count == half_words && !dma_flags);
+    assert(scan != buffer && scan != buffer + half_words);
     memcpy(received, scan, count * sizeof *scan);
     ++scans;
     dma_flags = event_during_callback;
@@ -236,7 +255,8 @@ void dma_deinit(unsigned periph, unsigned channel)
 void dma_init(unsigned periph, unsigned channel, dma_parameter_struct *config)
 {
     assert(periph == DMA0 && channel == DMA_CH0);
-    assert(config->number == 2U * length && config->periph_addr == (uintptr_t)&ADC_RDATA(ADC0));
+    assert(!TIMER_CTL0(TIMER2));
+    assert(config->number == 2U * half_words && config->periph_addr == (uintptr_t)&ADC_RDATA(ADC0));
     assert(config->periph_width == DMA_PERIPHERAL_WIDTH_16BIT);
     assert(config->memory_width == DMA_MEMORY_WIDTH_16BIT);
     assert(config->memory_inc == DMA_MEMORY_INCREASE_ENABLE);
@@ -253,7 +273,13 @@ void dma_interrupt_flag_clear(unsigned periph, unsigned channel, uint32_t flags)
 
 void rcu_periph_clock_enable(unsigned clock)
 {
-    assert(clock == RCU_ADC0);
+    assert(clock == RCU_ADC0 || clock == RCU_TIMER2);
+}
+
+void timer_deinit(uint32_t timer)
+{
+    assert(timer == TIMER2 && !(ADC_CTL1(ADC0) & ADC_CTL1_ADCON));
+    memset((void *)timer_registers, 0, sizeof timer_registers);
 }
 
 void rcu_periph_reset_enable(unsigned reset)

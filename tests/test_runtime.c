@@ -483,25 +483,28 @@ static void test_fast_entry(void)
         assert(!runtime_log_close(&w));
         uint8_t bytes[60];
         assert(!runtime_fast_read(bytes, sizeof bytes));
-        for (unsigned i = 0; i < 12000; ++i)
+        unsigned elapsed_us = 0;
+        for (unsigned i = 0; i < 12000; i += WM_FAST_BATCH_PAIRS)
         {
             scan[WM_RANK_VOLTAGE] = i % 2 ? 0 : 4095;
             scan[WM_RANK_CURRENT] = (i * 997U) & 4095U;
             complete();
-            if (i % 24 == 23)
+            elapsed_us += WM_FAST_BATCH_PAIRS * WM_FAST_PAIR_US;
+            if (elapsed_us >= 1000)
             {
+                elapsed_us -= 1000;
                 tick();
                 runtime_poll();
             }
-            assert(runtime_fast_read(bytes, sizeof bytes) == 4);
+            assert(runtime_fast_read(bytes, sizeof bytes) == sizeof bytes);
             assert((bytes[0] | ((bytes[1] & 63U) << 6)) == scan[WM_RANK_VOLTAGE]);
             assert(((bytes[2] & 63U) | ((bytes[3] & 63U) << 6)) == scan[WM_RANK_CURRENT]);
         }
-        for (unsigned i = 0; i < 490; ++i)
+        for (unsigned i = 0; i < 495; i += WM_FAST_BATCH_PAIRS)
         {
             complete();
         }
-        assert(snapshot().dropped == 10 && snapshot().pairs == 12490);
+        assert(snapshot().dropped == 15 && snapshot().pairs == 12495);
         runtime_session_lost();
         assert(snapshot().discarded == 480 && !runtime_fast_read(bytes, sizeof bytes));
         dma_error();
@@ -522,7 +525,7 @@ static void test_fast_entry(void)
         runtime_poll();
         assert(ranks == 2);
         complete();
-        assert(runtime_fast_read(bytes, sizeof bytes) == 4);
+        assert(runtime_fast_read(bytes, sizeof bytes) == sizeof bytes);
         wm_runtime_snapshot_t result = snapshot();
         assert(result.fresh_mask == 6 && !result.meter.fresh && result.adc_faults == 3);
         assert(result.meter.sequence == prior.meter.sequence);
@@ -651,7 +654,20 @@ static void complete(void)
 {
     assert(!irq_mask && ranks);
     __disable_irq();
-    runtime_scan_isr(ranks == 2 ? &scan[WM_RANK_VOLTAGE] : scan, ranks);
+    if (ranks == 2)
+    {
+        uint16_t block[WM_FAST_DMA_WORDS];
+        for (unsigned i = 0; i < WM_FAST_BATCH_PAIRS; ++i)
+        {
+            block[2 * i] = scan[WM_RANK_VOLTAGE];
+            block[2 * i + 1] = scan[WM_RANK_CURRENT];
+        }
+        runtime_scan_isr(block, WM_FAST_DMA_WORDS);
+    }
+    else
+    {
+        runtime_scan_isr(scan, ranks);
+    }
     __set_PRIMASK(0);
 }
 
@@ -660,7 +676,7 @@ static void advance(unsigned ms)
     for (unsigned t = 0; t < ms; ++t)
     {
         tick();
-        unsigned period = ranks == 2 ? 42U : 105U;
+        unsigned period = ranks == 2 ? WM_FAST_BATCH_PAIRS * WM_FAST_PAIR_US : WM_FULL_SCAN_US;
         unsigned n = (t + 1U) * 1000U / period - t * 1000U / period;
         while (ranks && n--)
         {

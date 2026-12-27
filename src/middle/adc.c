@@ -1,4 +1,4 @@
-/* Continuous ADC0 scans into two alternating halves of DMA0 channel 0. */
+/* ADC0 scans into alternating DMA halves. TIMER2 paces PC STREAM MODE. */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -31,7 +31,8 @@ static const uint8_t fast_channels[] = {
     WM_VOLTAGE_SENSE_ADC_CHANNEL, WM_CURRENT_SENSE_ADC_CHANNEL
 };
 
-static volatile uint16_t samples[2U * WM_ADC_SCAN_LENGTH];
+_Static_assert(WM_FAST_DMA_WORDS >= WM_ADC_SCAN_LENGTH, "DMA half must fit both tables");
+static volatile uint16_t samples[2U * WM_FAST_DMA_WORDS];
 static volatile unsigned active_count;
 static unsigned configured_count;
 static volatile uint32_t expected_event;
@@ -41,6 +42,7 @@ static volatile uint32_t expected_event;
 // -----------------------------------------------------------------------------
 
 static bool deliver_scan(unsigned count, uint32_t event);
+static void setup_fast_timer(void);
 static void setup_adc_dma(unsigned count);
 static bool adc_run_calibration(void);
 static bool wait_for_calibration(uint32_t mask);
@@ -56,6 +58,10 @@ bool adc_start(bool fast)
 
     rcu_periph_clock_enable(RCU_ADC0);
     adc_stop();
+    if (fast)
+    {
+        setup_fast_timer();
+    }
     /* ADC disable stops conversion but retains the sequence and calibration.
      * Re-arm DMA from rank one after a save without resetting ADC0. */
     if (configured_count == count)
@@ -72,15 +78,17 @@ bool adc_start(bool fast)
         adc_deinit(WM_ADC_PERIPH);
         adc_mode_config(ADC_MODE_FREE);
         adc_special_function_config(WM_ADC_PERIPH, ADC_SCAN_MODE, ENABLE);
-        adc_special_function_config(WM_ADC_PERIPH, ADC_CONTINUOUS_MODE, ENABLE);
+        adc_special_function_config(WM_ADC_PERIPH, ADC_CONTINUOUS_MODE, fast ? DISABLE : ENABLE);
         adc_data_alignment_config(WM_ADC_PERIPH, ADC_DATAALIGN_RIGHT);
         adc_channel_length_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, count);
         for (unsigned i = 0; i < count; ++i)
         {
-            adc_regular_channel_config(WM_ADC_PERIPH, i, channels[i], WM_ADC_SAMPLE_TIME);
+            adc_regular_channel_config(WM_ADC_PERIPH, i, channels[i],
+                                       fast ? WM_FAST_SAMPLE_TIME : WM_ADC_SAMPLE_TIME);
         }
         adc_external_trigger_source_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL,
-                                           ADC0_1_2_EXTTRIG_REGULAR_NONE);
+                                           fast ? ADC0_1_EXTTRIG_REGULAR_T2_TRGO :
+                                                  ADC0_1_2_EXTTRIG_REGULAR_NONE);
         adc_external_trigger_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, ENABLE);
         if (!adc_run_calibration())
         {
@@ -90,21 +98,34 @@ bool adc_start(bool fast)
         configured_count = count;
     }
 
-    setup_adc_dma(count);
+    unsigned half_words = fast ? WM_FAST_DMA_WORDS : count;
+    setup_adc_dma(half_words);
     expected_event = DMA_FLAG_HTF;
-    active_count = count;
+    active_count = half_words;
     NVIC_SetPriority(WM_ADC_DMA_IRQ, 1U);
     NVIC_ClearPendingIRQ(WM_ADC_DMA_IRQ);
     NVIC_EnableIRQ(WM_ADC_DMA_IRQ);
     dma_channel_enable(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
     adc_dma_mode_enable(WM_ADC_PERIPH);
-    adc_software_trigger_enable(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL);
+    if (fast)
+    {
+        /* One complete PA4/PA6 sequence per update. Start only after DMA. */
+        TIMER_CTL0(WM_FAST_TIMER) = TIMER_CTL0_CEN;
+    }
+    else
+    {
+        adc_software_trigger_enable(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL);
+    }
     return true;
 }
 
 void adc_stop(void)
 {
     NVIC_DisableIRQ(WM_ADC_DMA_IRQ);
+    if (active_count == WM_FAST_DMA_WORDS)
+    {
+        TIMER_CTL0(WM_FAST_TIMER) = 0;
+    }
     active_count = 0U;
     adc_disable(WM_ADC_PERIPH);
     adc_dma_mode_disable(WM_ADC_PERIPH);
@@ -147,7 +168,7 @@ static bool deliver_scan(unsigned count, uint32_t event)
     }
     dma_interrupt_flag_clear(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, event);
 
-    uint16_t scan[WM_ADC_SCAN_LENGTH];
+    uint16_t scan[WM_FAST_DMA_WORDS];
     unsigned offset = first ? 0U : count;
     for (unsigned i = 0; i < count; ++i)
     {
@@ -172,6 +193,19 @@ static bool deliver_scan(unsigned count, uint32_t event)
 // -----------------------------------------------------------------------------
 // Supporting functions
 // -----------------------------------------------------------------------------
+
+static void setup_fast_timer(void)
+{
+    rcu_periph_clock_enable(RCU_TIMER2);
+    timer_deinit(WM_FAST_TIMER);
+    TIMER_PSC(WM_FAST_TIMER) = 0;
+    TIMER_CAR(WM_FAST_TIMER) = WM_FAST_TIMER_RELOAD;
+    /* Load the divider and reset phase while ADC0 is off. The update
+     * trigger is internal, with no output pin or timer interrupt. */
+    TIMER_SWEVG(WM_FAST_TIMER) = TIMER_SWEVG_UPG;
+    TIMER_INTF(WM_FAST_TIMER) = 0;
+    TIMER_CTL1(WM_FAST_TIMER) = TIMER_TRI_OUT_SRC_UPDATE;
+}
 
 static void setup_adc_dma(unsigned count)
 {

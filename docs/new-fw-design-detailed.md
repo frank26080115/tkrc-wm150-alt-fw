@@ -39,7 +39,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 | Processor | Cortex-M3, 72 MHz from an 8 MHz crystal. AHB/APB1/APB2 run at 72/36/72 MHz. Use fixed-point arithmetic in the acquisition interrupt. |
 | Memory | 128 KiB internal flash in 1 KiB erase pages, 20 KiB SRAM. The current application slot is 90 KiB. Section 8 gives the limits for a relocated build. |
 | Boot | The current HID v4 loader jumps to `0x08009000`. A relocated build needs the matching loader. Retain clock validation and reuse, relocated vectors, the 16-byte `WMF1` / `W150` length and CRC header at image offset `0x104`, and the stamped binary build. |
-| ADC | 12-bit ADC0, 12 MHz, continuous regular scans into DMA0 channel 0. Full and fast tables are defined in section 3. |
+| ADC | 12-bit ADC0, 12 MHz, DMA0 channel 0. Meter scans run continuously. In PC STREAM MODE, TIMER2 triggers one two-channel scan per update. |
 | Servo | PA8, TIMER0 channel 0, 1 MHz counter, 20 ms period. The bootloader uses PA8 as an input before handoff. |
 | Display | Landscape RGB565. SPI1 at 18 MHz, 16-bit words, PB13 clock, PB15 data out, PB12 active-low chip select, PB2 command/data. PB14 is configured as input. DMA0 channel 4 is the proposed TX channel. Verify sustained writes on the board. |
 | USB | Dedicated USBD peripheral at 48 MHz, PA11 D− and PA12 D+. Application CDC ACM virtual serial port, 64-byte bulk packets. Bootloader HID is a separate interface used during boot. |
@@ -91,9 +91,9 @@ With this encoding, a solid screen needs 2,400 run bytes plus 20 header bytes. T
 
 A conversion is one ADC reading. A scan, also called a DMA round, is one pass through the active channel table. A history entry pairs two filtered values from one scan. A measurement log window groups raw samples from multiple complete scans.
 
-**D5 — Two tables with one-way selection.** Keep the 12 MHz ADC clock and 239.5-cycle sample setting for both tables. With 12.5 conversion cycles, one conversion takes 252 / 12 MHz = 21 µs. The current sample follows voltage by 21 µs in both tables. Ranks below are one-based. Pass zero-based indices to the GD32 driver. Bind filter state and calibration to physical channels so a change of rank never changes their meaning.
+**D5 — Two tables with one-way selection.** Keep the 12 MHz ADC clock. Each conversion takes the selected sampling time plus 12.5 ADC cycles. Ranks below are one-based. Pass zero-based indices to the GD32 driver. Bind filter state and calibration to physical channels so a change of rank never changes their meaning.
 
-**Full table** — normal meter operation, power-on default, five conversions per scan, 105 µs per round, about 9,524 samples/s per channel.
+**Full table** — normal meter operation, power-on default. Continuous scans use 239.5 sampling cycles per input. Each conversion takes 21 µs, so five conversions take 105 µs per round, about 9,524 samples/s per channel. Current follows voltage by 21 µs.
 
 | Rank | Pin / ADC input | Meaning | Proposed low-pass time constant |
 | ---: | --- | --- | ---: |
@@ -103,24 +103,37 @@ A conversion is one ADC reading. A scan, also called a DMA round, is one pass th
 | 4 | PA7 / IN7 | Unidentified diagnostic input | 20 ms |
 | 5 | PB0 / IN8 | Servo potentiometer | 250 ms |
 
-**Fast table** — PC STREAM MODE only, two conversions per scan, 42 µs per round, about 23,810 samples/s per channel. Removing three conversions increases the rate for voltage and current by 2.5×.
+**Fast table** — PC STREAM MODE only. Both builds use the same two ranks and wire format. Select the timing constants at build time with `WM_FAST_100KHZ` in [wm_config.h](../inc/wm_config.h). The command remains `start_fast`.
 
 | Rank | Pin / ADC input | Meaning | Stream representation |
 | ---: | --- | --- | --- |
 | 1 | PA4 / IN4 | Main battery voltage | Raw 12-bit ADC code |
 | 2 | PA6 / IN6 | Load current | Raw 12-bit ADC code |
 
+Reserve TIMER2 for fast mode. Its 72 MHz clock and prescaler 0 give a scan rate of `72,000,000 / (CAR + 1)` Hz. Select the timer update event as TRGO and disable ADC continuous conversion so each trigger starts one regular scan. No timer interrupt or pin output is required.
+
+| `WM_FAST_100KHZ` | Nominal pairs/s | CAR | Sampling cycles per input | PA4 to PA6 skew | Two conversions | Trigger period |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 (default) | 50,000 | 1,439 | 71.5 | 7 µs | 14 µs | 20 µs |
+| 1 (experimental) | 100,000 | 719 | 41.5 | 4.5 µs | 9 µs | 10 µs |
+
+The two conversion times exclude trigger latency. The timer sets the interval between successive PA4 samples. Sustained delivery and analog settling at the shorter sampling times require hardware checks.
+
 ### DMA and runtime switching
 
-Replace polling of the 64-scan DMA window. In full mode that window takes 6.72 ms to fill. Each new interrupt must deliver **one complete scan**.
+**Circular DMA.** Enable half-transfer, full-transfer and error interrupts. Read only the completed half while DMA fills the other. The transfer count and offsets below are in 16-bit halfwords. Each fast half contains 15 consecutive PA4/PA6 pairs in scan order.
 
-**Proposed DMA setup.** Use a flat `uint16_t samples[10]` with circular transfer count `2 × N`, where `N` is the active table length. Enable half-transfer, full-transfer and error interrupts. Half-transfer completes the scan at offset 0. Full-transfer completes the scan at offset `N`. Read only the completed half while DMA fills the other. The offsets are 0 and 5 for full, 0 and 2 for fast. A five-element row stride would read stale data in fast mode. Wait for a published sequence number at startup because the interrupt clears the transfer flags.
+| Mode | Scans per half | Transfer count | Half offsets | Completion interval |
+| --- | ---: | ---: | --- | ---: |
+| Full | 1 | 10 | 0 and 5 | 105 µs |
+| Fast, 50 kHz | 15 | 60 | 0 and 30 | 300 µs |
+| Fast, 100 kHz | 15 | 60 | 0 and 30 | 150 µs |
 
 **One-way transition.** Every application boot begins on the full table. Interactive metering, measurement CSV and ADC diagnostic CSV use that table. The only runtime table change is full → fast. Once `start_fast` is accepted, **only an MCU reboot can restore normal operation**. The mode lives in RAM and is independent of the USB session.
 
 1. Accept the command after normal startup and while calibration capture and flash writes are idle. If a previous ADC failure has disabled PWM, entering fast mode must leave it disabled. Immediately latch fast mode, freeze the commanded pulse width, stop normal stream production and disable command processing. Discard unread command bytes, even if they follow the command terminator in the same USB packet.
 2. Finish any in-flight LCD transfer, cancel all ordinary redraws and paint `PC STREAM MODE` once. Finish any started CSV line before sending binary data as specified in section 7. A stalled USB transmitter must not delay the ADC transition.
-3. Finish the last full scan, stop ADC requests and DMA and discard any partial scan. Clear stale transfer, error and pending interrupt flags. Program ranks PA4 then PA6, length two, four DMA halfwords and offsets 0 and 2. Install the raw-pair consumer before restarting from rank one in the first half. Publish only complete two-channel scans.
+3. Finish the last full scan, stop ADC requests and DMA and discard any partial scan. Clear stale transfer, error and pending interrupt flags. Load the timer settings with acquisition stopped. Program ranks PA4 then PA6, length two. Arm the 60-halfword DMA buffer and ADC before starting TIMER2. Start at rank one in the first half.
 4. Run only raw pair capture, USB transport, necessary timekeeping and fault handling. **Do not run any low-pass filter (LPF)** or other sample processing. Stop CSV statistics, charge integration, history, knob tracking, display refresh and tones. Hardware PWM continues at the held width.
 5. On an ADC timeout or DMA error, attempt recovery using only the fast table. Never fall back to five channels, re-enable the CLI, or inject a fault message into the binary stream. A USB bus reset, port close, host disconnect or reconnect cannot change the selected table while the MCU remains powered.
 
@@ -134,7 +147,7 @@ Use the same time unit for both operands of the ratio. Seed from the first valid
 
 | Consumer | Input | Update |
 | --- | --- | --- |
-| Fast PC stream | Every raw PA4 and PA6 pair | Every two-channel scan while in PC STREAM MODE |
+| Fast PC stream | Every raw PA4 and PA6 pair | One batch of 15 scans per completed DMA half |
 | PC measurement statistics | Every raw PA4 and PA6 code during measurement logging | Each full scan, independent of filtering |
 | Charge | Calibrated current from each scan | Each full scan, see section 4 |
 | Servo | Filtered PB0 | Update on full scans only, latch on timer rollover |
@@ -146,10 +159,11 @@ Remove the old 21 ms Kalman update, separate current text smoothing and 100 ms s
 
 **Proposed scheduling.** Use the millisecond tick for wall-clock deadlines and the active scan period for integration. Test elapsed time with unsigned subtraction across tick wrap. Advance history and display deadlines by their period. Use the first completed scan at or after each 25 ms deadline for history. At the nominal meter rate a 25 ms interval contains 238–239 full scans. A fixed scan divisor would introduce drift. Skip obsolete frames and render the latest snapshot. Never synthesize missing measurements by repeating one late sample. Logging uses the actual emission time as specified in section 7.
 
-| Mode | CPU cycles per scan at 72 MHz | Proposed average acquisition budget (25%) | Hard limit for latency plus processing |
+| Mode | CPU cycles per DMA half at 72 MHz | Proposed average acquisition budget (25%) | Hard limit for latency plus processing |
 | --- | ---: | ---: | ---: |
 | Full | 7,560 | 1,890 cycles | < 105 µs |
-| Fast | 3,024 | 756 cycles | < 42 µs |
+| Fast, 50 kHz | 21,600 | 5,400 cycles | < 300 µs |
+| Fast, 100 kHz | 10,800 | 2,700 cycles | < 150 µs |
 
 Measure the worst case at coinciding deadlines with USB and LCD active in meter mode and with continuous CDC transfers in fast mode. Detect DMA errors, unexpected half order, pending completions indicating overrun and a stopped scan counter. Count faults and invalidate affected intervals. On failure in meter mode, [shut down PWM](#5-servo-pulse-generation) before attempting to restart acquisition. In fast mode retain the fixed PWM command and recover using the two-channel table. If time is tight, move work such as rendering conversions and snapshot formatting to the foreground. Keep per-scan filtering, statistics and integration in the full-scan completion path. In fast mode keep the interrupt limited to pair capture and buffer management.
 
@@ -342,9 +356,9 @@ Use the existing USB CDC ACM virtual COM port and Embedded CLI. The current deve
 
 **Command isolation.** Stop feeding Embedded CLI as soon as the start command is accepted. Check the mode before dispatching another byte or starting a new console session. The existing `delay_ms()` in `src/sys_utils.c` calls `cli_process()`. Remove this dependency or bypass that helper throughout fast-mode entry, acquisition and fault recovery. No delay or USB event may reactivate command handling.
 
-**USB handling.** Discard bulk OUT data without inspecting it. Continue servicing USB control requests, endpoint housekeeping and bulk IN completions so the device can enumerate and transmit. In the current transport, consume the `usb_cdc_new_session()` indication independently of `cli_process()` so writes can resume after reconfiguration. On reconnect, discard stale buffered data and send fresh pairs as soon as the transport is writable. Do not send a new greeting, prompt or acknowledgement on reconnect.
+**USB handling.** Discard bulk OUT data without inspecting it. Continue servicing USB control requests, endpoint housekeeping and bulk IN completions so the device can enumerate and transmit. Consume the `usb_cdc_new_session()` indication independently of `cli_process()` so writes can resume after reconfiguration. On reconnect, discard stale buffered data and any DMA batch spanning the session boundary. Resume with the first complete fresh batch. Do not send a new greeting, prompt or acknowledgement on reconnect.
 
-**Acquisition.** Display `PC STREAM MODE` once. Send one raw voltage/current pair per two-channel scan in acquisition order, nominally every 42 µs. No LPF, calibration, averaging or decimation is applied. Neither the 25 ms history timer nor a CSV deadline gates this stream.
+**Acquisition.** Display `PC STREAM MODE` once. Acquire one raw voltage/current pair per TIMER2 trigger at the [configured rate](#scan-definition). Preserve scan order. No LPF, calibration, averaging or decimation is applied. Neither the 25 ms history timer nor a CSV deadline gates this stream.
 
 **Binary payload.** Each ADC value is 12 bits. Send two bytes per value and four bytes per scan. Each byte contains **two identification bits and six data bits**. Every byte in the acquisition payload identifies its channel and which half of the sample it carries. There are no timestamps, delimiters, packet headers, calibration, averaging or text in this payload. Use a binary serial reader with newline translation and software flow control disabled. All 256 byte values can occur.
 
@@ -375,13 +389,18 @@ I = (b[2] & 0x3F) | ((b[3] & 0x3F) << 6);
 | `0xABC` | `0x123` | `3C 6A A3 C4` |
 | `0xFFF` | `0xFFF` | `3F 7F BF FF` |
 
-**PC decoder.** Preserve partial pairs across reads. Accept only tag order `00 → 01 → 10 → 11`, then publish one pair. On a mismatch discard the partial pair and wait for tag `00`, reusing the mismatching byte immediately if it already carries `00`. These tags allow alignment recovery. They cannot detect a change confined to the data bits or the loss of a whole four-byte pair. A PC may infer relative sample times at 42 µs per pair only while capture is continuous. PA4 precedes PA6 by 21 µs. The emission-time rule in D8 applies to measurement CSV.
+**PC decoder.** Preserve partial pairs across reads. Accept only tag order `00 → 01 → 10 → 11`, then publish one pair. On a mismatch discard the partial pair and wait for tag `00`, reusing the mismatching byte immediately if it already carries `00`. These tags allow alignment recovery. They cannot detect a change confined to the data bits or the loss of a whole four-byte pair. Save the initial JSON header with each capture. For a continuous segment, use 20 µs per pair with current 7 µs after voltage at 50 kHz, or 10 µs per pair with current 4.5 µs after voltage at 100 kHz. The emission-time rule in D8 applies to measurement CSV.
 
-**Continuous output.** Send exactly one `OK` line on initial entry, then only tagged sample bytes. There is no trailer, text status, drop-count report or end marker. A PC ending its own capture should discard any incomplete final pair. Starting a reader partway through an existing stream requires only tag alignment.
+**Continuous output.** Send one `OK` line ending in CRLF, then one [JSON header](fast-data-streaming.md#stream-header) ending in LF on initial entry. Send only tagged sample bytes after that LF. There is no trailer, text status, drop-count report or end marker. A PC ending its own capture should discard any incomplete final pair. Starting a reader partway through an existing stream requires only tag alignment.
 
-**Fast stream transport.** At one pair per 42 µs, the device produces about 23,810 pairs/s or **95,238 bytes/s**. Buffer 480 complete pairs in a single-producer, single-consumer ring. Publish a pair only after all four bytes are written. The 1,920-byte ring spans about 20.16 ms. Send up to 15 pairs per CDC write, normally 60 bytes every 630 µs, about 1,587 transfers/s. This avoids the extra zero-length transfer the current driver appends at exactly 64 bytes. These batches are invisible to the decoder. One write per millisecond would be insufficient. Measure sustained throughput and interrupt latency on the board.
+**Fast stream transport.** Buffer 480 complete pairs in a single-producer, single-consumer ring. Each binary CDC write carries exactly 15 pairs (60 bytes), avoiding the extra zero-length transfer the current driver appends at exactly 64 bytes. Host reads can split or combine batches. See the [PC receiver guide](fast-data-streaming.md) for session handling and decoding.
 
-If the ring fills, discard incoming pairs whole and keep sampling. Never overwrite data being transmitted. Count firmware drops internally for instrumentation. This counter is unavailable through the disabled console. For throughput tests compare the received pair count with an independent scan count.
+| Rate | Payload bytes/s | Time per batch | Average CDC writes/s | Empty ring capacity in time |
+| --- | ---: | ---: | ---: | ---: |
+| 50 kHz | 200,000 | 300 µs | 3,333⅓ | 9.6 ms |
+| 100 kHz | 400,000 | 150 µs | 6,666⅔ | 4.8 ms |
+
+If the ring fills, discard incoming batches whole and keep sampling. Never overwrite data being transmitted. Count firmware drops internally for instrumentation. This counter is unavailable through the disabled console. Use long timed captures to measure delivered pairs per second.
 
 ### Measurement CSV
 
@@ -568,14 +587,14 @@ The reference application build with Arm GCC 10.3.1 and all five default splashe
 
 | Proposed working storage | Bytes | Calculation |
 | --- | ---: | --- |
-| ADC double buffer | 20 | 2 scans × 5 halfwords maximum, 4 halfwords active in fast mode |
+| ADC double buffer | 120 | 2 halves × 15 pairs × 2 halfwords in fast mode, 10 halfwords active in meter mode |
 | Voltage and current histories | 1,312 | 2 × 328 halfwords |
 | Two RGB565 rows | 1,280 | 2 × 320 halfwords |
 | Both plots' prepared vertical spans | 1,052 | 2 plots × 263 columns × 2 one-byte Y coordinates |
 | Normal CSV line buffer | 128 | One pending row, track bytes sent |
 | Fast acquisition ring | 1,920 | 480 pairs × 4 tagged bytes |
 | One shared page construction buffer | 1,024 | Reuse for writes and verification |
-| **Named buffers** | **6,736** | Excludes filter state, control data, strings, alignment and stack |
+| **Named buffers** | **6,836** | Excludes filter state, control data, strings, alignment and stack |
 
 These are gross sizes. Remove obsolete allocations such as the old 640-byte ADC window and duplicate 500-point histories when replacing those paths. Do not copy the new histories into every display snapshot. A full RGB565 screen would take 153,600 bytes. Keep buffers static, measure stack high-water use with simultaneous interrupts, and inspect the linker map for unexpected floating-point formatting or duplicated tables. Because fast mode lasts until reboot, the fast ring can reuse storage for retired plot buffers if needed. Finish all LCD transfers and release their buffers first. The gross total above assumes separate allocations.
 
@@ -612,9 +631,9 @@ For this repository, run `build.bat all test` on Windows or `make all test` with
 | 10 s of on-time normal operation | 400 paired history writes and 100, 200 or 400 measurement rows at 100, 50 or 25 ms. ADC CSV yields 100 rows in a separate run. Exercise tick wrap. |
 | Delayed emission and nonlinear calibration | A 107 ms first window ending at 12,307 ms prints `12307`. Each sample counts exactly once. The two-slope example yields 5.00 A. Check resets of both extrema, sums and counts. |
 | CSV selection and stalls | The latest valid start replaces the prior CSV stream. A stale stop has no effect. Stall the PC while metering continues. Resume with an extended measurement window or the latest diagnostic snapshot, without a burst of old rows. |
-| One-way entry from interactive mode and each CSV mode | Full DMA offsets 0 and 5 change to 0 and 2. Complete a started CSV line, discard any partial window and emit only tagged pairs after the entry acknowledgement. No stale ranks or mixed data. |
+| One-way entry from interactive mode and each CSV mode | Full DMA offsets 0 and 5 change to 0 and 30. Check the selected timer period, ADC sampling cycles and 15 pairs per DMA half in both builds. Complete a started CSV line, discard any partial window and emit only tagged pairs after the JSON header terminator. No stale ranks or mixed data. |
 | Fast mode input isolation | Deliver `start_fast` and another command in one USB packet. Send more commands including `reboot`, `start_adc` and `start_log` after entry. Exercise delays and ADC error recovery. Verify no further parser calls, side effects, echoes or prompts. |
-| Fast mode USB interruptions | Close the port, reset the USB bus and reconnect while the MCU remains powered. Only raw output resumes. No CLI initialization, greeting, status line, change in PWM or return to the full table. A simulated MCU reboot restores five-channel metering. |
+| Fast mode USB interruptions | Close the port, reset the USB bus and reconnect while the MCU remains powered. Drop queued data and a partially acquired DMA batch. Resume with fresh 60-byte batches. No CLI initialization, greeting, status line, change in PWM or return to the full table. A simulated MCU reboot restores five-channel metering. |
 | Unfiltered fast stream | Feed alternating rail codes and single-scan impulses. Recover all 12,000 pairs from 48,000 bytes with no smoothing or decimation. Check every code, wire examples, fragmented reads, CR and LF in the payload and ring wrap. |
 | Fast stream loss | Remove one byte at each position and recover alignment on the next intact pair. A missing whole pair is invisible to the tags. Stall USB until the ring fills. Verify whole-pair drops internally and no text inserted into the stream. |
 | Normal-mode ADC failure | Test startup failure, a DMA error and an unexpected scan stall with PWM active. Verify PA8 stays low with no subsequent pulses. A constant input with valid scans and a planned flash pause must not trip the fault. Check a failed flash restart separately. |
@@ -637,4 +656,4 @@ Only after the planned erase and installation of the new loader and application 
 1. Verify bootloader handoff, fresh-device startup, CDC enumeration, HID updates that retain settings and reset recovery. Confirm flash save duration, gap accounting and PWM behavior across a save.
 2. Verify the PA8 waveform with the driven load disconnected. Check first pulse, travel, response, entry into PC STREAM MODE, pulse hold through USB interruptions, reboot and complete PWM shutdown on unexpected normal-mode ADC failure. Measure ADC timing, channel settling, zero offsets, reference accuracy and charge drift against known inputs.
 3. In meter mode combine 25 ms logging, large plot changes and knob movement. Confirm the buzzer stays silent. Measure maximum ISR time, dropped scans, stable PWM framing, 10 Hz animation, USB response and stack margin.
-4. In PC STREAM MODE confirm the fixed label, no meter redraws and correct voltage/current order. Measure sustained pairs/s and packet rate, compare the number of emitted pairs against an independent scan count over a long capture, and stall the PC. Verify by instrumentation that dropped pairs are counted. Confirm that host commands and USB reconnects leave the mode unchanged. Reboot the MCU to verify normal startup. Record measured limits before advertising a guaranteed streaming rate.
+4. In PC STREAM MODE confirm the fixed label, no meter redraws and correct voltage/current order. Run a long capture for each build with the [PC counter](../tools/fast_stream_test.py). Divide complete decoded pairs by the actual elapsed time after warm-up. A nominal 600 s yields 30,000,000 pairs at 50 kHz or 60,000,000 at 100 kHz. Report the observed rate and tag mismatches. Clock differences and buffering affect the count, and valid tags alone cannot prove continuity. Confirm that host commands and USB reconnects leave the mode unchanged. Reboot the MCU to verify normal startup.

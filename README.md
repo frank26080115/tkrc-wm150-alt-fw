@@ -106,6 +106,21 @@ console accepts commands after the two-second splash.
 
 ## Logging and PC STREAM MODE
 
+For the desktop plot, install the Python dependencies and try a simulated
+load without connecting the meter.
+
+```powershell
+python -m pip install numpy PySide6 pyserial
+python tools/usb_stream_rx.py --fake
+```
+
+**Check the servo before starting a real capture.** The meter holds the
+last pulse and ignores the knob until MCU reset. Run
+`python tools/usb_stream_rx.py` to detect the port automatically or
+`python tools/usb_stream_rx.py COM5 --log run.csv` to choose a port and
+record every pair. See the [desktop receiver guide](docs/fast-data-streaming.md#desktop-receiver)
+for zoom, pan, PNG export, raw logging and reconnects.
+
 Wait for the `> ` prompt and finish any pending capture or save. Interactive
 commands echo. Read through the `OK\r\n` line before consuming payload.
 While in CSV mode only complete stream starts and the matching stop act.
@@ -132,22 +147,42 @@ reset, reconfiguration, suspend or detected port close ends CSV.
 **Fast mode disables all commands, including `reboot`.** The screen stays
 on `PC STREAM MODE` and the knob is ignored. Use a binary reader with
 newline conversion and software flow control disabled. Any byte can occur.
-After the one entry acknowledgement each scan sends four bytes, with tags
+After `OK\r\n`, read one [JSON header](docs/fast-data-streaming.md#stream-header)
+with the rate, channel timing, encoding and active calibration. The byte
+immediately after its LF starts the binary stream. Each scan sends four bytes, with tags
 in bits 7–6 in order 0, 1, 2, 3. The low six bits carry PA4 voltage low,
 voltage high, PA6 current low and current high. Combine each low part with
 its high part shifted left by six. There is no filtering or calibration.
 
 Keep partial pairs between reads. On a tag mismatch look for the next
 tag 0, including the current byte. A whole missing pair is undetectable.
-The 480-pair queue drops new pairs on overflow. Reopening the port resumes
-fresh data without acknowledgement or a trailer. After a detected DTR
+The 480-pair queue drops new 15-pair blocks on overflow. Reopening the port resumes
+fresh data without repeating the header or acknowledgement. After a detected DTR
 close, raise DTR on reopen, send a byte or re-enumerate so a receive-only
 client can resume. Fast mode discards all incoming bytes. Reset the MCU or remove
 **all** power to exit. Battery power alone can keep the held pulse active.
-See the [wire examples](docs/new-fw-design-detailed.md#pc-stream-mode).
-The 42 µs pair period and 95,238 bytes/s are design estimates.
+See the [PC receiver guide](docs/fast-data-streaming.md) for wire examples,
+reconnect handling and a Python capture tool.
+
+The default rate is **50 kHz per channel** (200,000 bytes/s). For an
+experimental **100 kHz** (400,000 bytes/s), set `WM_FAST_100KHZ` to `1` in
+[`inc/wm_config.h`](inc/wm_config.h). Both builds use the same command and
+wire format. The timer sets the nominal sample rate. Sustained USB throughput
+and analog settling still need hardware tests.
+
+To [count pairs for ten minutes](docs/fast-data-streaming.md#long-run-sample-count)
+with pySerial installed, run `python tools/fast_stream_test.py COM5 --seconds 600`.
+The tool reads the rate from the header. When already streaming, use
+`--attach` and supply `--rate 50000` or `--rate 100000` for comparison.
+The tool starts fast mode unless attaching. Check the servo position first.
 
 ## Build and test
+
+To build the experimental rate alongside the default without editing the header,
+run `build.bat WM_FAST_100KHZ=1 all test`. This writes `build/100khz/wm150.bin`.
+Verify it with `python -B tools/check_release.py --100khz`. Combining this
+option with `WM_COMPACT_FONTS=1` writes `build/compact/100khz/wm150.bin`
+and requires both `--compact` and `--100khz` for verification.
 
 Run `build.bat` on Windows or `make` with the ARM GNU toolchain on PATH.
 The build uses Python 3 to stamp the exact application length and CRC32.
@@ -167,7 +202,7 @@ and large layout choices on the device.
 To try the compact fonts without editing the header, run
 `build.bat WM_COMPACT_FONTS=1 all test`. This writes
 `build/compact/wm150.bin` separately from `build/wm150.bin` and saves
-7,924 bytes of flash with the supplied artwork. After building the loader and
+about 7.7 KiB of flash with the supplied artwork. After building the loader and
 compact application, run `python -B tools/check_release.py --compact` to verify
 that image. The checker prints the full application path before testing.
 

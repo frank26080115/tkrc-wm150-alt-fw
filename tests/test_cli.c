@@ -16,6 +16,7 @@
 #include "runtime.h"
 #include "sys_utils.h"
 #include "version.h"
+#include "wm_consts.h"
 
 #include "cdc_acm_core.h"
 #include "usbd_lld_core.h"
@@ -30,6 +31,8 @@ static char reply[50000];
 static size_t reply_len;
 static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
 static uint16_t scan[WM_RANK_COUNT] = {10, 1000, 200, 30, 2000};
+static uint16_t fast_block[WM_FAST_DMA_WORDS];
+static unsigned fast_words;
 static bool scanning, fast_table, fail_write, fail_start, alternating;
 
 void USBD_LP_CAN0_RX0_IRQHandler(void);
@@ -46,6 +49,7 @@ static void test_stream_switches(void);
 static void test_fast_usb(void);
 static void test_fast_delivery(void);
 static void test_fast_sessions(void);
+static void check_session_boundary(void);
 static void expect_fresh_batch(void);
 static void expect_pair(unsigned index, unsigned voltage, unsigned current);
 static void preset(const wm_settings_t *calibration);
@@ -714,7 +718,7 @@ static void test_fast_usb(void)
     const char ignored[] = "reboot\rstart_adc\rstart_log 25\rend_fast\rhelp\rcalib_destroy\r";
     for (wm_stream_t from = WM_INTERACTIVE; from <= WM_ADC_CSV; ++from)
     {
-        char expected[160] = "";
+        char expected[640] = "";
         if (from == WM_LOG_CSV)
         {
             /* Synthetic limits force a row longer than one bulk packet. */
@@ -755,6 +759,17 @@ static void test_fast_usb(void)
             }
         }
 
+        size_t prefix = strlen(expected);
+        snprintf(expected + prefix, sizeof expected - prefix,
+                 "{\"format\":\"wm150-v1\",\"firmware\":\"%s\",\"rate_hz\":%u,"
+                 "\"current_delay_ns\":%u,\"adc_bits\":12,\"bytes_per_pair\":4,"
+                 "\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"],"
+                 "\"voltage_mV\":%s,\"current_mA\":%s}\n",
+                 firmware_version, WM_FAST_100KHZ ? 100000U : 50000U, WM_FAST_100KHZ ? 4500U : 7000U,
+                 from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,1000]]}" :
+                                      "{\"source\":\"nominal\",\"points\":[[0,0],[1536,19875]]}",
+                 from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,4000000000]]}" :
+                                      "{\"source\":\"nominal\",\"points\":[[0,0],[4095,160000]]}");
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
         unsigned calls = resets, saved = writes;
         wm_runtime_snapshot_t prior = snapshot();
@@ -774,33 +789,30 @@ static void test_fast_usb(void)
         send_line(ignored);
         expect_fresh_batch();
 
-        /* Three pairs survive an ADC outage and are flushed as a short
-         * binary packet. Neither a failed retry nor the next restart
-         * may enable command handling, redraw the LCD or resume PB0. */
+        /* The partial block disappears on shutdown. A failed retry and
+         * the next restart must leave the CLI, LCD and PB0 inactive. */
         reply_len = 0;
+        scan[WM_RANK_VOLTAGE] = 0;
+        scan[WM_RANK_CURRENT] = 4095;
         for (unsigned i = 0; i < 3; ++i)
         {
             step(true);
         }
-        assert(!reply_len);
+        assert(!reply_len && fast_words == 6);
         runtime_adc_fault_isr();
         fail_start = true;
         send_line(ignored);
-        for (unsigned i = 0; i < 300; ++i)
+        for (unsigned i = 0; i < 11000U / WM_FAST_PAIR_US; ++i)
         {
             step(true);
         }
-        assert(reply_len == 12 && !scanning && snapshot().adc_faults == 2);
-        for (unsigned i = 0; i < 3; ++i)
-        {
-            expect_pair(i, 0xABC, 0x123);
-        }
+        assert(!reply_len && !fast_words && !scanning && snapshot().adc_faults == 2);
         fail_start = false;
-        for (unsigned i = 0; i < 300 && !scanning; ++i)
+        for (unsigned i = 0; i < 11000U / WM_FAST_PAIR_US && !scanning; ++i)
         {
             step(true);
         }
-        assert(scanning && fast_table && reply_len == 12);
+        assert(scanning && fast_table && !reply_len);
         send_line(ignored);
         expect_fresh_batch();
         if (from == WM_LOG_CSV)
@@ -819,6 +831,21 @@ static void test_fast_usb(void)
         assert(after.meter.history.writes == prior.meter.history.writes);
         panel_expect_fast();
     }
+
+    /* Header reflects unsaved edits and fractional ADC coordinates. */
+    wm_settings_t working = {.font_policy = WM_FONT_SMALL};
+    working.channel[WM_CURRENT].has_zero = true;
+    working.channel[WM_CURRENT].zero_q4 = 1608;
+    working.channel[WM_CURRENT].a = (wm_reference_t){5000, 1100 * 16};
+    preset(&working);
+    set_scan(0, 1600);
+    boot();
+    exchange("calib_curr_b 10000\r");
+    settle();
+    send_line("start_fast\r");
+    drain();
+    assert(strstr(reply, "\"current_mA\":{\"source\":\"measured\","
+                         "\"points\":[[100.5,0],[1100,5000],[1600,10000]]}}\n"));
 
     /* Reset the USB bus before the first OK has left the device. */
     preset(NULL);
@@ -845,6 +872,7 @@ static void test_fast_usb(void)
 static void test_fast_delivery(void)
 {
     uint32_t before = snapshot().pairs;
+    unsigned start_us = now_us;
     reply_len = 0;
     unsigned packets = 0;
     for (unsigned i = 0; i < 12000; ++i)
@@ -859,11 +887,13 @@ static void test_fast_delivery(void)
         step(true);
         if (reply_len != previous)
         {
+            assert((i + 1U) % WM_FAST_BATCH_PAIRS == 0);
             assert(reply_len == previous + 60);
             ++packets;
         }
     }
     assert(packets == 800 && reply_len == 48000);
+    assert(now_us - start_us == 12000U * WM_FAST_PAIR_US);
     assert(!snapshot().dropped && snapshot().pairs == before + 12000);
     for (unsigned i = 0; i < 12000; ++i)
     {
@@ -895,13 +925,13 @@ static void test_fast_sessions(void)
     {
         step(false);
     }
-    assert(!usb_cdc_tx_ready() && runtime_fast_available() == 9);
+    assert(!usb_cdc_tx_ready() && !runtime_fast_available() && fast_words == 18);
     setup(0, USB_SET_CONFIGURATION, 1, 0);
     assert(!host_in(0, reply));
     runtime_poll();
     assert(usb_cdc_tx_ready() && !runtime_fast_available());
     open_port(true);
-    expect_fresh_batch();
+    check_session_boundary();
 
     for (unsigned event = 0; event < 5; ++event)
     {
@@ -958,10 +988,31 @@ static void test_fast_sessions(void)
             enumerate();
         }
         runtime_poll();
-        assert(usb_cdc_tx_ready() && snapshot().discarded == discarded + 62);
+        /* Of 47 offline pairs, three blocks are accounted for and two
+         * pairs are still in the DMA half that spans the session change. */
+        assert(usb_cdc_tx_ready() && snapshot().discarded == discarded + 60);
+        assert(fast_words == 4);
         assert(!runtime_fast_available() && snapshot().ranks == 2);
-        expect_fresh_batch();
+        check_session_boundary();
     }
+}
+
+static void check_session_boundary(void)
+{
+    wm_runtime_snapshot_t before = snapshot();
+    scan[WM_RANK_VOLTAGE] = 123;
+    scan[WM_RANK_CURRENT] = 456;
+    reply_len = 0;
+    /* Discard the entire mixed block, even the post-reconnect suffix. */
+    unsigned remaining = (WM_FAST_DMA_WORDS - fast_words) / 2;
+    for (unsigned i = 0; i < remaining; ++i)
+    {
+        step(true);
+    }
+    assert(!fast_words && !reply_len && !runtime_fast_available());
+    assert(snapshot().pairs == before.pairs + WM_FAST_BATCH_PAIRS);
+    assert(snapshot().discarded == before.discarded + WM_FAST_BATCH_PAIRS);
+    expect_fresh_batch();
 }
 
 static void expect_fresh_batch(void)
@@ -969,8 +1020,9 @@ static void expect_fresh_batch(void)
     scan[WM_RANK_VOLTAGE] = 0xABC;
     scan[WM_RANK_CURRENT] = 0x123;
     reply_len = 0;
-    for (unsigned i = 0; i < 15; ++i)
+    for (unsigned i = 0; i < WM_FAST_BATCH_PAIRS; ++i)
     {
+        assert(!reply_len);
         step(true);
     }
     assert(reply_len == 60);
@@ -1092,7 +1144,7 @@ static void settle(void)
 static void step(bool read_host)
 {
     unsigned previous = get_tick_ms();
-    unsigned duration = fast_table ? 42U : WM_FULL_SCAN_US;
+    unsigned duration = fast_table ? WM_FAST_PAIR_US : WM_FULL_SCAN_US;
     now_us += duration;
     ppm_mock_advance(duration);
     if (previous != get_tick_ms())
@@ -1107,7 +1159,13 @@ static void step(bool read_host)
         }
         if (fast_table)
         {
-            runtime_scan_isr(&scan[WM_RANK_VOLTAGE], 2);
+            fast_block[fast_words++] = scan[WM_RANK_VOLTAGE];
+            fast_block[fast_words++] = scan[WM_RANK_CURRENT];
+            if (fast_words == WM_FAST_DMA_WORDS)
+            {
+                fast_words = 0;
+                runtime_scan_isr(fast_block, WM_FAST_DMA_WORDS);
+            }
         }
         else
         {
@@ -1272,12 +1330,18 @@ bool wm_settings_flash_write(uint32_t address, const uint8_t *data)
 bool adc_start(bool fast)
 {
     assert(!scanning);
+    fast_words = 0;
     fast_table = fast;
     scanning = !fail_start;
     return scanning;
 }
 
-void adc_stop(void) { scanning = false; }
+void adc_stop(void)
+{
+    fast_words = 0;
+    scanning = false;
+}
+
 uint32_t get_tick_ms(void) { return origin_ms + now_us / 1000U; }
 void sync_tick_ms(void) {}
 void lcd_init(void) {}

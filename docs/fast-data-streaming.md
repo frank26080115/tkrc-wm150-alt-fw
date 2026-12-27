@@ -1,0 +1,309 @@
+# WM150 PC STREAM MODE
+
+## Performance specifications
+
+The WM150 alternative firmware samples **50,000 voltage/current pairs per second** by default. The experimental build doubles that rate. These are exact timer divisors at the nominal clock frequency. Sustained delivery, clock accuracy and analog settling still require board tests.
+
+| Parameter | Default | Experimental |
+| --- | ---: | ---: |
+| `WM_FAST_100KHZ` in [wm_config.h](../inc/wm_config.h) | `0` | `1` |
+| Sample rate per channel | **50 kHz** | **100 kHz** |
+| ADC conversions/s across both channels | 100,000 | 200,000 |
+| Pair interval | **20 µs** | **10 µs** |
+| Current sample delay after voltage | 7 µs | 4.5 µs |
+| TIMER2 ticks per scan at 72 MHz | 1,440 | 720 |
+| ADC sampling cycles per input at 12 MHz | 71.5 | 41.5 |
+| Time for both conversions | 14 µs | 9 µs |
+| Payload excluding USB overhead | **200,000 B/s** | **400,000 B/s** |
+| Raw file size per minute / hour | 12 MB / 720 MB | 24 MB / 1,440 MB |
+| Empty queue capacity in time | 9.6 ms | 4.8 ms |
+| Time to acquire 15 pairs | 300 µs | 150 µs |
+| Average 60-byte transfers/s | 3,333.33 | 6,666.67 |
+
+Both builds use USB full-speed CDC ACM with a 64-byte bulk endpoint limit. Each pair contains two unsigned 12-bit codes (0–4095), packed into four bytes. The queue holds 480 pairs (1,920 bytes). No averaging, low-pass filtering, calibration or decimation is applied.
+
+Each TIMER2 update starts one scan of PA4 voltage followed by PA6 current. Each conversion adds 12.5 cycles to the sampling time. The ADC waits for the next trigger after the second conversion. Shorter sampling times reduce the time for the analog inputs to settle, especially at 100 kHz.
+
+**The rate is fixed at build time.** Both images use `start_fast` and identical payloads. Read `rate_hz` from the JSON header. Normal metering and CSV keep their existing timing.
+
+**Before starting, check the servo output.** The meter repeats the last commanded PA8 pulse every 20 ms, including a manual `pwm` override, and ignores the knob until MCU reset. A faulted output stays off. Closing the port does not release the hold. There is **no stop command**.
+
+## Desktop receiver
+
+Run [usb_stream_rx.py](../tools/usb_stream_rx.py) from the repository root. Install the dependencies once with `python -m pip install numpy PySide6 pyserial`. Fake mode only needs NumPy and PySide6.
+
+| Command | Action |
+| --- | --- |
+| `python tools/usb_stream_rx.py --fake` | Display a simulated pulsed load with no serial access. The unlogged demo opens with ten seconds of history. |
+| `python tools/usb_stream_rx.py` | Detect a single CDC port matching `28E9:018A`, open it and send `start_fast` at the console prompt. |
+| `python tools/usb_stream_rx.py COM5` | Use an explicit port. `--port COM5` also works. |
+| `python tools/usb_stream_rx.py COM5 --log run.csv` | Record every decoded pair with calibrated values, raw codes and relative sample times. |
+| `python tools/usb_stream_rx.py --log run.bin` | Autodetect and save the original binary payload. |
+| `python tools/usb_stream_rx.py COM5 --attach run.bin.json` | Join an active stream with its saved header. Use only metadata from the same run. |
+
+Use a fresh interactive console for a new capture. Stop any CSV stream first and close other terminals. If several ports match, specify the one to use. The receiver does not probe unrelated ports. The **Stop** button closes the PC reader and finishes the log. It leaves the meter in fast mode with PWM held.
+
+The plot shows voltage on the left in yellow and current on the right in blue. Both Y axes autoscale independently. The default window follows the last ten seconds. The receiver keeps up to 60 seconds of full-rate data in RAM. For wide views it draws the minimum and maximum in each horizontal group of samples in time order. Move the pointer over a trace to inspect the original sample pair.
+
+| Control | Action |
+| --- | --- |
+| Pause view / Space | Freeze the displayed history. USB acquisition and logging continue. Resume live to catch up. |
+| Mouse wheel / left drag | Pause the view and zoom at the pointer or pan through history. |
+| + / − | Change the time span. During live capture the right edge follows the latest data. |
+| Reset 10 s / Home / double-click | Restore the ten-second view at the newest data. |
+| Save image / Ctrl+S | Save the current plot as a PNG. Works after stopping. |
+
+`--log` also works in fake and attach modes. Choose a new filename. The receiver creates a sibling file with `.json` appended for the stream header. A `.bin` suffix selects binary recording. Other filenames select CSV, with columns `voltage_time_s,voltage_V,current_time_s,current_A,voltage_raw,current_raw`. Times start at the first decoded voltage sample and include the header's current delay. They assume continuous acquisition. Discarded bytes in the status bar indicate tag recovery. Whole-pair losses cannot be detected from the tags.
+
+## Open the port
+
+1. Select the application's CDC ACM port, for example `COM5` or `/dev/ttyACM0`. The current USB ID is `28E9:018A` and the product string is `GD32-CDC_ACM`. Other devices can share this example ID. Allow manual port selection. The HID bootloader is a separate device.
+2. Open the port for binary reads and writes. Use 115200 baud, 8 data bits, no parity, one stop bit. Disable XON/XOFF, RTS/CTS, DSR/DTR flow control, local echo and all text or newline conversions. Assert DTR and leave it asserted. The baud setting is nominal. Data travels over USB bulk transfers with no UART baud-rate limit.
+3. Choose **start** for a fresh console or **attach** for a meter already displaying `PC STREAM MODE`. On a fresh boot the console becomes ready after the two-second splash. An already streaming device can send binary data immediately.
+
+If using a USB library directly, the CDC control interface is 0 and the data interface is 1. Write commands to bulk OUT `0x02` and read data from bulk IN `0x81`. Interrupt IN `0x83` is the CDC notification endpoint. A normal serial-port application leaves all endpoint handling to the OS.
+
+## Start and switch to binary
+
+### From an interactive console
+
+Wait for the two prompt bytes `> ` (hex `3E 20`, no newline). Finish any outstanding calibration capture or flash save first. If needed, query `version` and `calib_view` now and read through the next prompt after each command.
+
+If the host discarded the initial prompt when opening the port, send an empty CR on a known idle console and wait for a new prompt. A CR will execute a pending partial command, so do this only when the input line is empty. When integrating with an existing terminal, reuse its ready state if it already consumed the prompt.
+
+Send the ASCII command `start_fast` with no arguments. Use one CR, LF or CRLF terminator. This example uses CR. Escapes in the transcript represent actual bytes.
+
+| Direction | Bytes | Meaning |
+| --- | --- | --- |
+| Meter → PC | `> ` | Ready |
+| PC → meter | `start_fast\r` | Hex `73 74 61 72 74 5F 66 61 73 74 0D` |
+| Meter → PC | `start_fast\r\n` | Interactive echo |
+| Meter → PC | `OK\r\n` | Hex `4F 4B 0D 0A`, command accepted |
+| Meter → PC | `{...}\n` | JSON header ending with one LF |
+| Meter → PC | `3C 6A A3 C4 …` | Example binary bytes in hex |
+
+An interactive `ERR …\r\n` means entry failed. Surface the error and wait for the prompt. On success switch the parser **immediately after the LF of the JSON header**. Preserve every following byte, including bytes already in the same read. Never flush the input buffer at this boundary. Do not expect another prompt, a length or an initial timestamp.
+
+The acknowledgement means the command was accepted. The meter freezes PWM, stops normal measurement processing, draws `PC STREAM MODE` and switches from five ADC channels to two. Allow a delay before the first pair. Timing the first sample from the command or acknowledgement is unreliable. The receiver must be ready to read continuously even if the acknowledgement itself was delayed.
+
+### From measurement or ADC CSV
+
+Send the same command after consuming the previous stream's start acknowledgement. CSV mode suppresses echo. Finish parsing any pending CSV lines, including a line split across reads, until a complete line equals `OK\r\n`. The meter discards the unfinished measurement window. Read the same JSON line as in interactive mode, then decode binary. A malformed command during CSV can be silently ignored, so bound the handshake wait.
+
+### Stream header
+
+Read one ASCII JSON line, at most 512 bytes including the LF. This is the final text before binary data. A default uncalibrated meter sends the following line.
+
+```json
+{"format":"wm150-v1","firmware":"v2.0","rate_hz":50000,"current_delay_ns":7000,"adc_bits":12,"bytes_per_pair":4,"tags":["V_lo6","V_hi6","I_lo6","I_hi6"],"voltage_mV":{"source":"nominal","points":[[0,0],[1536,19875]]},"current_mA":{"source":"nominal","points":[[0,0],[4095,160000]]}}
+```
+
+- Check `format` for `wm150-v1`, allow unknown fields and parse by key. `firmware` identifies the application version.
+- `rate_hz` is the nominal number of **pairs** per second. Multiply by `bytes_per_pair` for payload bytes/s. `current_delay_ns` gives the current sample offset from voltage in nanoseconds. The experimental build reports 100000 and 4500 respectively.
+- `adc_bits` gives the unsigned sample width. The `tags` array maps tag values 0 through 3 to the low and high six bits of voltage and current in transmission order.
+- `voltage_mV` and `current_mA` carry the working [conversion curves](#optional-conversion-to-engineering-units), including unsaved edits. Store the header alongside raw data. The meter sends it only on initial entry.
+
+Keep reads binary even during setup. Consume exactly one LF after the JSON object. A second consecutive LF is a valid first voltage byte. Avoid text wrappers that read ahead into the payload.
+
+### Attach, disconnect and exit
+
+| Situation | Receiver action |
+| --- | --- |
+| Meter already streaming | Open the port, assert DTR and start the binary decoder with empty state. Expect no echo, greeting, header or new `OK`. Reuse metadata from the same run or record raw codes only. |
+| USB session lost during entry | The acknowledgement or header may be lost. If the display shows `PC STREAM MODE`, attach directly. A second `start_fast` receives no reply. |
+| USB reset, suspend, reconfiguration or detected port close | End the current capture segment. Discard any incomplete pair. On reconnect, reassert DTR and begin a new segment. The device discards stale queued data on detected session changes. |
+| Receive-only client after DTR dropped | Raise DTR. If unavailable, a bulk OUT byte can reopen a known fast session, or re-enumerate USB. Incoming application bytes are ignored in fast mode. |
+| User stops recording | Stop the reader and close the file and port locally. There is no trailer, summary, end marker or command to send. |
+| Return to normal operation | Reset the MCU or remove **all** power. A connected battery can keep the meter running after USB is unplugged. After reboot the knob controls PWM again. |
+
+The device ignores all application commands after accepting `start_fast`, even bytes following the terminator in the same write. This includes `reboot`, `pwm`, `end_fast` and all other stream commands. USB control requests still work. If the MCU rebooted during a disconnect, expect a fresh console and explicitly start a new capture.
+
+## Wire format
+
+Each completed scan produces exactly four bytes in this order. Bits 7–6 are the tag. Bits 5–0 hold six sample bits. The low six bits of each channel arrive first.
+
+| Offset | Tag | Byte range (hex) | Data bits |
+| ---: | --- | --- | --- |
+| 0 | `00` | `00–3F` | Voltage bits 5–0 |
+| 1 | `01` | `40–7F` | Voltage bits 11–6 |
+| 2 | `10` | `80–BF` | Current bits 5–0 |
+| 3 | `11` | `C0–FF` | Current bits 11–6 |
+
+Use unsigned bytes. After checking the tags, reconstruct the two codes with
+
+```text
+voltage = (b0 & 0x3F) | ((b1 & 0x3F) << 6)
+current = (b2 & 0x3F) | ((b3 & 0x3F) << 6)
+```
+
+All 256 byte values can occur, including NUL, CR, LF, XON and XOFF. Never split the binary stream on a character, search it for text, or interpret it as consecutive 16-bit words. A read can contain part of a pair, many pairs or no bytes at all.
+
+### Alignment and recovery
+
+1. Start expecting tag 0. For every byte compute `tag = byte >> 6`.
+2. If the tag matches, retain its six low bits and advance to the next tag. Publish a pair only after receiving tags 0, 1, 2, 3 in sequence. Then expect 0 again.
+3. On mismatch, discard the incomplete pair. **Reuse the mismatching byte immediately if its tag is 0**. Otherwise skip it and keep looking for 0.
+4. Keep partial state across reads and ordinary read timeouts. Clear it on a known transport discontinuity, reconnect or capture end.
+
+Tags recover alignment. They cannot detect a missing whole pair, a duplicated whole pair or altered data bits with intact tags. A gap can even splice fragments into a valid-looking pair. There is no application checksum, sequence number, timestamp or drop report. A mismatch count is a parser diagnostic, never a count of lost samples.
+
+### Test vectors
+
+| Wire bytes (hex) | Voltage | Current | Check |
+| --- | ---: | ---: | --- |
+| `00 40 80 C0` | 0 | 0 | Both zero |
+| `3C 6A A3 C4` | 2748 | 291 | `0xABC`, `0x123` |
+| `3F 7F BF FF` | 4095 | 4095 | Both full scale |
+| `0D 40 80 C0 0A 40 80 C0` | 13, 10 | 0, 0 | Two pairs containing CR and LF |
+| `6A A3 C4 00 40 80 C0` | 0 | 0 | Attach in the middle of a pair |
+| `3C 6A A3 00 40 80 C0` | 0 | 0 | Missing tag 3, reuse the next tag 0 |
+
+## Timing and backpressure
+
+For a continuous segment, choose the first decoded voltage sample as time zero. For zero-based pair index `n`, voltage time is `20 × n µs` and current time is `20 × n + 7 µs` by default. At 100 kHz use `10 × n µs` and `10 × n + 4.5 µs`. Use a 64-bit sample index. These estimates exclude gaps and clock error. The two readings can differ in phase on rapidly changing signals.
+
+Each DMA half holds 15 pairs and supplies one 60-byte USB write. The device discards an incomplete half on an ADC fault and skips the block spanning a USB session change. USB packet boundaries have no protocol meaning. Several transfers can arrive in one OS read. A receiver limited to one 60-byte batch per millisecond will fall behind.
+
+When the ring fills, the device retains queued pairs and drops **new blocks of 15 pairs** until space opens. An ordinary stall can therefore deliver old buffered data followed by a gap. The queue capacity excludes USB and host buffers and provides no guaranteed scheduling margin. ADC faults can also interrupt the stream. Firmware retries acquisition in fast mode without sending a status message or another acknowledgement.
+
+Use a dedicated reader and drain chunks into a bounded queue or buffered file. Keep plotting, conversion and console output off the read path. Log host monotonic arrival times, byte counts, decoder resynchronizations and any host queue overflows separately. A host timestamp measures delivery time. It cannot reconstruct acquisition times through a stall. Mark suspect intervals and start a new time origin after known gaps.
+
+## Long-run sample count
+
+Install pySerial with `python -m pip install pyserial`. From the repository root, run [fast_stream_test.py](../tools/fast_stream_test.py) with the port. The first example reads the expected rate from the header. The second attaches to a running 100 kHz stream.
+
+```powershell
+python tools/fast_stream_test.py COM5 --seconds 600
+python tools/fast_stream_test.py COM5 --seconds 600 --attach --rate 100000
+```
+
+Add `--attach` if the display already says `PC STREAM MODE`. The tool discards one second of warm-up, then counts complete tagged pairs over the actual elapsed host time. It reports the observed rate, difference from nominal and unexpected tags. It does not save the payload. `--rate` overrides the comparison rate. On attach it is needed only for a nominal comparison.
+
+In exactly 600 seconds expect **30,000,000 pairs** or **60,000,000 pairs**. Each pair counts as one sample per channel. Use the printed elapsed time for the comparison because the final read can run past the deadline. Repeat with a longer duration if the rate is low. Buffering at the start and end and differences between the PC and meter clocks affect the result. A steady shortfall can reveal throughput problems even with zero tag errors. Counting alone cannot prove continuity or analog accuracy.
+
+## Reference receiver in Python
+
+Save the following block as `receive.py`. Install pySerial with `python -m pip install pyserial`. Run `python receive.py COM5 capture.bin` for a fresh console with the prompt pending, or `python receive.py COM5 segment2.bin --attach` for an existing binary session. The example expects exclusive access and a fresh output path. Use Ctrl+C to stop local recording.
+
+A fresh start saves the header in a separate `capture.bin.json` file. The binary file contains the original payload bytes, including any partial pair at either edge. The decoder yields only complete pairs. The fresh-start path reads exactly the prompt and echoed response so that binary bytes stay queued. For a GUI, expose start and attach as separate actions.
+
+```python
+import argparse
+import json
+import time
+
+
+class Decoder:
+    def __init__(self):
+        self.parts = []
+        self.mismatches = 0
+
+    def feed(self, chunk):
+        for byte in chunk:
+            tag = byte >> 6
+            if tag != len(self.parts):
+                self.mismatches += 1
+                self.parts.clear()
+                if tag != 0:
+                    continue
+            self.parts.append(byte & 63)
+            if len(self.parts) == 4:
+                a, b, c, d = self.parts
+                self.parts.clear()
+                yield a | (b << 6), c | (d << 6)
+
+
+def expect(port, expected, seconds=5):
+    deadline = time.monotonic() + seconds
+    seen = bytearray()
+    while len(seen) < len(expected):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Expected {expected!r}, received {bytes(seen)!r}")
+        seen.extend(port.read(len(expected) - len(seen)))
+        if not expected.startswith(seen):
+            raise ValueError(f"Unexpected response {bytes(seen)!r}. Check meter mode.")
+
+
+def record(port, output, attach):
+    port.dtr = True
+    if not attach:
+        expect(port, b"> ")
+        port.write(b"start_fast\r")
+        expect(port, b"start_fast\r\nOK\r\n")
+
+        line = bytearray()
+        deadline = time.monotonic() + 5
+        while not line.endswith(b"\n"):
+            if len(line) >= 512 or time.monotonic() >= deadline:
+                raise ValueError("Missing or oversized header")
+            line.extend(port.read(1))
+        header = json.loads(line.decode("ascii"))
+        if header["format"] != "wm150-v1":
+            raise ValueError("Unsupported format")
+        with open(output.name + ".json", "xb") as metadata:
+            metadata.write(line)
+        print(header["rate_hz"], "pairs/s")
+
+    decoder = Decoder()
+    pairs = 0
+    last_pair = time.monotonic()
+    try:
+        while True:
+            chunk = port.read(1024)
+            if chunk:
+                output.write(chunk)
+                count = sum(1 for _ in decoder.feed(chunk))
+                pairs += count
+                if count:
+                    last_pair = time.monotonic()
+            if time.monotonic() - last_pair > 5:
+                raise TimeoutError("No complete pair for 5 s. Check USB and meter mode.")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        print(f"{pairs} pairs, {decoder.mismatches} unexpected tags")
+
+
+if __name__ == "__main__":
+    import serial
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("port")
+    parser.add_argument("output")
+    parser.add_argument("--attach", action="store_true")
+    args = parser.parse_args()
+    with open(args.output, "xb") as output:
+        with serial.Serial(args.port, 115200, timeout=0.02, write_timeout=1,
+                           xonxoff=False, rtscts=False, dsrdtr=False) as port:
+            record(port, output, args.attach)
+```
+
+The five-second timeouts are receiver policy. Silence never signals a clean end. For offline decoding, create one `Decoder` per capture segment and iterate over `decoder.feed(chunk)` for each successive block of file bytes.
+
+## Optional conversion to engineering units
+
+Each `points` array contains two or three ordered `[ADC counts, physical value]` coordinates. Voltage uses mV and current uses mA. The first point gives the zero offset. Preserve fractional counts. A `source` of `measured` indicates one or two calibration references. A `nominal` slope can still include a measured zero offset. Its slope anchor may extend beyond 4095 counts.
+
+Return zero below the first point. Between points use linear interpolation. Above the last point extrapolate along the final segment. For example, `[[100.5,0],[1100,5000],[1600,10000]]` maps current code 1350 to 7.5 A. This Python function returns volts or amps for the selected channel.
+
+```python
+def convert(code, channel):
+    points = channel["points"]
+    if code <= points[0][0]:
+        return 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if code <= x1:
+            break
+    return (y0 + (code - x0) * (y1 - y0) / (x1 - x0)) / 1000
+```
+
+Use `convert(voltage, header["voltage_mV"])` and `convert(current, header["current_mA"])`. Nominal values are estimates. The meter display uses filtering and CSV averages raw codes before calibration.
+
+## Receiver acceptance checks
+
+- Feed the vectors above one byte at a time, then concatenate and split them at every possible position. Verify identical decoded results. Drop one byte and check recovery at the next intact pair.
+- Split the acknowledgement and header across reads. Put the first pair in the same read as the header LF. Verify that no text enters the capture and the first pair survives.
+- Attach mid-pair, disconnect mid-pair and reconnect with a new decoder. Confirm that no pair spans two sessions.
+- On hardware, measure received pairs per monotonic second over a long capture. Compare against an independent ADC scan count if available. Deliberately stall the reader and confirm that valid tag order alone cannot establish continuity.
+
+Firmware references include the [encoder and queue](../src/fast_stream.c), [USB batching](../src/stream.c), [mode transition](../src/runtime.c), [calibration curves](../src/meter_curve.c), [decoder tests](../tests/test_fast_stream.c) and [USB session tests](../tests/test_cli.c).
