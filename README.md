@@ -159,7 +159,9 @@ and large layout choices on the device.
 To try the compact fonts without editing the header, run
 `build.bat WM_COMPACT_FONTS=1 all test`. This writes
 `build/compact/wm150.bin` separately from `build/wm150.bin` and saves
-7,924 bytes of flash with the supplied artwork.
+7,932 bytes of flash with the supplied artwork. After building the loader and
+compact application, run `python -B tools/check_release.py --compact` to verify
+that image. The checker prints the full application path before testing.
 
 For a complete offline rebuild use GNU Make, Arm GCC and binutils on
 PATH, a native C11 compiler (Clang by default, set `HOST_CC` to override),

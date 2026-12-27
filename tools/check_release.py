@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from hashlib import sha256
+import argparse
 import io
 from pathlib import Path
 import re
@@ -16,16 +17,20 @@ sys.path.insert(0, str(ROOT))
 from bootloader.py_tool import fw_update as fw
 
 LOADER = ROOT / "bootloader/build/hid_bootloader"
-APP = ROOT / "build/wm150"
 STACK_RESERVE = 2048
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compact", action="store_true", help="Check the compact font build")
+    args = parser.parse_args()
+    target = ROOT / ("build/compact" if args.compact else "build") / "wm150"
+    print(f"Checking application {target.with_suffix('.bin')}", flush=True)
     require((fw.APP_BASE, fw.APP_END, fw.PAGE_SIZE) == (0x08009000, 0x0801F800, 1024),
             "Updater disagrees with the 90-page slot ending before settings")
     require((fw.RAM_BASE, fw.RAM_END) == (0x20000000, 0x20005000), "Unexpected SRAM range")
     check_image(LOADER, 0x08000000, 0x08003400)
-    image = check_image(APP, fw.APP_BASE, fw.APP_END)
+    image = check_image(target, fw.APP_BASE, fw.APP_END)
     replay(image)
 
     # Fill the last page with real data, including its final halfword.
@@ -40,7 +45,7 @@ def check_image(path, base, limit):
     """Cross-check the GNU map and ELF symbols against the installable bytes."""
     elf = path.with_suffix(".elf")
     binary = path.with_suffix(".bin")
-    app = path == APP
+    app = base == fw.APP_BASE
     image = fw.load_image(binary) if app else binary.read_bytes()
     require(0 < len(image) <= limit - base, f"{binary} outside flash budget")
     with TemporaryDirectory(dir=path.parent) as tmp:
