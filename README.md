@@ -109,7 +109,7 @@ the open window. Each CSV start waits a full interval for its first row.
 | --- | --- |
 | `start_log`, `start_log 25`, `start_log 50`, `start_log 100` | Measurement CSV at the specified interval in milliseconds, default 100 |
 | `start_adc` | Filtered 12-bit codes in scan order every 100 ms |
-| `end_log` or `end_adc` | Stop the corresponding CSV and return `OK dropped=N` and the prompt |
+| `end_log` or `end_adc` | Stop the corresponding CSV and return `OK` and the prompt |
 | `start_fast` | Hold the last PWM command and send raw pairs until MCU reset |
 
 Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh`.
@@ -117,8 +117,8 @@ The meter averages raw codes before calibration and integrates current
 separately on every scan. ADC rows contain `millis,PA3,PA4,PA6,PA7,PB0`.
 Both use ASCII with CRLF. The unsigned millisecond tick wraps at 2³².
 A blocked reader extends the measurement window until emission or gets
-the latest ADC snapshot. Timing restarts from that tick. The drop count
-covers skipped intervals and invalid rows at emission since the last start. A USB
+the latest ADC snapshot. Timing restarts from that tick. Use gaps between CSV timestamps
+to identify delayed or missing reports. A USB
 reset, reconfiguration, suspend or detected port close ends CSV.
 
 **Fast mode disables all commands, including `reboot`.** The screen stays

@@ -330,7 +330,7 @@ Use the existing USB CDC ACM virtual COM port and Embedded CLI. The current deve
 
 - During CSV output recognize complete stream start commands and the matching stop without echo. Ignore unrelated lines, nonmatching stops and malformed starts. In interactive mode return `ERR` plus a short reason for invalid arguments. Match whole commands.
 - Discard any unfinished measurement window on replacement. Finish a started CSV line through CRLF before transmitting a different format. A repeated CSV start begins a fresh interval with the requested period. For example, `start_log 25` → `start_adc` → `end_log` leaves only ADC CSV active.
-- Send an `OK` line ending in CRLF before the first payload. Send no prompts, headers, help or echo within the payload. The first CSV row follows a full interval. Use ASCII decimal, a period as decimal separator, commas without spaces and CRLF endings. A matching CSV stop returns `OK dropped=N` and the interactive prompt.
+- Send an `OK` line ending in CRLF before the first payload. Send no prompts, headers, help or echo within the payload. The first CSV row follows a full interval. Use ASCII decimal, a period as decimal separator, commas without spaces and CRLF endings. A matching CSV stop returns `OK` and the interactive prompt.
 - CSV transmission may stall. Keep metering independent. On USB bus reset, reconfiguration or detected port close in ordinary meter mode discard partial input and output and restore the interactive console. Clients may omit DTR.
 
 ### PC STREAM MODE
@@ -417,9 +417,9 @@ Use the device's `millis()` when it begins emitting the row. Take the timestamp 
 1. Start fresh statistics when measurement logging starts. At the selected interval, check that the previous line has cleared and the CDC transmitter can accept a new line. Keep servicing input while waiting.
 2. At the start of the emit operation, briefly exclude the DMA writer, read the millisecond tick, swap the active statistics with a reset pair, and snapshot the corresponding charge and calibration revision. Restore interrupts immediately. Each scan processed before the swap belongs to the closing window and each one processed afterward to the new window, even within the same tick.
 3. Format the captured values in the foreground and submit the first packet immediately. Keep the byte offset for any remainder. Never wait for the host in a critical section or queue a backlog of previously closed windows. Schedule the next emission relative to this actual tick using unsigned elapsed time.
-4. If a 100 ms window starts at 12,200 ms and CDC becomes writable at 12,307 ms, print `12307` and include all scans accumulated over those 107 ms. The next row is due at 12,407 ms. Do not fabricate rows for missed periods. Count skipped periods for diagnostics.
+4. If a 100 ms window starts at 12,200 ms and CDC becomes writable at 12,307 ms, print `12307` and include all scans accumulated over those 107 ms. The next row is due at 12,407 ms. Do not fabricate rows for missed periods. Use timestamp gaps on the host to detect late or missing rows.
 
-A nominal 100 ms window contains 952–953 full scans. Even 1,000 full-scale codes total only 4,095,000. Guard both sum and count against overflow during an extended stall. Mark an overflowing or faulted window invalid, skip its output, count the loss and start clean. Never convert empty statistics. Charge continues independently. Use integer decimal formatting to limit flash use.
+A nominal 100 ms window contains 952–953 full scans. Even 1,000 full-scale codes total only 4,095,000. Guard both sum and count against overflow during an extended stall. Mark an overflowing or faulted window invalid, skip its output and start clean. Never convert empty statistics. Charge continues independently. Use integer decimal formatting to limit flash use.
 
 ### ADC diagnostic CSV
 

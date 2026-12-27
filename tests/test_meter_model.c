@@ -170,7 +170,7 @@ static void test_log_boundary(void)
     wm_log_values_t volts = wm_log_values(&w, WM_VOLTAGE);
     assert(current.mean == 5000 && current.minimum == 2500 && current.maximum == 10000);
     assert(volts.mean == 24000 && volts.minimum == 12000 && volts.maximum == 36000);
-    assert(!wm_log_close(&m, 12407, &w) && m.lost_windows == 1);
+    assert(!wm_log_close(&m, 12407, &w));
     wm_log_start(&m);
     assert(wm_model_scan(&m, scan, 12408));
     wm_log_stop(&m);
@@ -276,7 +276,7 @@ static void test_faults_and_limits(void)
     assert(!wm_log_close(&m, 3, &w));
     m.raw[WM_VOLTAGE].count = UINT32_MAX;
     assert(wm_model_scan(&m, scan, 4));
-    assert(!wm_log_close(&m, 4, &w) && m.lost_windows == 3);
+    assert(!wm_log_close(&m, 4, &w));
     assert(wm_model_scan(&m, scan, 5) && wm_log_close(&m, 5, &w));
     assert(w.raw[WM_CURRENT].count == 1 && w.charge_ma_us == 5U * 160000 * 105);
 

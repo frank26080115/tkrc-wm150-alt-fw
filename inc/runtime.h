@@ -21,7 +21,7 @@ typedef struct
     ppm_status_t pwm;
     wm_stream_t stream;
     uint32_t now_ms, elapsed_ms;
-    uint32_t adc_faults, lost_windows;
+    uint32_t adc_faults;
     uint32_t pairs, dropped, discarded;
     uint8_t ranks;        /* Armed table length, zero while stopped. */
     uint8_t fresh_mask;   /* Bits use the physical WM_RANK_* numbering. */

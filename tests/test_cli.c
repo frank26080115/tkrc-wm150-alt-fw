@@ -547,7 +547,7 @@ static void test_csv_windows(void)
     {
         step(true);
     }
-    assert(!reply_len && snapshot().lost_windows == 1 && snapshot().pwm.fault);
+    assert(!reply_len && snapshot().pwm.fault);
     while (get_tick_ms() - delayed < 50)
     {
         step(true);
@@ -555,7 +555,17 @@ static void test_csv_windows(void)
     reply[reply_len] = 0;
     assert(strstr(reply, ",22.00,5.00,22.00,22.00,5.00,5.00,"));
     exchange("end_log\r");
-    assert(!strcmp(reply, "OK dropped=10\r\n> ")); /* 9 missed periods and 1 invalid row */
+    assert(!strcmp(reply, "OK\r\n> "));
+
+    /* Stop while the start acknowledgement is still in flight. */
+    send_line("start_log 25\r");
+    for (unsigned i = 0; i < 2500; ++i)
+    {
+        step(false);
+    }
+    send_line("end_log\r");
+    drain();
+    assert(!strcmp(reply, "start_log 25\r\nOK\r\nOK\r\n> "));
 }
 
 static void test_stream_switches(void)
@@ -596,7 +606,7 @@ static void test_stream_switches(void)
     snprintf(expected, sizeof expected, "OK\r\n%u,10,3040,43,30,1432\r\n", start + 315);
     assert(!strcmp(reply, expected));
     exchange("end_adc\r\nversion\r");
-    assert(strstr(reply, "OK dropped=2\r\n> version\r\n") && strstr(reply, firmware_version));
+    assert(strstr(reply, "OK\r\n> version\r\n") && strstr(reply, firmware_version));
 
     /* Change formats with IN stalled. Unclosed raw data must disappear. */
     send_line("start_adc\r");

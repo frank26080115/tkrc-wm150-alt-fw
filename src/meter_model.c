@@ -104,7 +104,6 @@ void wm_model_snapshot(const wm_model_t *m, wm_snapshot_t *snapshot)
 void wm_log_start(wm_model_t *m)
 {
     reset_window(m);
-    m->lost_windows = 0;
     m->logging = true;
 }
 
@@ -129,10 +128,6 @@ bool wm_log_close(wm_model_t *m, uint32_t now_ms, wm_log_window_t *window)
         window->revision = m->latest.revision;
         window->curves = m->latest.curves;
         memcpy(window->raw, m->raw, sizeof(window->raw));
-    }
-    else
-    {
-        ++m->lost_windows;
     }
     reset_window(m);
     return valid;

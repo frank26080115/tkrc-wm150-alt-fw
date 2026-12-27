@@ -344,7 +344,6 @@ void runtime_snapshot(wm_runtime_snapshot_t *out)
     }
     /* Filtered readings belong exclusively to the full table. */
     out->meter.fresh = out->fresh_mask != 0 && !app.fast_table;
-    out->lost_windows = model.lost_windows;
     out->pairs = pairs.total;
     out->dropped = pairs.dropped;
     out->discarded = pairs.discarded;

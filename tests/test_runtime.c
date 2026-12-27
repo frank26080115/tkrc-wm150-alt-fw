@@ -391,7 +391,7 @@ static void test_faults(void)
     scan[WM_RANK_KNOB] = 0;
     complete();
     wm_log_window_t w;
-    assert(!runtime_log_close(&w) && snapshot().lost_windows == 1);
+    assert(!runtime_log_close(&w));
     complete();
     assert(runtime_log_close(&w) && w.raw[WM_CURRENT].count == 1);
     assert(runtime_stop_stream(WM_LOG_CSV) && runtime_layout(WM_FONT_LARGE));

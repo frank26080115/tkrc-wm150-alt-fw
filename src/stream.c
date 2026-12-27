@@ -25,7 +25,7 @@ _Static_assert(BATCH_BYTES < USB_CDC_PACKET_SIZE, "Avoid a trailing USB ZLP");
 
 static uint8_t output[OUTPUT_SIZE];
 static unsigned head, queued;
-static uint32_t boundary_ms, dropped;
+static uint32_t boundary_ms;
 static unsigned interval_ms;
 static bool partial_batch;
 
@@ -88,17 +88,6 @@ bool stream_start(wm_stream_t mode, unsigned period_ms)
     }
     boundary_ms = get_tick_ms();
     interval_ms = period_ms;
-    dropped = 0;
-    return true;
-}
-
-bool stream_stop(wm_stream_t mode, uint32_t *losses)
-{
-    if (!runtime_stop_stream(mode))
-    {
-        return false;
-    }
-    *losses = dropped;
     return true;
 }
 
@@ -131,9 +120,7 @@ static void emit_csv(wm_stream_t mode)
         queued = wm_csv_adc(output, now, &frame.meter);
     }
 
-    /* One late row covers the entire extended interval. Count skipped
-     * deadlines and count the final one too if the input was invalid. */
-    dropped += (now - boundary_ms) / interval_ms - (queued != 0);
+    /* A late row starts the next interval at its actual emission time. */
     boundary_ms = now;
 }
 

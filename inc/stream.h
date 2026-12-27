@@ -11,7 +11,6 @@ void stream_reset(void);
 unsigned stream_space(void);
 void stream_put(char c);
 bool stream_start(wm_stream_t mode, unsigned period_ms);
-bool stream_stop(wm_stream_t mode, uint32_t *dropped);
 void stream_poll(void);
 
 /* After terminal entry this also owns USB session and OUT housekeeping. */

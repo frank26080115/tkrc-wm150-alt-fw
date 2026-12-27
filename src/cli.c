@@ -17,7 +17,7 @@
 #include "embedded_cli.h"
 
 #define LINE_MAX_BYTES  62U
-#define CSV_REPLY_SPACE 32U    /* Longest stop reply and prompt. */
+#define CSV_REPLY_SPACE 6U     /* Longest stop reply and prompt. */
 
 typedef enum
 {
@@ -350,18 +350,15 @@ static bool select_stream(operation_t op, const char *args)
     }
     wm_stream_t mode;
     unsigned period = 100;
-    uint32_t dropped;
     switch (op)
     {
     case END_LOG:
     case END_ADC:
-        if (!stream_stop(op == END_LOG ? WM_LOG_CSV : WM_ADC_CSV, &dropped))
+        if (!runtime_stop_stream(op == END_LOG ? WM_LOG_CSV : WM_ADC_CSV))
         {
             return false;
         }
-        text("OK dropped=");
-        number(dropped);
-        text("\r\n");
+        text("OK\r\n");
         return true;
     case START_LOG:
         mode = WM_LOG_CSV;
