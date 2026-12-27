@@ -7,7 +7,7 @@ Hardware testing is still pending.
 
 The meter starts on the first complete five-channel ADC scan. PA8 immediately
 follows the knob, including full travel, with no arming step. A normal-mode
-ADC failure or detected PWM fault drives PA8 low until reboot and shows
+ADC failure or a failed PWM start drives PA8 low until reboot and shows
 `PWM OFF` in red. **Keep the driven load disconnected for installation
 and first waveform checks.** The meter is silent, including at low voltage.
 

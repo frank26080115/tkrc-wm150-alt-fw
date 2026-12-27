@@ -82,7 +82,7 @@ def check_image(path, base, limit):
                    "load_meter_calibration", "service_factory_setup", "wm_periodic_tick",
                    "set_voltage_alert", "_printf_float"}
         require(dormant.isdisjoint(symbols), f"Unexpected linked code: {dormant.intersection(symbols)}")
-        required = {"runtime_boot", "runtime_poll", "runtime_scan_isr", "ppm_watchdog",
+        required = {"runtime_boot", "runtime_poll", "runtime_scan_isr", "ppm_sample", "ppm_fault",
                     "wm_store_save", "wm_model_scan", "lcd_draw_splash", "screen_meter",
                     "screen_fast", "cli_process", "usb_cdc_read", "usb_cdc_write",
                     "stream_poll", "wm_csv_adc", "wm_csv_measurement", "runtime_log_close",

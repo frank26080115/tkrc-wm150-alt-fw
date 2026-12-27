@@ -1,7 +1,7 @@
 #ifndef WM150_MIDDLE_PPM_H
 #define WM150_MIDDLE_PPM_H
 
-/* PA8 servo output. The runtime serializes the scan, watchdog and fault
+/* PA8 servo output. The runtime serializes the scan and fault
  * calls. The foreground can read status even when scans have stopped. */
 #include <stdbool.h>
 #include <stdint.h>
@@ -21,7 +21,6 @@ void setup_pulse_timer0(void);
 /* Supply the filtered PB0 position on each normal scan. Omitting calls
  * during a flash pause or in fast mode holds the last pulse and endpoints. */
 void ppm_sample(uint16_t knob_q4);
-void ppm_watchdog(void);   /* Every millisecond, including fast mode. */
 void ppm_fault(void);      /* Disable output until reboot. */
 ppm_status_t ppm_status(void);
 

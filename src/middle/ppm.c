@@ -1,4 +1,4 @@
-/* WM150 servo output. Learn knob travel in RAM and supervise the 50 Hz
+/* WM150 servo output. Learn knob travel in RAM and generate the 50 Hz
  * TIMER0 CH0 waveform independently of ADC and display updates. */
 
 // -----------------------------------------------------------------------------
@@ -25,8 +25,6 @@ _Static_assert(KNOB_HIGH_SEED_Q4 > KNOB_LOW_SEED_Q4 && KNOB_HIGH_SEED_Q4 <= WM_A
                "Invalid knob endpoint seeds");
 
 static ppm_status_t output;
-static uint16_t last_count;
-static bool count_stale;
 
 // -----------------------------------------------------------------------------
 // Function prototypes
@@ -53,7 +51,6 @@ void setup_pulse_timer0(void)
     TIMER_CAR(WM_PULSE_OUTPUT_TIMER) = WM_PULSE_OUTPUT_AUTO_RELOAD;
     TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) = PWM_CONFIG;
     output = (ppm_status_t){.low_q4 = KNOB_LOW_SEED_Q4, .high_q4 = KNOB_HIGH_SEED_Q4};
-    count_stale = false;
 }
 
 void ppm_sample(uint16_t knob_q4)
@@ -76,25 +73,6 @@ void ppm_sample(uint16_t knob_q4)
          * even at full travel. There is no arming step or startup warning. */
         start_output();
     }
-}
-
-void ppm_watchdog(void)
-{
-    if (!output.active)
-    {
-        return;
-    }
-
-    /* One reading can repeat when a flash pause spans a whole number of
-     * frames. Two consecutive 1 ms checks with no progress are a fault. */
-    uint16_t count = TIMER_CNT(WM_PULSE_OUTPUT_TIMER);
-    if (!timer_running() || (count_stale && count == last_count))
-    {
-        ppm_fault();
-        return;
-    }
-    count_stale = count == last_count;
-    last_count = count;
 }
 
 void ppm_fault(void)
@@ -164,7 +142,6 @@ static void start_output(void)
         ppm_fault();
         return;
     }
-    last_count = WM_PULSE_OUTPUT_AUTO_RELOAD;
     TIMER_CHCTL2(WM_PULSE_OUTPUT_TIMER) |= TIMER_CHCTL2_CH0EN;
     TIMER_CCHP(WM_PULSE_OUTPUT_TIMER) |= TIMER_CCHP_POEN;
     gpio_init(WM_PULSE_OUTPUT_PORT, GPIO_MODE_AF_PP, GPIO_OSPEED_50MHZ, WM_PULSE_OUTPUT_PIN);

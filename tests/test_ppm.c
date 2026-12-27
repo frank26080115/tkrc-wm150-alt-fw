@@ -14,7 +14,6 @@ static void test_first_pulse(void);
 static void test_travel(void);
 static void test_hold_and_reboot(void);
 static void test_shutdown(void);
-static void test_timer_watchdog(void);
 static void boot(void);
 static void check_off(bool fault);
 static void check_fault_latched(void);
@@ -30,7 +29,6 @@ int main(void)
     test_travel();
     test_hold_and_reboot();
     test_shutdown();
-    test_timer_watchdog();
     puts("WM150 servo output tests passed");
     return 0;
 }
@@ -77,9 +75,8 @@ static void test_hold_and_reboot(void)
     TIMER_SWEVG(TIMER0) = 0;
     for (unsigned i = 0; i < 300; ++i)
     {
-        /* Watchdog alone while PB0 sampling is intentionally suspended. */
+        /* Hardware holds the compare while PB0 sampling is suspended. */
         TIMER_CNT(TIMER0) = (TIMER_CNT(TIMER0) + 1000) % 20000;
-        ppm_watchdog();
         ppm_status_t state = ppm_status();
         assert(state.active && !state.fault && state.width_us == 1740);
         assert(state.low_q4 == 410 * 16 && state.high_q4 == 3686 * 16);
@@ -114,34 +111,6 @@ static void test_shutdown(void)
     assert(ppm_status().active && ppm_mock_first_compare == 2100);
 }
 
-static void test_timer_watchdog(void)
-{
-    boot();
-    ppm_sample(0);
-    ppm_watchdog(); /* The counter may repeat once across a long pause. */
-    TIMER_CNT(TIMER0) = 999;
-    ppm_watchdog();
-    ppm_watchdog();
-    assert(ppm_status().active);
-    ppm_sample(4095 * 16); /* Scans continue but the timer is stopped. */
-    ppm_watchdog();
-    check_fault_latched();
-
-    volatile uint32_t *registers[] = {
-        &TIMER_CTL0(TIMER0), &TIMER_CHCTL2(TIMER0), &TIMER_CCHP(TIMER0),
-        &TIMER_CHCTL0(TIMER0), &TIMER_PSC(TIMER0), &TIMER_CAR(TIMER0)
-    };
-    for (unsigned i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i)
-    {
-        boot();
-        ppm_sample(0);
-        TIMER_CNT(TIMER0) = 999;
-        *registers[i] = 0;
-        ppm_watchdog();
-        check_fault_latched();
-    }
-}
-
 // -----------------------------------------------------------------------------
 // Boot and verification
 // -----------------------------------------------------------------------------
@@ -150,7 +119,6 @@ static void boot(void)
 {
     ppm_mock_reset();
     setup_pulse_timer0();
-    ppm_watchdog();
     check_off(false);
     assert(TIMER_PSC(TIMER0) == 71 && TIMER_CAR(TIMER0) == 19999);
     assert(TIMER_CHCTL0(TIMER0) == (TIMER_OC_MODE_PWM0 | TIMER_CHCTL0_CH0COMSEN));
@@ -175,7 +143,6 @@ static void check_fault_latched(void)
     uint32_t last_compare = TIMER_CH0CV(TIMER0);
     unsigned starts = ppm_mock_starts;
     ppm_sample(0);
-    ppm_watchdog();
     ppm_sample(WM_ADC_Q4_MAX);
     assert(ppm_mock_starts == starts && TIMER_CH0CV(TIMER0) == last_compare);
     check_off(true);

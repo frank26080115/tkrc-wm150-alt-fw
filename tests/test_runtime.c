@@ -411,12 +411,6 @@ static void test_faults(void)
     assert(ranks == 2 && ppm_mock_low() && snapshot().pwm.fault);
 
     boot();
-    TIMER_CTL0(TIMER0) = 0;
-    tick();
-    assert(ppm_mock_low() && snapshot().pwm.fault && !snapshot().adc_faults);
-    advance(1);
-    assert(ppm_mock_starts == 1 && snapshot().meter.fresh);
-    boot();
     assert(!snapshot().pwm.fault);
     panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, 0xFFFF);
     runtime_scan_isr(scan, 2);  /* Wrong scan table. */
@@ -538,9 +532,6 @@ static void test_fast_entry(void)
         assert(result.pwm.low_q4 == prior.pwm.low_q4 && result.pwm.high_q4 == prior.pwm.high_q4);
         assert(cli_calls == calls + 1 && screen_stats().frames == frames && panel_windows == windows + 1);
         panel_expect_fast();
-        TIMER_CCHP(TIMER0) = 0;
-        tick();
-        assert(ppm_mock_low() && snapshot().pwm.fault && ranks == 2);
         prepare(true);
         scan[WM_RANK_KNOB] = 3686;
         runtime_boot();

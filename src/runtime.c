@@ -239,7 +239,6 @@ void runtime_tick_isr(uint32_t now_ms)
 {
     /* Progress means a new completion even if every ADC code is constant.
      * STOPPED covers deliberate pauses. STARTING has its own bounded waits. */
-    ppm_watchdog();
     if ((app.adc == ARMED || app.adc == RUNNING) && now_ms - app.progress_ms >= ADC_STALL_MS)
     {
         runtime_adc_fault_isr();
