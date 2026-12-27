@@ -11,6 +11,7 @@
 #include "panel.h"
 #include "ppm/hardware.h"
 #include "screen.h"
+#include "stream.h"
 #include "sys_utils.h"
 
 #include <assert.h>
@@ -714,6 +715,9 @@ void adc_stop(void)
 // -----------------------------------------------------------------------------
 // Simulated USB, LCD and flash
 // -----------------------------------------------------------------------------
+
+/* This suite reads the acquisition queue directly. test_cli runs CDC. */
+void stream_fast_poll(void) {}
 
 void cli_init(void)
 {

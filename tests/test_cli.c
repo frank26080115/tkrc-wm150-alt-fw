@@ -12,6 +12,7 @@
 #include "middle/settings_flash.h"
 #include "middle/usb_cdc.h"
 #include "panel.h"
+#include "ppm/hardware.h"
 #include "runtime.h"
 #include "sys_utils.h"
 #include "version.h"
@@ -24,12 +25,12 @@
 #include <string.h>
 
 uint32_t usb_registers[32], packet_ram[256], uid[3] = {1, 2, 3};
-static unsigned resets, writes, now_us;
-static char reply[4096];
+static unsigned resets, writes, now_us, origin_ms;
+static char reply[50000];
 static size_t reply_len;
 static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
 static uint16_t scan[WM_RANK_COUNT] = {10, 1000, 200, 30, 2000};
-static bool scanning, fail_write, fail_start, alternating;
+static bool scanning, fast_table, fail_write, fail_start, alternating;
 
 void USBD_LP_CAN0_RX0_IRQHandler(void);
 static void test_commands(void);
@@ -38,6 +39,18 @@ static void test_lifecycle(void);
 static void test_interruptions(void);
 static void test_save_errors(void);
 static void test_transport_handoff(void);
+static void test_csv_cadence(void);
+static void test_csv_windows(void);
+static void test_stream_switches(void);
+static void test_fast_usb(void);
+static void test_fast_delivery(void);
+static void test_fast_sessions(void);
+static void expect_fresh_batch(void);
+static void expect_pair(unsigned index, unsigned voltage, unsigned current);
+static void preset(const wm_settings_t *calibration);
+static void set_scan(uint16_t voltage, uint16_t current);
+static void send_line(const char *text);
+static void drain(void);
 static void boot(void);
 static void enumerate(void);
 static void setup(uint8_t type, uint8_t request, uint16_t value, uint16_t length);
@@ -65,7 +78,11 @@ int main(void)
     test_interruptions();
     test_save_errors();
     test_transport_handoff();
-    puts("WM150 USB CDC, interactive controls and live settings tests passed");
+    test_csv_cadence();
+    test_csv_windows();
+    test_stream_switches();
+    test_fast_usb();
+    puts("WM150 USB CDC, controls, live settings and streaming tests passed");
     return 0;
 }
 
@@ -85,6 +102,7 @@ static void test_commands(void)
     exchange("help\r");
     const char *bindings[] = {
         "version", "reboot", "layout", "layout_save", "calib_view", "calib_clear",
+        "start_log", "end_log", "start_adc", "end_adc", "start_fast",
         "calib_volt_zero", "calib_volt_a", "calib_volt_b",
         "calib_curr_zero", "calib_curr_a", "calib_curr_b",
         "calib_cancel", "calib_save", "calib_destroy"
@@ -106,7 +124,9 @@ static void test_commands(void)
         "calib_volt_a -200", "calib_volt_b 3.4", "calib_curr_b 400mA",
         "calib_curr_a 4294967296", "calib_curr_a 1 2", "calib_clear curr a b",
         "calib_clear wrong a", "calib_clear volt", "calib_clear volt c",
-        "calib_destroy x", "calib_save x", "calib_cancel x"
+        "calib_destroy x", "calib_save x", "calib_cancel x",
+        "start_log 20", "start_log 025", "start_log 50 100", "start_adc 25", "start_fast x",
+        "start_fast1", "end_fast", "end_adc", "end_log"
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i)
     {
@@ -376,22 +396,7 @@ static void test_save_errors(void)
 
 static void test_transport_handoff(void)
 {
-    /* Handoff leaves IN completion to the packet driver. No parser activity
-     * or extra greeting is allowed even when the session changes. */
-    host_out(CDC_OUT_EP, "help\rreboot\r", 12, false);
-    step(false);
-    assert(!usb_cdc_tx_ready());
-    cli_detach();
-    assert(host_in(EP_ID(CDC_IN_EP), reply) == 64);
-    assert(host_in(EP_ID(CDC_IN_EP), reply) == 0);  /* SDK ZLP */
-    assert(usb_cdc_tx_ready());
-    open_port(false);
-    open_port(true);
-    assert(usb_cdc_new_session() && !usb_cdc_new_session());
-    exchange("reboot\r");
-    assert(!*reply && resets == 1);
-    usb_cdc_discard_input();
-    assert(usb_cdc_tx_ready());
+    /* The driver owns the IN packet until completion, independently of OUT. */
     const uint8_t sample[] = {3, 1, 2};
     assert(usb_cdc_write(sample, 3) == 3 && !usb_cdc_tx_ready());
     assert(!usb_cdc_write(sample, 3));
@@ -400,11 +405,580 @@ static void test_transport_handoff(void)
     assert(usb_cdc_read(packet) == 3 && !memcmp(packet, sample, 3));
     assert(host_in(EP_ID(CDC_IN_EP), packet) == 3 && !memcmp(packet, sample, 3));
     assert(usb_cdc_tx_ready());
+
+    /* Handoff while a long interactive response is already in flight. */
+    send_line("help\rstart_fast\rreboot\r");
+    assert(!usb_cdc_tx_ready());
+    runtime_poll();
+    assert(snapshot().stream == WM_FAST);
+    assert(host_in(EP_ID(CDC_IN_EP), reply) == 64);
+    assert(host_in(EP_ID(CDC_IN_EP), reply) == 0);  /* SDK ZLP */
+    assert(usb_cdc_tx_ready());
+    drain();
+    assert(strstr(reply, "including layout\r\n> start_fast\r\nOK\r\n"));
+    open_port(false);
+    open_port(true);
+    assert(usb_cdc_session_changed());
+    send_line("reboot\r");
+    assert(!usb_cdc_session_changed() && usb_cdc_tx_ready() && resets == 1);
 }
 
 // -----------------------------------------------------------------------------
-// Simulated board, application polling and CDC host
+// CSV on a live meter, including timer wrap and host backpressure
 // -----------------------------------------------------------------------------
+
+static void test_csv_cadence(void)
+{
+    const char *starts[] = {"start_log 25\r", "start_log 50\n", "start_log\r", "start_adc\r"};
+    const unsigned periods[] = {25, 50, 100, 100};
+    wm_settings_t calibration = {.font_policy = WM_FONT_SMALL};
+    calibration.channel[WM_VOLTAGE].a = (wm_reference_t){24000, 2400 * 16};
+    calibration.channel[WM_CURRENT].a = (wm_reference_t){12000, 1200 * 16};
+    preset(&calibration);
+    origin_ms = UINT32_MAX - 5000U;
+    for (unsigned run = 0; run < 4; ++run)
+    {
+        set_scan(2400, 1200);
+        boot();
+        send_line(starts[run]);
+        drain();
+        assert(strstr(reply, "\r\nOK\r\n") && !strstr(reply, "> "));
+        reply_len = 0;
+        uint32_t start = get_tick_ms(), fraction = now_us % 1000U;
+        wm_snapshot_t before = snapshot().meter;
+        unsigned scans = 0;
+        while (get_tick_ms() - start < 10000U)
+        {
+            step(true);
+            ++scans;
+        }
+        assert(get_tick_ms() < start && snapshot().meter.history.writes == before.history.writes + 400);
+        size_t offset = 0;
+        for (unsigned ms = periods[run]; ms <= 10000; ms += periods[run])
+        {
+            char expected[96];
+            if (run == 3)
+            {
+                snprintf(expected, sizeof expected, "%u,10,2400,1200,30,1432\r\n", start + ms);
+            }
+            else
+            {
+                /* First scan on or after the deadline, including the boot
+                 * scans in cumulative charge. 12 A gives 0.35 uAh per scan. */
+                unsigned count = before.sequence + (ms * 1000U - fraction + 104U) / 105U;
+                unsigned uah = (count * 35U + 50U) / 100U;
+                snprintf(expected, sizeof expected, "%u,24.00,12.00,24.00,24.00,12.00,12.00,%u.%03u\r\n",
+                         start + ms, uah / 1000U, uah % 1000U);
+            }
+            assert(offset + strlen(expected) <= reply_len);
+            assert(!memcmp(reply + offset, expected, strlen(expected)));
+            offset += strlen(expected);
+        }
+        assert(offset == reply_len);
+        /* Stop reading, move the knob and keep running for the balance
+         * of 100,000 scans. 10.5 seconds of change must be exactly 35 mAh. */
+        scan[WM_RANK_KNOB] = 4095;
+        unsigned rows = panel_rows;
+        for (; scans < 100000; ++scans)
+        {
+            step(false);
+        }
+        wm_runtime_snapshot_t after = snapshot();
+        assert(after.meter.charge_ma_us - before.charge_ma_us == 35 * WM_MA_US_PER_MAH);
+        assert(after.meter.history.writes == before.history.writes + 420);
+        assert(after.pwm.active && after.pwm.width_us < 1100 && panel_rows > rows);
+    }
+}
+
+static void test_csv_windows(void)
+{
+    wm_settings_t calibration = {.font_policy = WM_FONT_SMALL};
+    calibration.channel[WM_VOLTAGE].a = (wm_reference_t){10000, 1000 * 16};
+    calibration.channel[WM_CURRENT] = (wm_channel_cal_t){
+        .has_zero = true, .zero_q4 = 100 * 16,
+        .a = {5000, 1100 * 16}, .b = {10000, 1600 * 16}
+    };
+    preset(&calibration);
+    set_scan(0, 100);
+    boot();
+    while (get_tick_ms() < 12200)
+    {
+        step(false);
+    }
+    send_line("start_log 100\r");
+    /* Leave the OK packet in USB RAM while 510 of each sample arrive. */
+    for (unsigned i = 0; i < 1020; ++i)
+    {
+        set_scan(i % 2 ? 2415 : 2400, i % 2 ? 1600 : 600);
+        step(false);
+    }
+    assert(get_tick_ms() == 12307 && !usb_cdc_tx_ready());
+    drain();
+    assert(!strcmp(reply, "start_log 100\r\nOK\r\n12307,24.08,5.00,24.00,24.15,2.50,10.00,0.186\r\n"));
+
+    /* All samples after the swap are new, including one voltage impulse. */
+    reply_len = 0;
+    set_scan(2000, 100);
+    step(true);
+    set_scan(1000, 100);
+    while (get_tick_ms() < 12407)
+    {
+        assert(!reply_len);
+        step(true);
+    }
+    reply[reply_len] = 0;
+    assert(!strcmp(reply, "12407,10.01,0.00,10.00,20.00,0.00,0.00,0.186\r\n"));
+
+    send_line("start_log 25\r");
+    for (unsigned i = 0; i < 2500; ++i)
+    {
+        set_scan(i < 1250 ? 1800 : 2200, 1100);
+        step(false);
+    }
+    uint32_t delayed = get_tick_ms();
+    drain();
+    char expected[128];
+    snprintf(expected, sizeof expected, "OK\r\n%u,20.00,5.00,18.00,22.00,5.00,5.00,0.551\r\n", delayed);
+    assert(!strcmp(reply, expected));
+    runtime_adc_fault_isr();
+    reply_len = 0;
+    while (get_tick_ms() - delayed < 25)
+    {
+        step(true);
+    }
+    assert(!reply_len && snapshot().lost_windows == 1 && snapshot().pwm.fault);
+    while (get_tick_ms() - delayed < 50)
+    {
+        step(true);
+    }
+    reply[reply_len] = 0;
+    assert(strstr(reply, ",22.00,5.00,22.00,22.00,5.00,5.00,"));
+    exchange("end_log\r");
+    assert(!strcmp(reply, "OK dropped=10\r\n> ")); /* 9 missed periods and 1 invalid row */
+}
+
+static void test_stream_switches(void)
+{
+    preset(NULL);
+    set_scan(1536, 819);
+    boot();
+    exchange("start_log 25\r\nstart_adc\nend_log\r");
+    assert(!strcmp(reply, "start_log 25\r\nOK\r\nOK\r\n") && snapshot().stream == WM_ADC_CSV);
+    unsigned prior_resets = resets, prior_writes = writes;
+    exchange("help\rcalib_destroy\rreboot\rstart_log 026\rend_adc x\rstart_fastX\r");
+    assert(!reply_len && snapshot().stream == WM_ADC_CSV);
+    const char bad[] = "start_fast\0\rstart_fast                                         ";
+    host_out(CDC_OUT_EP, bad, sizeof bad - 1, false);
+    exchange("");
+    exchange("                         \rend_log\n");
+    assert(!reply_len && snapshot().stream == WM_ADC_CSV);
+    assert(prior_resets == resets && writes == prior_writes);
+
+    /* No echo for a fragmented CSV command. Repeating start_adc resets
+     * the deadline and a blocked reader gets the latest filtered sample. */
+    exchange("start_");
+    assert(!reply_len);
+    send_line("adc\r");
+    uint32_t start = get_tick_ms();
+    set_scan(3072, 0);
+    for (unsigned i = 0; i < 2999; ++i)
+    {
+        step(false);
+    }
+    /* After settling, one 105 us impulse through the 10 ms filters
+     * moves voltage down by 32 counts and current up by 43 counts. */
+    set_scan(0, 4095);
+    step(false);
+    assert(get_tick_ms() - start == 315);
+    drain();
+    char expected[96];
+    snprintf(expected, sizeof expected, "OK\r\n%u,10,3040,43,30,1432\r\n", start + 315);
+    assert(!strcmp(reply, expected));
+    exchange("end_adc\r\nversion\r");
+    assert(strstr(reply, "OK dropped=2\r\n> version\r\n") && strstr(reply, firmware_version));
+
+    /* Change formats with IN stalled. Unclosed raw data must disappear. */
+    send_line("start_adc\r");
+    send_line("start_log 25\r");
+    send_line("start_log 50\r");
+    send_line("end_adc\r");
+    assert(snapshot().stream == WM_LOG_CSV);
+    set_scan(1536, 819);
+    drain();
+    assert(!strcmp(reply, "start_adc\r\nOK\r\nOK\r\nOK\r\n"));
+    start = get_tick_ms();
+    reply_len = 0;
+    while (get_tick_ms() - start < 50)
+    {
+        assert(!reply_len);
+        step(true);
+    }
+    reply[reply_len] = 0;
+    assert(strstr(reply, ",19.88,32.00,19.88,19.88,32.00,32.00,"));
+
+    send_line("start_adc\r");
+    send_line("start_fa");
+    open_port(false);
+    assert(!runtime_start_stream(WM_FAST) && snapshot().stream == WM_ADC_CSV);
+    open_port(true);
+    exchange("st\r");
+    assert(strstr(reply, "> st\r\nERR ") && snapshot().stream == WM_INTERACTIVE);
+    send_line("start_log 25\r");
+    enumerate();
+    assert(snapshot().stream == WM_INTERACTIVE);
+    send_line("start_adc\r");
+    setup(0, USB_SET_CONFIGURATION, 1, 0); /* Host reselects active configuration. */
+    assert(!host_in(0, reply));
+    exchange("");
+    assert(!strcmp(reply, "> ") && snapshot().stream == WM_INTERACTIVE);
+    send_line("start_adc\r");
+    setup(0, USB_SET_CONFIGURATION, 0, 0);
+    assert(!host_in(0, reply));
+    runtime_poll();
+    assert(!usb_cdc_online() && snapshot().stream == WM_INTERACTIVE);
+    enumerate();
+
+    exchange("calib_curr_zero\rstart_fast\r");
+    assert(strstr(reply, "ERR busy") && snapshot().stream == WM_INTERACTIVE);
+    settle();
+}
+
+// -----------------------------------------------------------------------------
+// Terminal mode through the real CDC endpoints and interrupt handlers
+// -----------------------------------------------------------------------------
+
+static void test_fast_usb(void)
+{
+    const char ignored[] = "reboot\rstart_adc\rstart_log 25\rend_fast\rhelp\rcalib_destroy\r";
+    for (wm_stream_t from = WM_INTERACTIVE; from <= WM_ADC_CSV; ++from)
+    {
+        char expected[160] = "";
+        if (from == WM_LOG_CSV)
+        {
+            /* Synthetic limits force a row longer than one bulk packet. */
+            wm_settings_t calibration = {.font_policy = WM_FONT_SMALL};
+            calibration.channel[WM_CURRENT].a = (wm_reference_t){4000000000U, WM_ADC_Q4_MAX};
+            calibration.channel[WM_VOLTAGE].a = (wm_reference_t){1000, WM_ADC_Q4_MAX};
+            preset(&calibration);
+            origin_ms = 4000000000U;
+            set_scan(4095, 4095);
+            boot();
+            send_line("start_log 25\r");
+            drain();
+            uint32_t start = get_tick_ms();
+            while (get_tick_ms() - start < 25)
+            {
+                step(false);
+            }
+            assert(!usb_cdc_tx_ready() && btable_ep[EP_ID(CDC_IN_EP)].tx_count == 64);
+            uint64_t uah = ((uint64_t)snapshot().meter.sequence * 4000000000U * 105 + 1800000) / 3600000;
+            snprintf(expected, sizeof expected,
+                     "%u,1.00,4000000.00,1.00,1.00,4000000.00,4000000.00,%u.%03u\r\nOK\r\n",
+                     start + 25, (unsigned)(uah / 1000), (unsigned)(uah % 1000));
+            assert(strlen(expected) > 68);
+        }
+        else
+        {
+            preset(NULL);
+            set_scan(2000, 100);
+            boot();
+            if (from == WM_ADC_CSV)
+            {
+                send_line("start_adc\r");
+                snprintf(expected, sizeof expected, "start_adc\r\nOK\r\nOK\r\n");
+            }
+            else
+            {
+                snprintf(expected, sizeof expected, "start_fast\r\nOK\r\n");
+            }
+        }
+
+        assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
+        unsigned calls = resets, saved = writes;
+        wm_runtime_snapshot_t prior = snapshot();
+        send_line("start_fast\r\nreboot\rstart_adc\rcalib_destroy\r");
+        assert(snapshot().stream == WM_FAST && !fast_table);
+        scan[WM_RANK_KNOB] = 4095;
+        send_line(ignored);
+        for (unsigned i = 0; i < 1000 && !fast_table; ++i)
+        {
+            step(false);
+        }
+        assert(fast_table && scanning && snapshot().ranks == 2 && !snapshot().pairs);
+        panel_expect_fast();
+        unsigned rows = panel_rows;
+        drain();
+        assert(!strcmp(reply, expected));
+        send_line(ignored);
+        expect_fresh_batch();
+
+        /* Three pairs survive an ADC outage and are flushed as a short
+         * binary packet. Neither a failed retry nor the next restart
+         * may enable command handling, redraw the LCD or resume PB0. */
+        reply_len = 0;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            step(true);
+        }
+        assert(!reply_len);
+        runtime_adc_fault_isr();
+        fail_start = true;
+        send_line(ignored);
+        for (unsigned i = 0; i < 300; ++i)
+        {
+            step(true);
+        }
+        assert(reply_len == 12 && !scanning && snapshot().adc_faults == 2);
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            expect_pair(i, 0xABC, 0x123);
+        }
+        fail_start = false;
+        for (unsigned i = 0; i < 300 && !scanning; ++i)
+        {
+            step(true);
+        }
+        assert(scanning && fast_table && reply_len == 12);
+        send_line(ignored);
+        expect_fresh_batch();
+        if (from == WM_LOG_CSV)
+        {
+            test_fast_delivery();
+        }
+        test_fast_sessions();
+        send_line(ignored);
+        expect_fresh_batch();
+        wm_runtime_snapshot_t after = snapshot();
+        assert(resets == calls && writes == saved && !after.busy && !after.large);
+        assert(after.stream == WM_FAST && after.pwm.active && after.pwm.width_us == 1740);
+        assert(after.pwm.low_q4 == prior.pwm.low_q4 && after.pwm.high_q4 == prior.pwm.high_q4);
+        assert(after.meter.sequence == prior.meter.sequence && panel_rows == rows);
+        assert(after.meter.charge_ma_us == prior.meter.charge_ma_us);
+        assert(after.meter.history.writes == prior.meter.history.writes);
+        panel_expect_fast();
+    }
+
+    /* Reset the USB bus before the first OK has left the device. */
+    preset(NULL);
+    set_scan(0, 0);
+    boot();
+    runtime_adc_fault_isr();
+    send_line("start_fast\nreboot\n");
+    assert(!usb_cdc_tx_ready());
+    enumerate();
+    for (unsigned i = 0; i < 1000 && !fast_table; ++i)
+    {
+        step(true);
+    }
+    assert(fast_table && snapshot().pwm.fault && ppm_mock_low());
+    expect_fresh_batch();
+    scan[WM_RANK_KNOB] = 3686;
+    boot();
+    assert(!fast_table && snapshot().stream == WM_INTERACTIVE && snapshot().ranks == 5);
+    assert(snapshot().pwm.width_us == 900 && !snapshot().pairs);
+    exchange("version\r");
+    assert(strstr(reply, firmware_version));
+}
+
+static void test_fast_delivery(void)
+{
+    uint32_t before = snapshot().pairs;
+    reply_len = 0;
+    unsigned packets = 0;
+    for (unsigned i = 0; i < 12000; ++i)
+    {
+        scan[WM_RANK_VOLTAGE] = i % 2 ? 4095 : 0;
+        scan[WM_RANK_CURRENT] = i == 3700 ? 4095 : (997 * i) % 4096;
+        if (i == 20 || i == 21)
+        {
+            scan[WM_RANK_VOLTAGE] = i == 20 ? '\r' : '\n';
+        }
+        size_t previous = reply_len;
+        step(true);
+        if (reply_len != previous)
+        {
+            assert(reply_len == previous + 60);
+            ++packets;
+        }
+    }
+    assert(packets == 800 && reply_len == 48000);
+    assert(!snapshot().dropped && snapshot().pairs == before + 12000);
+    for (unsigned i = 0; i < 12000; ++i)
+    {
+        unsigned voltage = i == 20 ? 13 : i == 21 ? 10 : (i & 1) * 4095;
+        expect_pair(i, voltage, i == 3700 ? 4095 : (997 * i) & 4095);
+    }
+
+    /* The first 15 pairs are in packet RAM, 480 more fit in the ring. */
+    for (unsigned i = 0; i < 540; ++i)
+    {
+        scan[WM_RANK_VOLTAGE] = i;
+        scan[WM_RANK_CURRENT] = 4095 - i;
+        step(false);
+    }
+    assert(snapshot().dropped == 45 && snapshot().pairs == before + 12540);
+    drain();
+    assert(reply_len == 495 * 4);
+    for (unsigned i = 0; i < 495; ++i)
+    {
+        expect_pair(i, i, 4095 - i);
+    }
+    expect_fresh_batch();
+}
+
+static void test_fast_sessions(void)
+{
+    /* Re-selecting the current configuration also retires any old IN. */
+    for (unsigned i = 0; i < 24; ++i)
+    {
+        step(false);
+    }
+    assert(!usb_cdc_tx_ready() && runtime_fast_available() == 9);
+    setup(0, USB_SET_CONFIGURATION, 1, 0);
+    assert(!host_in(0, reply));
+    runtime_poll();
+    assert(usb_cdc_tx_ready() && !runtime_fast_available());
+    open_port(true);
+    expect_fresh_batch();
+
+    for (unsigned event = 0; event < 5; ++event)
+    {
+        scan[WM_RANK_VOLTAGE] = 0;
+        scan[WM_RANK_CURRENT] = 4095;
+        /* Leave stale data in both the USB peripheral and the ring. */
+        for (unsigned i = 0; i < 30; ++i)
+        {
+            step(false);
+        }
+        assert(!usb_cdc_tx_ready() && runtime_fast_available() == 15);
+        uint32_t discarded = snapshot().discarded;
+        if (event < 2)
+        {
+            open_port(false);
+        }
+        else if (event == 2)
+        {
+            USBD_INTF = INTF_SPSIF;
+            USBD_LP_CAN0_RX0_IRQHandler();
+        }
+        else if (event == 3)
+        {
+            setup(0, USB_SET_CONFIGURATION, 0, 0);
+            assert(!host_in(0, reply));
+        }
+        else
+        {
+            USBD_INTF = INTF_RSTIF;
+            USBD_LP_CAN0_RX0_IRQHandler();
+        }
+        runtime_poll();
+        assert(!usb_cdc_online() && snapshot().discarded == discarded + 15);
+        for (unsigned i = 0; i < 47; ++i)
+        {
+            step(false);
+        }
+        if (!event)
+        {
+            open_port(true);
+        }
+        else if (event == 1)
+        {
+            send_line("reboot\r");  /* OUT without DTR */
+            open_port(true);
+        }
+        else if (event == 2)
+        {
+            USBD_INTF = INTF_WKUPIF;
+            USBD_LP_CAN0_RX0_IRQHandler();
+        }
+        else
+        {
+            enumerate();
+        }
+        runtime_poll();
+        assert(usb_cdc_tx_ready() && snapshot().discarded == discarded + 62);
+        assert(!runtime_fast_available() && snapshot().ranks == 2);
+        expect_fresh_batch();
+    }
+}
+
+static void expect_fresh_batch(void)
+{
+    scan[WM_RANK_VOLTAGE] = 0xABC;
+    scan[WM_RANK_CURRENT] = 0x123;
+    reply_len = 0;
+    for (unsigned i = 0; i < 15; ++i)
+    {
+        step(true);
+    }
+    assert(reply_len == 60);
+    for (unsigned i = 0; i < 15; ++i)
+    {
+        expect_pair(i, 0xABC, 0x123);
+    }
+}
+
+static void expect_pair(unsigned index, unsigned voltage, unsigned current)
+{
+    const uint8_t *p = (const uint8_t *)reply + 4 * index;
+    assert(4 * index + 4 <= reply_len);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        assert(p[i] / 64U == i);
+    }
+    assert((p[0] % 64U) + (p[1] % 64U) * 64U == voltage);
+    assert((p[2] % 64U) + (p[3] % 64U) * 64U == current);
+}
+
+// -----------------------------------------------------------------------------
+// Simulated acquisition and USB sessions
+// -----------------------------------------------------------------------------
+
+/* Simulate a reset following a previous calibration save or a chip erase. */
+static void preset(const wm_settings_t *calibration)
+{
+    panel_reset();
+    scanning = false;
+    origin_ms = 0;
+    memset(pages, 0xff, sizeof pages);
+    if (calibration)
+    {
+        wm_store_t store;
+        assert(wm_store_boot(&store) == WM_STORE_OK);
+        assert(wm_store_save(&store, calibration) == WM_STORE_OK);
+    }
+}
+
+static void set_scan(uint16_t voltage, uint16_t current)
+{
+    scan[WM_RANK_VOLTAGE] = voltage;
+    scan[WM_RANK_CURRENT] = current;
+    scan[WM_RANK_KNOB] = 1432;
+}
+
+static void send_line(const char *text)
+{
+    host_out(CDC_OUT_EP, text, strlen(text), false);
+    runtime_poll();
+}
+
+/* Run foreground and IN completions between scans, including any ZLP. */
+static void drain(void)
+{
+    reply_len = 0;
+    for (unsigned i = 0; i < 128; ++i)
+    {
+        runtime_poll();
+        if ((USBD_EPxCS(EP_ID(CDC_IN_EP)) & EPxCS_TX_STA) != EPTX_VALID)
+        {
+            reply[reply_len] = 0;
+            return;
+        }
+        assert(reply_len + USB_CDC_PACKET_SIZE < sizeof reply);
+        reply_len += host_in(EP_ID(CDC_IN_EP), reply + reply_len);
+    }
+    assert(false);
+}
 
 static void boot(void)
 {
@@ -413,6 +987,8 @@ static void boot(void)
     scanning = false;
     reply_len = now_us = 0;
     panel_reset();
+    ppm_mock_reset();
+    setup_pulse_timer0();
     runtime_boot();
     for (unsigned i = 0; i < 20000; ++i)
     {
@@ -429,7 +1005,8 @@ static void exchange(const char *text)
         host_out(CDC_OUT_EP, text, strlen(text), false);
     }
     reply_len = 0;
-    for (unsigned i = 0; i < 100; ++i)
+    /* Four back-to-back help lists can use 120 IN transactions with ZLPs. */
+    for (unsigned i = 0; i < 160; ++i)
     {
         step(true);
     }
@@ -453,7 +1030,9 @@ static void settle(void)
 static void step(bool read_host)
 {
     unsigned previous = get_tick_ms();
-    now_us += WM_FULL_SCAN_US;
+    unsigned duration = fast_table ? 42U : WM_FULL_SCAN_US;
+    now_us += duration;
+    ppm_mock_advance(duration);
     if (previous != get_tick_ms())
     {
         runtime_tick_isr(get_tick_ms());
@@ -464,7 +1043,14 @@ static void step(bool read_host)
         {
             scan[WM_RANK_CURRENT] ^= 1;
         }
-        runtime_scan_isr(scan, WM_RANK_COUNT);
+        if (fast_table)
+        {
+            runtime_scan_isr(&scan[WM_RANK_VOLTAGE], 2);
+        }
+        else
+        {
+            runtime_scan_isr(scan, WM_RANK_COUNT);
+        }
     }
     runtime_poll();
     if (read_host && (USBD_EPxCS(EP_ID(CDC_IN_EP)) & EPxCS_TX_STA) == EPTX_VALID)
@@ -526,8 +1112,16 @@ static void enumerate(void)
     host_out(0, NULL, 0, false);
     setup(0x21, SET_CONTROL_LINE_STATE, 1, 0);
     assert(host_in(0, data) == 0);
-    exchange("");
-    assert(strcmp(reply, "> ") == 0);
+    if (snapshot().stream == WM_FAST)
+    {
+        runtime_poll();
+        assert(usb_cdc_tx_ready());
+    }
+    else
+    {
+        exchange("");
+        assert(strcmp(reply, "> ") == 0);
+    }
 }
 
 static void setup(uint8_t type, uint8_t request, uint16_t value, uint16_t length)
@@ -615,18 +1209,15 @@ bool wm_settings_flash_write(uint32_t address, const uint8_t *data)
 
 bool adc_start(bool fast)
 {
-    assert(!fast && !scanning);
+    assert(!scanning);
+    fast_table = fast;
     scanning = !fail_start;
     return scanning;
 }
 
 void adc_stop(void) { scanning = false; }
-uint32_t get_tick_ms(void) { return now_us / 1000U; }
+uint32_t get_tick_ms(void) { return origin_ms + now_us / 1000U; }
 void sync_tick_ms(void) {}
-void ppm_sample(uint16_t knob) { (void)knob; }
-void ppm_fault(void) {}
-void ppm_watchdog(void) {}
-ppm_status_t ppm_status(void) { return (ppm_status_t){.active = true, .width_us = 1500}; }
 void lcd_init(void) {}
 void lcd_draw_splash(const wm_splash_asset_t *images, size_t count) { assert(count && images); }
 void finish_splash(void) {}

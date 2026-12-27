@@ -1,12 +1,67 @@
 # tkrc-wm150-alt-fw
 
 Application firmware for the ToolkitRC WM150 with a GD32F103CBT6.
-This is an intermediate, hardware-untested build. Do not flash it.
-See the [implementation plan](docs/new-firmware-impl/README.md).
+The [v2.0 release record](docs/new-firmware-impl/04-streaming-and-release.md#release-record)
+lists the two images, hashes and [offline checks](docs/new-firmware-impl/acceptance.md).
+Hardware testing is still pending.
 
 The meter starts on the first complete five-channel ADC scan. PA8 immediately
 follows the knob, including full travel, with no arming step. A normal-mode
-ADC failure or detected PWM fault drives PA8 low until reboot.
+ADC failure or detected PWM fault drives PA8 low until reboot and shows
+`PWM OFF` in red. **Keep the driven load disconnected for installation
+and first waveform checks.** The meter is silent, including at low voltage.
+
+## First installation
+
+First installation assumes a complete chip erase to restore SWD access.
+**This destroys the factory loader, application, calibration and settings.**
+There is no supported return to the stock firmware. Have both verified
+images available before starting.
+
+1. Confirm the 128 KiB GD32F103CBT6 target, stable board power, a compatible
+   SWD programmer with reset and a USB data cable. Leave PA8 released and
+   disconnect the battery under test. Compare the BIN sizes and SHA-256
+   hashes with the release record for this build.
+2. Use the programmer's GD32 recovery and erase procedure for first access.
+   With the target held in reset or halted, program and verify each raw BIN
+   at its own address. Use page-limited programming for the second file so
+   it preserves the first. Leave pages 126 and 127 erased.
+
+   | Image from the repository root | Destination | Reserved range |
+   | --- | --- | --- |
+   | `bootloader/build/hid_bootloader.bin` | `0x08000000` | Pages 0–12, 13 KiB |
+   | `build/wm150.bin` | `0x08009000` | Pages 36–125, 90 KiB |
+
+3. Boot from main flash. With a valid image and PA8 released, expect a
+   versioned splash, the small meter layout and a CDC port. After the
+   two-second splash, run `version` and `calib_view`. Both channels should
+   be nominal. Continue with the [first-board checks](#first-board-checks).
+
+## Later updates and recovery
+
+Use the matching [90 KiB HID v4 loader and Python updater](bootloader/README.md#updating-the-application).
+Install `hidapi` in the updater's Python environment. HID writes only the
+stamped application. It preserves both settings pages. Replacing a loader,
+including an earlier 57 KiB variant, is a separate SWD operation.
+
+With the load and battery disconnected, follow the [loader entry procedure](bootloader/README.md#entering-the-loader).
+At reset it requires PA8 externally high, PB0 at the low ADC end (mean
+≤ 410) and PA4 below 2 V on the nominal scale. The host has 10 seconds
+to configure HID. Release PA8 before handoff and return the knob to the
+desired position before the reset at upload completion. Once the single
+`1209:BEBA` v4 loader is present, the **hardware update** command from
+the repository root is
+
+```powershell
+python bootloader\py_tool\fw_update.py build\wm150.bin
+```
+
+A missing or invalid application selects HID recovery without the entry
+checks or timeout. Retry a failed transfer from the beginning. There is
+one slot, so an interrupted write can leave the meter in recovery until a
+complete upload succeeds. If the loader itself is missing or cannot start,
+restore the verified pair over SWD. Preserve the settings pages whenever
+access permits. A chip erase loses them.
 
 ## USB serial console
 
@@ -39,8 +94,50 @@ The application uses the GigaDevice CDC example ID `28E9:018A` and product
 string `GD32-CDC_ACM` for development. The device descriptor uses class
 `02` and subclass `02` for [Windows Usbser.sys](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids).
 The [HID bootloader](bootloader/README.md) has its own USB identity. The
-console accepts commands after the two-second splash. USB stream commands
-and delivery are scheduled for run 4.
+console accepts commands after the two-second splash.
+
+## Logging and PC STREAM MODE
+
+Wait for the `> ` prompt and finish any pending capture or save. Interactive
+commands echo. Read through the `OK\r\n` line before consuming payload.
+While in CSV mode only complete stream starts and the matching stop act.
+There is no echo, prompt or heading in a stream. The latest valid start
+replaces the current CSV, finishes any row already being sent and discards
+the open window. Each CSV start waits a full interval for its first row.
+
+| Command | Output |
+| --- | --- |
+| `start_log`, `start_log 25`, `start_log 50`, `start_log 100` | Measurement CSV at the specified interval in milliseconds, default 100 |
+| `start_adc` | Filtered 12-bit codes in scan order every 100 ms |
+| `end_log` or `end_adc` | Stop the corresponding CSV and return `OK dropped=N` and the prompt |
+| `start_fast` | Hold the last PWM command and send raw pairs until MCU reset |
+
+Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh`.
+The meter averages raw codes before calibration and integrates current
+separately on every scan. ADC rows contain `millis,PA3,PA4,PA6,PA7,PB0`.
+Both use ASCII with CRLF. The unsigned millisecond tick wraps at 2³².
+A blocked reader extends the measurement window until emission or gets
+the latest ADC snapshot. Timing restarts from that tick. The drop count
+covers skipped intervals and invalid rows at emission since the last start. A USB
+reset, reconfiguration, suspend or detected port close ends CSV.
+
+**Fast mode disables all commands, including `reboot`.** The screen stays
+on `PC STREAM MODE` and the knob is ignored. Use a binary reader with
+newline conversion and software flow control disabled. Any byte can occur.
+After the one entry acknowledgement each scan sends four bytes, with tags
+in bits 7–6 in order 0, 1, 2, 3. The low six bits carry PA4 voltage low,
+voltage high, PA6 current low and current high. Combine each low part with
+its high part shifted left by six. There is no filtering or calibration.
+
+Keep partial pairs between reads. On a tag mismatch look for the next
+tag 0, including the current byte. A whole missing pair is undetectable.
+The 480-pair queue drops new pairs on overflow. Reopening the port resumes
+fresh data without acknowledgement or a trailer. After a detected DTR
+close, raise DTR on reopen, send a byte or re-enumerate so a receive-only
+client can resume. Fast mode discards all incoming bytes. Reset the MCU or remove
+**all** power to exit. Battery power alone can keep the held pulse active.
+See the [wire examples](docs/new-fw-design-detailed.md#pc-stream-mode).
+The 42 µs pair period and 95,238 bytes/s are design estimates.
 
 ## Build and test
 
@@ -53,12 +150,25 @@ for two seconds. [splash.json](art/splash/splash.json) selects the resolution
 and palette size for each image. See the [generation commands and size comparison](src/data/readme.md)
 for the 320 × 240 and 160 × 120 modes with four or eight colors.
 
-Run `build.bat test` or `make test` to exercise startup, ADC, servo output,
-measurement, calibration, settings recovery, fast stream production, LCD
-transfers, both meter layouts, splash decoding, USB enumeration and CLI
-commands on the host.
-The tests use a native C compiler, defaulting to Clang. Set `HOST_CC` to
-select another compiler.
+For a complete offline rebuild use GNU Make, Arm GCC and binutils on
+PATH, a native C11 compiler (Clang by default, set `HOST_CC` to override),
+Python 3 and Pillow for the artwork tests. From the repository root in
+PowerShell run each command and check its exit code before continuing.
+
+```powershell
+.\bootloader\make_all.bat -B all test
+.\build.bat -B all test
+arm-none-eabi-size bootloader\build\hid_bootloader.elf build\wm150.elf
+python -B -m unittest discover -s tests -p test_splash_generator.py
+python -B tools\check_release.py
+Get-FileHash -Algorithm SHA256 -LiteralPath bootloader\build\hid_bootloader.bin,build\wm150.bin
+```
+
+The release checker compares both BINs against their ELFs, checks maps,
+vectors and memory limits, validates the application stamp and replays
+the Python uploader against the native loader for this image and a full
+slot. No device or HID driver is needed. `make test-cli` runs just the
+combined USB, runtime, servo and display simulation.
 
 ## Application layout
 
@@ -95,3 +205,30 @@ The firmware can write two pages outside the application when it runs.
 Blank pages use nominal calibration and the small layout in RAM until an
 explicit save. Boot can repair a damaged mirror from a valid one. The old
 factory page at `0x08003400` is unused.
+The nominal current range is 0–160 A and nominal voltage is 19.875 V
+at code 1,536. Check against known inputs before relying on either.
+`calib_view` reports page health. A conflict or newer settings format
+blocks saves. Record both pages before choosing an explicit reset with
+`calib_destroy` and rebooting. A failed save can leave the new backup
+valid, so check the active generation and mirrors after reboot.
+
+## First-board checks
+
+These steps are pending. Record measurements in order.
+
+1. Check loader handoff, blank boot, splash timing, CDC enumeration,
+   HID update with saved settings and reset recovery. Time a settings
+   save and verify the acquisition gap, excluded charge and PWM hold.
+2. Scope PA8 with the load disconnected. Check the first pulse, 20 ms
+   framing, direction, endpoints, response, hold across fast entry and
+   USB loss, and reboot. Force a normal ADC interruption. Confirm low
+   output and red `PWM OFF` persist through recovery. Measure ADC periods,
+   settling, offsets, voltage and current accuracy and charge drift.
+3. Combine 25 ms logging, plot changes and knob motion. Check silence,
+   stable PWM, both layouts, 10 Hz drawing, LCD DMA and USB response.
+   Measure worst interrupt latency and duration, missed scans and stack
+   high-water use.
+4. In fast mode check the static screen, channel order and raw values.
+   Measure pairs/s and packets/s over a long capture against an independent
+   scan count. Stall the reader and inspect internal drops. Verify commands
+   and reconnects leave the mode unchanged, then reboot to the meter.

@@ -594,16 +594,15 @@ static usb_reqsta _usb_std_setconfiguration(usb_dev *udev, usb_req *req)
 
                 udev->config = config;
                 udev->cur_status = (uint8_t)USBD_ADDRESSED;
-            } else if(config != udev->config) {
-                /* clear old configuration */
+            } else {
+                /* SET_CONFIGURATION resets non-control endpoints even when
+                 * reselecting the same value. Retire the old CDC session. */
                 (void)udev->class_core->deinit(udev, udev->config);
 
                 /* set new configuration */
                 udev->config = config;
 
                 (void)udev->class_core->init(udev, config);
-            } else {
-                /* no operation */
             }
             status = REQ_SUPP;
             break;

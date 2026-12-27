@@ -1,0 +1,155 @@
+"""Offline WM150 release checks. Run after both firmware builds and native tests."""
+
+from contextlib import redirect_stdout
+from hashlib import sha256
+import io
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from bootloader.py_tool import fw_update as fw
+
+LOADER = ROOT / "bootloader/build/hid_bootloader"
+APP = ROOT / "build/wm150"
+STACK_RESERVE = 2048
+
+
+def main():
+    require((fw.APP_BASE, fw.APP_END, fw.PAGE_SIZE) == (0x08009000, 0x0801F800, 1024),
+            "Updater disagrees with the 90-page slot ending before settings")
+    require((fw.RAM_BASE, fw.RAM_END) == (0x20000000, 0x20005000), "Unexpected SRAM range")
+    check_image(LOADER, 0x08000000, 0x08003400)
+    image = check_image(APP, fw.APP_BASE, fw.APP_END)
+    replay(image)
+
+    # Fill the last page with real data, including its final halfword.
+    # Stamp only this in-memory test fixture. Leave the production files intact.
+    full = bytearray(image.ljust(fw.APP_END - fw.APP_BASE, b"\xa5"))
+    struct.pack_into("<II", full, 0x10C, len(full), 0)
+    struct.pack_into("<I", full, 0x110, zlib.crc32(full))
+    replay(bytes(full))
+
+
+def check_image(path, base, limit):
+    """Cross-check the GNU map and ELF symbols against the installable bytes."""
+    elf = path.with_suffix(".elf")
+    binary = path.with_suffix(".bin")
+    app = path == APP
+    image = fw.load_image(binary) if app else binary.read_bytes()
+    require(0 < len(image) <= limit - base, f"{binary} outside flash budget")
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        extracted = Path(tmp) / "from-elf.bin"
+        subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, extracted], check=True)
+        require(image == extracted.read_bytes(), f"{binary} differs from {elf}")
+
+    nm = subprocess.check_output(["arm-none-eabi-nm", "--defined-only", elf], text=True)
+    symbols = {name: int(addr, 16) for addr, _, name in
+               (line.split(maxsplit=2) for line in nm.splitlines())}
+    link_map = path.with_suffix(".map").read_text(encoding="utf-8", errors="replace")
+    regions = {name: (int(addr, 16), int(size, 16)) for name, addr, size in
+               re.findall(r"^(\S+)\s+(0x\w+)\s+(0x\w+)", link_map, re.MULTILINE)}
+    require(regions["FLASH"] == (base, limit - base), f"{path} FLASH origin or length")
+    require(regions["RAM"] == (fw.RAM_BASE, fw.RAM_END - fw.RAM_BASE), f"{path} RAM range")
+    require(regions[".isr_vector"] == (base, 65 * 4), f"{path} vector table")
+    require(symbols["__vector_table" if app else "boot_vectors"] == base, f"{path} VTOR")
+    require(symbols["__stack_top" if app else "_estack"] == fw.RAM_END, f"{path} stack")
+    data, data_size = regions[".data"]
+    bss, bss_size = regions[".bss"]
+    require(data == fw.RAM_BASE and data + data_size <= bss, f"{path} RAM sections")
+    require(symbols["__data_load" if app else "_sidata"] + data_size == base + len(image),
+            f"{path} initial data missing from image")
+    require(symbols["__bss_end" if app else "_ebss"] == bss + bss_size, f"{path} BSS end")
+    margin = fw.RAM_END - STACK_RESERVE - (bss + bss_size)
+    require(margin >= 0, f"{path} static RAM overlaps stack")
+    check_vectors(image, symbols, regions[".text"], app)
+
+    print(f"{binary.name} at 0x{base:08X}, {len(image)} bytes, {limit-base-len(image)} free")
+    print(f"  RAM {data_size} data + {bss_size} BSS + {bss-data-data_size} alignment, "
+          f"{margin} free after {STACK_RESERVE} stack reserve")
+    print(f"  SHA256 {sha256(image).hexdigest()}")
+    if app:
+        require(symbols["__stack_limit"] == fw.RAM_END - STACK_RESERVE, "Unexpected stack limit")
+        require(regions[".wm_image"] == (base + 0x104, 16) and image[0x104:0x10C] == b"WMF1W150",
+                "Unexpected HID header")
+        require(symbols["__image_length"] == len(image), "Unexpected application length")
+        dormant = {"start_notification_tones", "schedule_alert_tone", "notification_timer_event",
+                   "load_meter_calibration", "service_factory_setup", "wm_periodic_tick",
+                   "set_voltage_alert", "_printf_float"}
+        require(dormant.isdisjoint(symbols), f"Unexpected linked code: {dormant.intersection(symbols)}")
+        required = {"runtime_boot", "runtime_poll", "runtime_scan_isr", "ppm_watchdog",
+                    "wm_store_save", "wm_model_scan", "lcd_draw_splash", "screen_meter",
+                    "screen_fast", "cli_process", "usb_cdc_read", "usb_cdc_write",
+                    "stream_poll", "wm_csv_adc", "wm_csv_measurement", "runtime_log_close",
+                    "stream_fast_poll", "wm_fast_read", "wm_fast_push"}
+        require(required.issubset(symbols), f"Missing application paths: {required.difference(symbols)}")
+        start = symbols["firmware_version"] - base
+        version = image[start:image.index(0, start)].decode("ascii")
+        print(f"  {version}, CRC32 {struct.unpack_from('<I', image, 0x110)[0]:08X}")
+    return image
+
+
+def check_vectors(image, symbols, text, app):
+    """Check all 65 words, including reserved holes and inactive TIMER2."""
+    vectors = struct.unpack_from("<65I", image)
+    require(vectors[0] == fw.RAM_END, "Unexpected initial MSP")
+    active = {1: "Reset_Handler", 15: "SysTick_Handler", 36: "USBD_LP_CAN0_RX0_IRQHandler"}
+    if app:
+        active.update({27: "DMA0_Channel0_IRQHandler", 31: "DMA0_Channel4_IRQHandler"})
+    reserved = {7, 8, 9, 10, 13, 59, 60, 61, 62, 63}
+    start, length = text
+    for index in range(1, len(vectors)):
+        handler = active.get(index, "Default_Handler")
+        if index in active:
+            require(symbols[handler] != symbols["Default_Handler"], f"Weak {handler}")
+        expected = 0 if index in reserved else symbols[handler] | 1
+        require(vectors[index] == expected, f"Invalid vector {index} (0x{vectors[index]:08X})")
+        require(not expected or start <= expected < start + length, f"{handler} outside .text")
+    print(f"PASS  65 vectors, MSP 0x{vectors[0]:08X}, reset 0x{vectors[1]:08X}")
+
+
+def replay(image):
+    """Run the real updater against a fake HID device, then verify every reply in C."""
+    trace = HidTrace()
+    with redirect_stdout(io.StringIO()):
+        fw.upload(trace, image)
+    exe = LOADER.parent / "bootloader_test.exe"
+    result = subprocess.check_output([exe, "--replay"], timeout=30,
+                                     input=struct.pack("<I", len(image)) + image + trace.data)
+    require(b"Replayed HID v4" in result, "Rebuild the native loader tests")
+    print(result.decode("ascii").strip())
+
+
+class HidTrace:
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, report):
+        require(len(report) == 64, "Invalid SET_REPORT length")
+        self.data.extend(report)
+        return len(report)
+
+    def read(self, size, timeout):
+        require(size == 8 and timeout > 0, "Invalid ACK request")
+        report = self.data[-64:]
+        event, page = (report[1], 255) if report[0] == 1 else (3, report[1])
+        ack = bytes([3, event, page, 4]) + report[4:8]
+        self.data.extend(ack)
+        return ack
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, ValueError, struct.error, subprocess.SubprocessError) as exc:
+        sys.exit(f"Release check failed. {exc}")

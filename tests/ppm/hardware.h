@@ -8,6 +8,7 @@
 extern unsigned ppm_mock_starts, ppm_mock_first_compare;
 extern bool ppm_mock_fail_start;
 void ppm_mock_reset(void);
+void ppm_mock_advance(uint32_t us);
 bool ppm_mock_low(void);
 
 #endif /* WM150_TEST_PPM_HARDWARE_H */

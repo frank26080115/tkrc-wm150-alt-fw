@@ -5,6 +5,11 @@ and USBD register definitions. The original STM32 notes below are retained for
 reference. Their Blue Pill pin assignments, flash offsets, linker script and
 high-density build commands do not apply to the WM150.
 
+Start with the [first installation and recovery instructions](../README.md#first-installation).
+The [release record](../docs/new-firmware-impl/04-streaming-and-release.md#release-record)
+identifies the matching loader and application. The build, test and
+release checks are offline. The update procedure below programs hardware.
+
 ## Change log
 
 ### 2026-12-26 · 90 KiB application slot
@@ -95,8 +100,9 @@ slot. After the first page is erased, recovery requires a complete upload.
    finishes. A successful transfer resets the MCU.
 
 With a valid application, the loader also measures the main battery input
-on **PA4** (ADC0 channel 4). It sums 64 samples and applies the application's
-voltage scale. **Below 2.000 V** it assumes USB power. At 2.000 V or above,
+on **PA4** (ADC0 channel 4). It sums 64 samples and applies the nominal
+voltage scale independently of the saved application calibration.
+**Below 2.000 V** it assumes USB power. At 2.000 V or above,
 or if ADC sampling fails, it skips the USB wait.
 
 When all three checks pass, the host has **10 seconds** to complete
@@ -118,7 +124,7 @@ threshold need bench verification. To adjust the threshold, rebuild with
 | Region | Start | End (exclusive) | Firmware behavior |
 | --- | --- | --- | --- |
 | Loader | `0x08000000` | `0x08003400` | Linker limit of 13 KiB |
-| Calibration and reserved pages | `0x08003400` | `0x08009000` | Preserved |
+| Unused former factory and reserved pages | `0x08003400` | `0x08009000` | Preserved |
 | Application | `0x08009000` | `0x0801F800` | 90 writable pages of 1 KiB |
 | Settings | `0x0801F800` | `0x08020000` | Preserved |
 

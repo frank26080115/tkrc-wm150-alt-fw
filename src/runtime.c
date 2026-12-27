@@ -13,6 +13,7 @@
 #include "middle/adc.h"
 #include "middle/io_utils.h"
 #include "screen.h"
+#include "stream.h"
 #include "sys_utils.h"
 #include "wm_hardware.h"
 
@@ -166,8 +167,9 @@ static void service_fast(void)
     if (app.phase == STREAMING)
     {
         retry_table();
-        /* Run 4 will consume complete pairs here, independently of the CLI. */
     }
+    /* Service USB even while the static screen drains or the ADC retries. */
+    stream_fast_poll();
 }
 
 // -----------------------------------------------------------------------------
@@ -369,6 +371,11 @@ bool runtime_history(const wm_history_cursor_t *cursor, unsigned age,
     return wm_history_read(&model, cursor, age, pair_q4);
 }
 
+wm_stream_t runtime_stream(void)
+{
+    return app.stream;
+}
+
 bool runtime_start_stream(wm_stream_t stream)
 {
     if (app.phase != METER || app.job != IDLE ||
@@ -377,6 +384,13 @@ bool runtime_start_stream(wm_stream_t stream)
         return false;
     }
     uint32_t mask = lock();
+    /* A reset or close can interrupt parsing. Check at the same boundary
+     * that latches the one-way switch, before discarding the old mode. */
+    if (cli_session_changed())
+    {
+        __set_PRIMASK(mask);
+        return false;
+    }
     if (stream == WM_LOG_CSV)
     {
         wm_log_start(&model);
@@ -432,6 +446,11 @@ bool runtime_log_close(wm_log_window_t *window)
     bool valid = wm_log_close(&model, get_tick_ms(), window);
     __set_PRIMASK(mask);
     return valid;
+}
+
+unsigned runtime_fast_available(void)
+{
+    return wm_fast_available(&pairs);
 }
 
 size_t runtime_fast_read(uint8_t *out, size_t capacity)

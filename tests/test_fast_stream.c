@@ -175,6 +175,14 @@ static void test_resync(void)
         assert(samples[1].voltage == 2 && samples[1].current == 779);
         assert(reader.next == 0);
     }
+
+    /* A whole missing pair leaves a valid tag sequence across the gap. */
+    decoder_t reader = {0};
+    sample_t samples[2];
+    assert(decode(&reader, bytes, 4, samples) == 1 && reader.next == 0);
+    assert(decode(&reader, bytes + 8, 4, samples + 1) == 1 && reader.next == 0);
+    assert(samples[0].voltage == 0 && samples[0].current == 777);
+    assert(samples[1].voltage == 2 && samples[1].current == 779);
 }
 
 // -----------------------------------------------------------------------------

@@ -22,6 +22,14 @@ void ppm_mock_reset(void)
     ppm_mock_starts = ppm_mock_first_compare = irq_mask = pin_mode = 0;
 }
 
+void ppm_mock_advance(uint32_t us)
+{
+    if (TIMER_CTL0(TIMER0) & TIMER_CTL0_CEN)
+    {
+        TIMER_CNT(TIMER0) = (TIMER_CNT(TIMER0) + us) % 20000U;
+    }
+}
+
 bool ppm_mock_low(void)
 {
     return gpio_low && pin_mode == GPIO_MODE_OUT_PP;

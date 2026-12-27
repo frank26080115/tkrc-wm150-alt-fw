@@ -65,3 +65,67 @@ feature is integrated, all offline checks pass, and both images are present
 and compatible. Only physical installation, measurement and bench validation
 may remain. If a blocker survives, mark **not ready** and identify the
 failed check and remaining work. Never program the device in this run.
+
+## Release record
+
+**26 December 2026 · ready for first flash, hardware untested.** HID v4
+and application v2.0. No target or probe access. See the [operator guide](../../README.md#first-installation)
+and the [acceptance matrix](acceptance.md) for D1–D10 and all 23 host cases.
+
+### Production images
+
+| BIN from repository root | Address | Bytes | Flash free | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `bootloader/build/hid_bootloader.bin` | `0x08000000` | 6,812 | 6,500 | `63a179b36618dce6d4ff16a2abc69b7c598d406d3929426b4dcdfc236ac4bb61` |
+| `build/wm150.bin` | `0x08009000` | 58,236 | 33,924 | `174e06615d55342536b012dd4f7aa83bbb465db712a717873c261314a1eb4192` |
+
+| ELF | Text | Data | BSS | SRAM gap before BSS | Free after 2,048-byte stack reserve |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `hid_bootloader.elf` | 6,812 | 0 | 1,100 | 0 | 17,332 |
+| `wm150.elf` | 57,500 | 732 | 11,828 | 4 | 5,868 |
+
+The application grew from 55,632 to 58,236 stamped bytes and from
+12,416 to 12,560 bytes of data plus BSS. All five splashes fit. The
+loader retains its 13 KiB region. The 90 KiB application slot ends
+before `0x0801F800`. Settings stay on pages 126 and 127.
+
+### Offline checks passed
+
+- Forced both `-B all test` builds above on Windows with GNU Make 4.4.1,
+  Arm GCC 10.3.1 (10.3-2021.10), binutils 2.36.1.20210621, Clang 22.1.4,
+  Python 3.13.7 and Pillow 11.3.0. All 17 native application suites also
+  passed with Clang undefined-behavior traps. The native loader suite,
+  eight updater tests, six splash generator tests and `git diff --check`
+  passed.
+- [Release checker](../../tools/check_release.py) matched both BINs to the
+  ELFs and maps and checked all 65 vector words each. MSP is `0x20005000`,
+  with Thumb reset vectors `0x08001935` and `0x080102E1` respectively.
+  Inspected the handoff in source and disassembly. The loader releases PA8,
+  stops SysTick, sets VTOR and loads the application MSP and reset vector.
+  Application startup initializes RAM, clears inherited interrupts and
+  validates the 72 MHz clock before reuse. TIMER2 is inactive and the map
+  contains no floating-point formatting.
+- `load_image` accepted the 58,236-byte `WMF1` / `W150` image with CRC32
+  `31666940`. Replayed the Python uploader through the C loader in simulated
+  USB and flash for this BIN and a 92,160-byte image. Both verified readback,
+  acknowledgements and untouched settings. The updater rejects 92,161 bytes.
+- [CLI](../../src/cli.c), [transport scheduling](../../src/stream.c) and
+  [CSV encoding](../../src/stream_csv.c) share ordered output. A stalled
+  reader extends the measurement window. The diagnostic stream takes the
+  latest filtered snapshot. The tests observed 35 mAh after 100,000 scans
+  at 12 A, the delayed `12307` / 5.00 A result and 400, 200 and 100 rows
+  in separate 10 s measurement runs across tick wrap.
+- Fast entry from all three modes isolated commands immediately and held
+  1,740 µs in the timer model. Decoded 12,000 raw pairs from 800 simulated
+  60-byte transfers. A short tail flushes after two tick advances during
+  acquisition loss. Overflow drops whole pairs. Reconfiguration, including
+  reselecting the same configuration, clears stale transfers. Only an MCU
+  reset restores the console.
+
+### Pending on the first board
+
+Follow the [ordered bench checks](../../README.md#first-board-checks).
+Verify boot and physical USB, PA8 shutdown and hold, calibration and drift,
+save gaps, display and DMA timing, interrupt latency, stack high-water use
+and sustained throughput. The 105 µs and 42 µs scans and 95,238 bytes/s
+are estimates. Host results establish no guaranteed physical rate.

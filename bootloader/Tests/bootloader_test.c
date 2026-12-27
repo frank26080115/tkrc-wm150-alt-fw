@@ -1,5 +1,5 @@
 /* Exercise HID v4 through the firmware IRQ, parser and flash writer with
- * synthetic application images and no physical USB device or probe. */
+ * synthetic images or an offline capture from tools/check_release.py. */
 #include "board.h"
 #include "boot.h"
 #include "config.h"
@@ -13,6 +13,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+#ifdef NDEBUG
+#error "Bootloader tests require assertions"
+#endif
 
 #define PMA_WORD(offset) REG32(USBD_RAM_BASE + 2U * (offset))
 #define HEADER_OFFSET 0x104U
@@ -22,7 +29,9 @@
 enum { START = 1, FINISH = 2, PAGE_ACK = 3, COMMAND_PAGE = 0xFF };
 
 static uint32_t registers[0x800 / 4];
-static uint32_t application[(APP_END - APP_BASE) / 4];
+/* Include both settings pages as sentinels past the writable application. */
+_Static_assert(APP_END + 2 * PAGE_SIZE == 0x08020000U, "Settings must end at flash limit");
+static uint32_t flash_bank[(0x08020000U - APP_BASE) / 4];
 static uint8_t image[APP_END - APP_BASE];
 static unsigned image_size;
 static uint32_t session = 0x12345678;
@@ -75,7 +84,7 @@ uint32_t *mock_register(uint32_t address)
         return &registers[(address - USBD_BASE) / 4];
     }
     assert(address >= APP_BASE && address < APP_END);
-    return &application[(address - APP_BASE) / 4];
+    return &flash_bank[(address - APP_BASE) / 4];
 }
 
 uint16_t mock_read16(uint32_t address)
@@ -118,7 +127,7 @@ int fmc_halfword_program(uint32_t address, uint16_t value)
     {
         return FMC_PGERR;
     }
-    memcpy((uint8_t *)application + (address - APP_BASE), &value, 2);
+    memcpy((uint8_t *)flash_bank + (address - APP_BASE), &value, 2);
     return FMC_READY;
 }
 
@@ -343,16 +352,64 @@ static void send_page(unsigned page)
     assert(REG32(APP_BASE) == UINT32_MAX && REG32(APP_BASE + 4) == UINT32_MAX);
 }
 
+static void check_committed_image(void)
+{
+    const uint8_t *flash = (const uint8_t *)flash_bank;
+    assert(USB_UploadFinished());
+    assert(flash_app_valid());
+    assert(!memcmp(image, flash, image_size));
+    for (unsigned i = image_size; i % PAGE_SIZE; ++i)
+    {
+        assert(flash[i] == 0xFF);
+    }
+    for (unsigned i = sizeof(image); i < sizeof(flash_bank); ++i)
+    {
+        assert(flash[i] == 0x6D);
+    }
+}
+
 static void finish(void)
 {
     command(FINISH);
     expect_ack(FINISH, COMMAND_PAGE);
-    assert(flash_app_valid());
-    assert(!memcmp(image, application, image_size));
-    for (unsigned i = image_size; i % PAGE_SIZE; ++i)
+    check_committed_image();
+}
+
+/* Replay fw_update.upload's exact sequence of reads and writes. The trace
+ * starts with a little-endian byte count and the expected application.
+ * After each SET_REPORT, the firmware decides if an ACK is ready. Its
+ * bytes must match the next eight bytes that Python read from the fake. */
+static void replay_update(void)
+{
+#ifdef _WIN32
+    assert(_setmode(_fileno(stdin), _O_BINARY) != -1);
+#endif
+    assert(fread(&image_size, 1, 4, stdin) == 4 && image_size <= sizeof(image));
+    assert(fread(image, 1, image_size, stdin) == image_size);
+
+    while (!USB_UploadFinished())
     {
-        assert(((uint8_t *)application)[i] == 0xFF);
+        uint8_t report[64];
+        assert(fread(report, 1, sizeof(report), stdin) == sizeof(report));
+        output(report);
+        transmit(0, 0);
+        if ((USBD_EPxCS(1) & EPxCS_TX_STA) == EPTX_VALID)
+        {
+            uint8_t ack[8];
+            assert(fread(ack, 1, sizeof(ack), stdin) == sizeof(ack));
+            unsigned base = PMA_WORD(8);
+            for (unsigned i = 0; i < sizeof(ack); i += 2)
+            {
+                assert(PMA_WORD(base + i) == (ack[i] | ((unsigned)ack[i + 1] << 8)));
+            }
+            transmit(1, sizeof(ack));
+        }
     }
+    assert(fgetc(stdin) == EOF && !ferror(stdin));
+    assert(erases == (image_size + PAGE_SIZE - 1) / PAGE_SIZE);
+    check_committed_image();
+    printf("PASS  Replayed HID v4 update of %u bytes, %u pages, CRC, readback and settings intact\n",
+           image_size, erases);
 }
 
 // -----------------------------------------------------------------------------
@@ -363,7 +420,7 @@ static void test_crc_lengths(void)
 {
     /* zlib.crc32 fixtures for all four alignments of the last word. */
     const uint32_t checksums[] = {0x156BE20EU, 0x0096200CU, 0xE50A6D58U, 0xC2F7DC4DU};
-    uint8_t *flash = (uint8_t *)application;
+    uint8_t *flash = (uint8_t *)flash_bank;
     for (unsigned tail = 0; tail < 4; ++tail)
     {
         make_image(1200 + tail, checksums[tail]);
@@ -532,7 +589,7 @@ static void test_commit(void)
     send_page(1);
     finish();
     assert(erases == before + 2);
-    ((uint8_t *)application)[image_size - 1] ^= 1;
+    ((uint8_t *)flash_bank)[image_size - 1] ^= 1;
     assert(!flash_app_valid()); /* Boot must recheck even the odd trailing byte. */
 }
 
@@ -561,8 +618,9 @@ static void test_full_slot(void)
     finish();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    assert(argc == 1 || (argc == 2 && strcmp(argv[1], "--replay") == 0));
     /* Under the WM150 voltage scale, 9892 maps to 1999 mV and 9893 to
      * exactly 2000 mV. Check the entire range of 64-sample sums. */
     for (uint32_t sum = 0; sum <= 4095U * WM_BOOT_ADC_SAMPLES; ++sum)
@@ -571,11 +629,18 @@ int main(void)
     }
     assert(USB_ENUMERATION_MS == 10000U);
     test_crc_lengths();
-    memset(application, 0xFF, sizeof(application));
+    memset(flash_bank, 0xFF, sizeof(image));
+    memset((uint8_t *)flash_bank + sizeof(image), 0x6D, 2 * PAGE_SIZE);
     USB_Init();
     bus_reset();
     assert(!flash_app_valid());
     enumerate();
+    if (argc == 2)
+    {
+        replay_update();
+        USB_Shutdown();
+        return 0;
+    }
     test_invalid_start();
     test_sequence();
     test_unread_ack();

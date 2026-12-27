@@ -9,6 +9,7 @@
 
 #include "middle/usb_cdc.h"
 #include "runtime.h"
+#include "stream.h"
 #include "sys_utils.h"
 #include "version.h"
 
@@ -16,12 +17,12 @@
 #include "embedded_cli.h"
 
 #define LINE_MAX_BYTES  62U
-#define REPLY_SPACE     1024U  /* Includes help with every binding. */
-#define OUTPUT_SIZE     (2U * REPLY_SPACE)
+#define CSV_REPLY_SPACE 32U    /* Longest stop reply and prompt. */
 
 typedef enum
 {
-    VERSION, REBOOT, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY
+    VERSION, REBOOT, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
+    START_LOG, END_LOG, START_ADC, END_ADC, START_FAST
 } operation_t;
 
 typedef struct
@@ -36,6 +37,11 @@ typedef struct
 static const command_t commands[] = {
     {"version", "Show firmware version", VERSION, 0, 0},
     {"reboot", "Restart the meter", REBOOT, 0, 0},
+    {"start_log", "[25|50|100] Measurement CSV, ms", START_LOG, 0, 0},
+    {"end_log", "Stop measurement CSV", END_LOG, 0, 0},
+    {"start_adc", "ADC CSV, 100 ms", START_ADC, 0, 0},
+    {"end_adc", "Stop ADC CSV", END_ADC, 0, 0},
+    {"start_fast", "Raw pairs until MCU reset", START_FAST, 0, 0},
     {"layout", "[random|knob|small|large] Show or stage policy", LAYOUT, 0, 0},
     {"layout_save", "Save layout only", SAVE_LAYOUT, 0, 0},
     {"calib_volt_zero", "Capture zero voltage", CAPTURE, WM_VOLTAGE, WM_POINT_ZERO},
@@ -66,20 +72,20 @@ static const char *const health[] = {
 // -----------------------------------------------------------------------------
 
 static EmbeddedCli *console;
-static CLI_UINT storage[BYTES_TO_CLI_UINTS(1152)];
+static CLI_UINT storage[BYTES_TO_CLI_UINTS(1280)];
 static uint8_t input[USB_CDC_PACKET_SIZE];
 static size_t input_pos, input_len;
 static char line[LINE_MAX_BYTES + 1];
 static unsigned used;
 static bool invalid, after_cr, feeding, pending, detached;
-static uint8_t output[OUTPUT_SIZE];
-static unsigned head, queued;
 
 static void service_session(void);
 static void start_console(void);
 static void reset_buffers(void);
 static void receive_byte(uint8_t c);
 static void dispatch_line(void);
+static void csv_command(char *s);
+static bool select_stream(operation_t op, const char *args);
 static bool valid_help(const char *text);
 static void command(EmbeddedCli *cli, char *args, void *context);
 static void unknown(EmbeddedCli *cli, CliCommand *cmd);
@@ -103,6 +109,7 @@ void cli_init(void)
 {
     detached = false;
     reset_buffers();
+    stream_reset();
     usb_cdc_init();
 }
 
@@ -118,7 +125,7 @@ void cli_process(void)
         return;
     }
 
-    if (pending && queued <= OUTPUT_SIZE - REPLY_SPACE)
+    if (pending && stream_space() >= WM_REPLY_SPACE)
     {
         finish_request();
     }
@@ -131,7 +138,8 @@ void cli_process(void)
         input_pos = 0;
         input_len = usb_cdc_read(input);
     }
-    while (input_pos < input_len && queued <= OUTPUT_SIZE - REPLY_SPACE &&
+    unsigned reserve = runtime_stream() == WM_INTERACTIVE ? WM_REPLY_SPACE : CSV_REPLY_SPACE;
+    while (input_pos < input_len && stream_space() >= reserve &&
            !cli_session_changed())
     {
         uint8_t c = input[input_pos++];
@@ -142,13 +150,7 @@ void cli_process(void)
         }
     }
 
-    if (queued)
-    {
-        unsigned span = OUTPUT_SIZE - head;
-        unsigned sent = usb_cdc_write(output + head, queued < span ? queued : span);
-        queued -= sent;
-        head = (head + sent) % OUTPUT_SIZE;
-    }
+    stream_poll();
 }
 
 static void service_session(void)
@@ -164,6 +166,7 @@ static void service_session(void)
     wm_completion_t abandoned;
     runtime_take_completion(&abandoned);
     reset_buffers();
+    stream_reset();
     if (usb_cdc_online())
     {
         start_console();
@@ -186,7 +189,7 @@ static void reset_buffers(void)
 {
     console = NULL;
     input_pos = input_len = 0;
-    used = head = queued = 0;
+    used = 0;
     invalid = after_cr = feeding = pending = false;
 }
 
@@ -242,7 +245,7 @@ static void receive_byte(uint8_t c)
         dispatch_line();
         used = 0;
         invalid = false;
-        if (!pending && !detached)
+        if (!pending && !detached && runtime_stream() == WM_INTERACTIVE)
         {
             text("> ");
         }
@@ -254,7 +257,10 @@ static void receive_byte(uint8_t c)
             if (used)
             {
                 --used;
-                text("\b \b");
+                if (runtime_stream() == WM_INTERACTIVE)
+                {
+                    text("\b \b");
+                }
             }
         }
         else if (c < 32U || c > 126U || used == LINE_MAX_BYTES)
@@ -265,7 +271,10 @@ static void receive_byte(uint8_t c)
         else
         {
             line[used++] = (char)c;
-            write_char(console, (char)c);
+            if (runtime_stream() == WM_INTERACTIVE)
+            {
+                write_char(console, (char)c);
+            }
         }
     }
 }
@@ -277,6 +286,14 @@ static void dispatch_line(void)
         --used;
     }
     line[used] = '\0';
+    if (runtime_stream() != WM_INTERACTIVE)
+    {
+        if (!invalid)
+        {
+            csv_command(line);
+        }
+        return;
+    }
     if (invalid || !valid_help(line))
     {
         text("\r\nERR invalid line or help topic\r\n");
@@ -302,6 +319,85 @@ static void dispatch_line(void)
         embeddedCliReceiveChar(console, '\r');
         embeddedCliProcess(console);
     }
+}
+
+/* In CSV mode bypass all interactive bindings, including help and reboot.
+ * Only a complete, valid stream command may add bytes to the output. */
+static void csv_command(char *s)
+{
+    s += strspn(s, " ");
+    char *args = strchr(s, ' ');
+    if (args)
+    {
+        *args++ = '\0';
+        args += strspn(args, " ");
+    }
+    for (unsigned i = 0; i < COMMAND_COUNT; ++i)
+    {
+        if (!strcmp(s, commands[i].name))
+        {
+            select_stream(commands[i].op, args);
+            return;
+        }
+    }
+}
+
+static bool select_stream(operation_t op, const char *args)
+{
+    if (args && op != START_LOG)
+    {
+        return false;
+    }
+    wm_stream_t mode;
+    unsigned period = 100;
+    uint32_t dropped;
+    switch (op)
+    {
+    case END_LOG:
+    case END_ADC:
+        if (!stream_stop(op == END_LOG ? WM_LOG_CSV : WM_ADC_CSV, &dropped))
+        {
+            return false;
+        }
+        text("OK dropped=");
+        number(dropped);
+        text("\r\n");
+        return true;
+    case START_LOG:
+        mode = WM_LOG_CSV;
+        if (args && !strcmp(args, "25"))
+        {
+            period = 25;
+        }
+        else if (args && !strcmp(args, "50"))
+        {
+            period = 50;
+        }
+        else if (args && strcmp(args, "100"))
+        {
+            return false;
+        }
+        break;
+    case START_ADC:
+        mode = WM_ADC_CSV;
+        break;
+    case START_FAST:
+        mode = WM_FAST;
+        break;
+    default:
+        return false;
+    }
+
+    if (!stream_start(mode, period))
+    {
+        return false;
+    }
+    text("OK\r\n");
+    if (mode == WM_FAST)
+    {
+        cli_detach();
+    }
+    return true;
 }
 
 static bool valid_help(const char *s)
@@ -337,7 +433,8 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     {
         return;
     }
-    if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR)
+    if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR &&
+        cmd->op != START_LOG)
     {
         text("ERR no arguments expected\r\n");
         return;
@@ -346,6 +443,17 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     uint32_t value = 0;
     switch (cmd->op)
     {
+    case START_LOG:
+    case END_LOG:
+    case START_ADC:
+    case END_ADC:
+    case START_FAST:
+        if (!select_stream(cmd->op, args))
+        {
+            text(cmd->op == START_LOG ? "ERR expected 25|50|100 ms\r\n" :
+                 "ERR stream unavailable\r\n");
+        }
+        return;
     case VERSION:
         text(firmware_version);
         text("\r\n");
@@ -645,9 +753,8 @@ static void text(const char *s)
 static void write_char(EmbeddedCli *cli, char c)
 {
     (void)cli;
-    if (!feeding && !detached && queued < OUTPUT_SIZE)
+    if (!feeding && !detached)
     {
-        output[(head + queued) % OUTPUT_SIZE] = (uint8_t)c;
-        ++queued;
+        stream_put(c);
     }
 }

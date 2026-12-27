@@ -26,6 +26,7 @@ bool wm_fast_push(wm_fast_stream_t *q, uint16_t voltage, uint16_t current);
 
 /* Foreground only. Copy and consume complete pairs. Capacity and result
  * are bytes. Keep the returned data until the transport accepts it. */
+unsigned wm_fast_available(const wm_fast_stream_t *q); /* Complete pairs */
 size_t wm_fast_read(wm_fast_stream_t *q, uint8_t *out, size_t capacity);
 void wm_fast_discard(wm_fast_stream_t *q);
 

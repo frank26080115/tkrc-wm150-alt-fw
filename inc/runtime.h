@@ -59,10 +59,12 @@ bool runtime_layout(wm_font_policy_t policy);
 /* Replacing a CSV stream discards its window. Only a matching stop succeeds.
  * WM_FAST latches immediately. The caller must abandon further input parsing.
  * On session loss abandon pending transport buffers and notify the runtime. */
+wm_stream_t runtime_stream(void);
 bool runtime_start_stream(wm_stream_t stream);
 bool runtime_stop_stream(wm_stream_t stream);
 void runtime_session_lost(void);
 bool runtime_log_close(wm_log_window_t *window);
+unsigned runtime_fast_available(void);
 size_t runtime_fast_read(uint8_t *out, size_t capacity);
 
 #endif /* WM150_RUNTIME_H */

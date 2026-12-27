@@ -13,6 +13,7 @@ static uint32_t fail_write;
 static unsigned erases;
 
 static void test_lifecycle(void);
+static void test_clear_and_save(void);
 static void test_capture_rejection(void);
 static void test_preview_charge(void);
 static void test_interrupted_edit(void);
@@ -28,6 +29,7 @@ static uint8_t *lookup(uint32_t address);
 int main(void)
 {
     test_lifecycle();
+    test_clear_and_save();
     test_capture_rejection();
     test_preview_charge();
     test_interrupted_edit();
@@ -102,6 +104,43 @@ static void test_lifecycle(void)
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_DESTROYED);
     assert(wm_session_boot(&s) == WM_STORE_OK && s.working.font_policy == WM_FONT_SMALL);
     assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], 819 * 16) == 32000 && erases == 8);
+}
+
+static void test_clear_and_save(void)
+{
+    wm_session_t s;
+    blank_boot(&s);
+    assert(capture(&s, WM_VOLTAGE, WM_POINT_A, 12000, 900));
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO, 0, 100));
+    assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));
+    assert(capture(&s, WM_CURRENT, WM_POINT_B, 10000, 1600));
+    assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_OK);
+
+    /* Cancel the first edit, then repeat it and persist only these changes. */
+    const wm_channel_cal_t *current = &s.working.channel[WM_CURRENT];
+    for (unsigned pass = 0; pass < 2; ++pass)
+    {
+        assert(current->has_zero && current->zero_q4 == 100 * 16);
+        assert(current->a.value == 5000 && current->b.value == 10000);
+        assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
+        assert(current->a.value == 5000 && !current->b.value && !current->b.adc_q4);
+        assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_A));
+        assert(current->has_zero && !current->a.value && !current->a.adc_q4);
+        assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], 100 * 16) == 0);
+        assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], WM_ADC_Q4_MAX) == 160000);
+        assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_ZERO));
+        assert(!current->has_zero && !current->zero_q4 && erases == 2);
+        if (!pass)
+        {
+            assert(wm_session_cancel(&s) && !wm_session_calibration_dirty(&s));
+        }
+    }
+    assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_OK);
+    assert(wm_session_boot(&s) == WM_STORE_OK && erases == 4);
+    assert(!current->has_zero && !current->zero_q4 && !current->a.value && !current->b.value);
+    assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], 819 * 16) == 32000);
+    assert(s.working.channel[WM_VOLTAGE].a.value == 12000);
+    assert(s.working.channel[WM_VOLTAGE].a.adc_q4 == 900 * 16);
 }
 
 // -----------------------------------------------------------------------------

@@ -84,6 +84,13 @@ size_t wm_fast_read(wm_fast_stream_t *q, uint8_t *out, size_t capacity)
     return bytes;
 }
 
+unsigned wm_fast_available(const wm_fast_stream_t *q)
+{
+    unsigned tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
+    unsigned head = atomic_load_explicit(&q->head, memory_order_acquire);
+    return available(head, tail);
+}
+
 void wm_fast_discard(wm_fast_stream_t *q)
 {
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_relaxed);

@@ -13,8 +13,8 @@
 #define WM_BOOT_KNOB_MAX_ADC 410U
 #endif
 
-/* Main battery input on PA4. Match voltage_from_adc_mv() in the application,
- * including its integer rounding on the sum of 64 conversions. */
+/* Main battery input on PA4. Use the original nominal scale and integer
+ * rounding on the sum of 64 conversions, independent of saved calibration. */
 static inline int board_usb_powered(uint32_t voltage_sum)
 {
     uint32_t mv = (((voltage_sum * 375U) >> 1) * 53U / 3U) >> 14;

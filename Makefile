@@ -42,7 +42,7 @@ else
 make_directory = mkdir -p "$@"
 endif
 
-.PHONY: all size test
+.PHONY: all size test test-cli
 .DELETE_ON_ERROR:
 .SECONDEXPANSION:
 
@@ -59,7 +59,7 @@ SCREEN_SOURCES := src/screen.c src/display_frame.c src/display_text.c src/data/l
 RUNTIME_SOURCES := src/runtime.c src/fast_stream.c src/meter_session.c src/meter_model.c \
                    src/data/splash_data.c $(STORE_SOURCES)
 
-test: | $(BUILD_DIR)
+test: test-cli | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_curve.c src/meter_curve.c -o $(BUILD_DIR)/test_meter_curve.exe
 	$(BUILD_DIR)/test_meter_curve.exe
 	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_model.c src/meter_model.c src/meter_curve.c \
@@ -84,6 +84,9 @@ test: | $(BUILD_DIR)
 	$(BUILD_DIR)/test_timebase.exe
 	$(HOST_CC) $(HOST_FLAGS) tests/test_fast_stream.c src/fast_stream.c -o $(BUILD_DIR)/test_fast_stream.exe
 	$(BUILD_DIR)/test_fast_stream.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_stream_csv.c src/stream_csv.c src/meter_model.c src/meter_curve.c \
+	    -o $(BUILD_DIR)/test_stream_csv.exe
+	$(BUILD_DIR)/test_stream_csv.exe
 	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include tests/test_runtime.c \
 	    $(RUNTIME_SOURCES) $(SERVO_SOURCES) $(SCREEN_SOURCES) -o $(BUILD_DIR)/test_runtime.exe
 	$(BUILD_DIR)/test_runtime.exe
@@ -101,8 +104,16 @@ test: | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) tests/test_screen.c $(SCREEN_SOURCES) src/meter_model.c src/meter_curve.c \
 	    -o $(BUILD_DIR)/test_screen.exe
 	$(BUILD_DIR)/test_screen.exe
+
+# Link the servo register model separately from the USB packet RAM model.
+test-cli: | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include -c src/middle/ppm.c \
+	    -o $(BUILD_DIR)/test_cli_ppm.o
+	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include -c tests/ppm/hardware.c \
+	    -o $(BUILD_DIR)/test_cli_timer.o
 	$(HOST_CC) -Itests/usb $(HOST_FLAGS) $(USB_INCLUDES) \
 	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
+	    src/stream.c src/stream_csv.c $(BUILD_DIR)/test_cli_ppm.o $(BUILD_DIR)/test_cli_timer.o \
 	    $(RUNTIME_SOURCES) $(SCREEN_SOURCES) src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe
 	$(BUILD_DIR)/test_cli.exe
 
