@@ -3,6 +3,7 @@ CROSS_COMPILE ?= arm-none-eabi-
 CC := $(CROSS_COMPILE)gcc
 OBJCOPY := $(CROSS_COMPILE)objcopy
 HOST_CC ?= clang
+HOST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -Iinc
 PYTHON ?= python
 STAMP_IMAGE := bootloader/py_tool/stamp_image.py
 
@@ -51,14 +52,29 @@ all: size
 size: $(TARGET).bin
 	@$(PYTHON) -B -c "from pathlib import Path; from bootloader.py_tool.fw_update import APP_BASE, APP_END; used = Path('$<').stat().st_size; total = APP_END - APP_BASE; print(f'Application flash   {used:,} of {total:,} bytes used   {total-used:,} bytes free ({(total-used)/1024:.2f} KiB)')"
 
+STORE_SOURCES := src/settings_store.c src/meter_curve.c
+
 test: | $(BUILD_DIR)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_meter.c \
+	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_curve.c src/meter_curve.c -o $(BUILD_DIR)/test_meter_curve.exe
+	$(BUILD_DIR)/test_meter_curve.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_model.c src/meter_model.c src/meter_curve.c \
+	    -o $(BUILD_DIR)/test_meter_model.exe
+	$(BUILD_DIR)/test_meter_model.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_settings_store.c $(STORE_SOURCES) -o $(BUILD_DIR)/test_settings_store.exe
+	$(BUILD_DIR)/test_settings_store.exe
+	$(HOST_CC) $(HOST_FLAGS) -Itests/flash tests/test_settings_flash.c src/middle/settings_flash.c \
+	    $(STORE_SOURCES) -o $(BUILD_DIR)/test_settings_flash.exe
+	$(BUILD_DIR)/test_settings_flash.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_meter_session.c src/meter_session.c src/meter_model.c \
+	    $(STORE_SOURCES) -o $(BUILD_DIR)/test_meter_session.exe
+	$(BUILD_DIR)/test_meter_session.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_meter.c \
 	    src/measurements.c src/calibration.c -o $(BUILD_DIR)/test_meter.exe
 	$(BUILD_DIR)/test_meter.exe
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_splash.c \
+	$(HOST_CC) $(HOST_FLAGS) tests/test_splash.c \
 	    src/splash_decoder.c src/data/splash_data.c -o $(BUILD_DIR)/test_splash.exe
 	$(BUILD_DIR)/test_splash.exe
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc -Itests/usb $(USB_INCLUDES) \
+	$(HOST_CC) $(HOST_FLAGS) -Itests/usb $(USB_INCLUDES) \
 	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
 	    src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe
 	$(BUILD_DIR)/test_cli.exe

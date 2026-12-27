@@ -15,7 +15,8 @@
 #include "gd32f10x_timer.h"
 #pragma pop_macro("bool")
 
-#include "wm_consts.h"
+#include "meter_types.h"
+#include "middle/settings_flash.h"
 
 /* GD32F103CBT6. Mappings are from the manufacturer update at 0x08009000.
  * Peripheral and channel names use GigaDevice numbering.
@@ -55,6 +56,13 @@
 #define WM_PULSE_CONTROL_PIN              GPIO_PIN_0
 #define WM_PULSE_CONTROL_ADC_CHANNEL      ADC_CHANNEL_8
 #define WM_PULSE_CONTROL_ADC_RANK         5U
+
+_Static_assert(WM_ADC_SCAN_LENGTH == WM_RANK_COUNT &&
+               WM_AUX_SENSE_ADC_RANK == WM_RANK_AUX + 1 &&
+               WM_VOLTAGE_SENSE_ADC_RANK == WM_RANK_VOLTAGE + 1 &&
+               WM_CURRENT_SENSE_ADC_RANK == WM_RANK_CURRENT + 1 &&
+               WM_UNKNOWN_SENSE_ADC_RANK == WM_RANK_UNKNOWN + 1 &&
+               WM_PULSE_CONTROL_ADC_RANK == WM_RANK_KNOB + 1, "Meter scan order");
 
 /* RGB565 LCD. PB14 is configured as SPI1 MISO input. Panel wiring is unverified.
  * The stock image reserves a TX DMA channel but the display routines poll SPI1.
@@ -106,11 +114,12 @@
 #define WM_ALERT_SEQUENCE_CHANNEL         TIMER_CH_2
 #define WM_PERIODIC_TASK_CHANNEL          TIMER_CH_3
 
-/* Internal flash geometry, persistent records and calibration ID words. */
-#define WM_FLASH_PAGE_SIZE               1024U
+/* Legacy aliases for the stock startup path until the runtime switches
+ * to the mirrored settings driver. Only that old path uses page 13. */
+#define WM_FLASH_PAGE_SIZE               WM_SETTINGS_PAGE_SIZE
 #define WM_APPLICATION_FLASH_ADDRESS     0x08009000UL
 #define WM_CALIBRATION_FLASH_ADDRESS     0x08003400UL
-#define WM_SETTINGS_FLASH_ADDRESS        0x0801F800UL
+#define WM_SETTINGS_FLASH_ADDRESS        WM_SETTINGS_MAIN_ADDRESS
 #define WM_CALIBRATION_ID_ADDRESS        0x1FFFF7ACUL
 
 _Static_assert(WM_CALIBRATION_FLASH_ADDRESS % WM_FLASH_PAGE_SIZE == 0, "Calibration page");

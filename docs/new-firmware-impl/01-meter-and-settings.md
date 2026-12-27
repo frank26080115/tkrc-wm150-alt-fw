@@ -51,4 +51,54 @@ legacy paths to retire.
 
 ## Handoff
 
-Pending implementation.
+**Run 1 complete. Offline only.** The intermediate application still runs
+the stock startup path. Do not flash it.
+
+### Run 2 integration
+
+- Before acquisition call `wm_session_boot` from [meter_session.h](../../inc/meter_session.h).
+  Check storage health and both pre-repair page states. All results supply
+  usable curves. Blank settings stay in RAM until saved. Conflicting or
+  newer records block saves pending explicit reset.
+- Allocate the model and session statically. Call `wm_model_init` with
+  `session.curves` and the start tick. Pass each complete normal scan to
+  `wm_model_scan` and, on success, `wm_capture_sample`. Fast mode bypasses
+  both. On interruption abort capture and call `wm_model_gap` through the
+  resume tick. The next scan reseeds the filters.
+- Briefly exclude the writer for `wm_model_snapshot`, log boundaries and
+  curve publication. See [meter_model.h](../../inc/meter_model.h). Use
+  `wm_history_read` and recheck `wm_history_intact` before drawing.
+  Call `wm_log_close` at emission and convert the closed window outside
+  the critical section.
+- Use `wm_capture_start`, then finish in foreground after 953 contiguous
+  scans or failure. Abort on session loss. Apply accepted previews, clears
+  and cancellations with `wm_model_apply` between scans. Gate
+  `wm_session_write` on idle streams, completed LCD work and paused sampling.
+  Resume even after errors. Inspect `store.committed` after failed saves.
+- Replace `wm_run`'s factory/configuration calls and `wm_periodic_tick` in
+  `src/main.c`, its SysTick call in `src/sys_utils.c` and the old DMA window
+  in `src/middle/adc.c`. Retire `src/calibration.c`, `src/measurements.c`,
+  `src/middle/flash.c`, their headers, legacy flash aliases in
+  `inc/wm_hardware.h` and superseded `tests/test_meter.c` cases. Adapt
+  `src/screen.c` before removing the old snapshot in `inc/wm_types.h`.
+
+### Evidence
+
+| Host acceptance | Passing tests | Remaining owner |
+| --- | --- | --- |
+| Calibration, arithmetic, overflow | `test_partial_and_two_point`, `test_fractional_means`, `test_arithmetic_limits` | Bench accuracy after installation |
+| Filters, 35 mAh, wrap, history, delayed emission | `test_filter_response`, `test_charge_and_cadence`, `test_history`, `test_slow_reader`, `test_log_boundary` | Run 2 timing, run 3 pixels, run 4 CSV |
+| Independent edits, capture, preview and reboot | `test_lifecycle`, `test_capture_rejection`, `test_preview_charge`, `test_interrupted_edit` | Run 2 capture scheduling, run 3 commands |
+| Blank boot, mirrors, write bounds and failures | `test_codec_and_blank_boot`, `test_selection`, `test_interrupted_save`, `test_destroy`, `test_address_guard`, `test_store_on_fmc` | Run 2 pause/restart, run 4 image boundaries |
+
+`test_zero_drift` shows 2.5 mA positive bias with synthetic ±1-code noise
+on the example curve. Retained raw calibrated integration pending bench data.
+
+Passed the common checks, forced Arm rebuild, loader and updater tests,
+and all five new suites with Clang undefined-behavior traps. Before and
+after, the stamped BIN used 57,980 bytes with 34,180 free and 5,792 bytes
+static RAM. The linker discards all five new modules until connected.
+Forcing their 35 public functions into a separate link alongside the old
+runtime used 62,308 flash bytes and 6,816 static RAM bytes including the
+page buffer. Budget another 1,496 bytes for the model, 192 for the session,
+128 per snapshot and 104 per closed window.
