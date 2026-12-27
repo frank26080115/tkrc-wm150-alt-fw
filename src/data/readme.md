@@ -7,11 +7,19 @@ layouts. The build uses these tables directly. Only regeneration requires
 LVGL source files, Pillow and fontTools.
 
 - Small readings, power and the centered `PC STREAM MODE` label use Roboto 16 from LVGL 6.1.2.
-- Large readings use Roboto Regular rasterized at 64 px. The digits are
+- Large readings default to Roboto Regular rasterized at 64 px. The digits are
   centered independently of the Roboto 16 units in the upper right.
-- Both Roboto sizes store two 4-bit coverage values per byte. Each glyph
+- By default both Roboto sizes store two 4-bit coverage values per byte. Each glyph
   starts on a byte boundary. The renderer uses RGB565 color ramps on black.
 - The footer and splash version use UNSCII 8 repacked into 8 by 8 monochrome cells.
+
+The generator emits both configurations. Setting `WM_COMPACT_FONTS` to
+`1` in [wm_config.h](../../inc/wm_config.h) selects just the 327-byte
+Roboto 16 pixel table and its shared metrics. Coverage levels 0–7 become
+transparent and 8–15 become solid foreground. Each glyph starts on a byte
+boundary, most significant bit first. Large readings repeat each pixel
+in a 4 × 4 block and multiply glyph advances and offsets by four. Units,
+power and the stream label stay at 1×. The footer and splash are unchanged.
 
 To reproduce the tables, use the LVGL 6.1.2 tree from the sibling
 `b6neo-alt-firmware` repository. These versions used FreeType 2.13.3.

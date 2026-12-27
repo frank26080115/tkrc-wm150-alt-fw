@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "wm_config.h"
 #include "wm_consts.h"
 #include "wm_globals.h"
 

@@ -77,18 +77,30 @@ and the [acceptance matrix](acceptance.md) for D1–D10 and all 23 host cases.
 | BIN from repository root | Address | Bytes | Flash free | SHA-256 |
 | --- | --- | ---: | ---: | --- |
 | `bootloader/build/hid_bootloader.bin` | `0x08000000` | 6,812 | 6,500 | `63a179b36618dce6d4ff16a2abc69b7c598d406d3929426b4dcdfc236ac4bb61` |
-| `build/wm150.bin` | `0x08009000` | 65,800 | 26,360 | `d9ef06e39dbfa08c8ac5c5c8d048e38bb759f207797165654cd20ff1f3d6ad0a` |
+| `build/wm150.bin` | `0x08009000` | 65,808 | 26,352 | `49484518b90a150267c5824830d65aae1bd0479aa5e7d41308e2ee32d0d6e522` |
 
 | ELF | Text | Data | BSS | SRAM gap before BSS | Free after 2,048-byte stack reserve |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `hid_bootloader.elf` | 6,812 | 0 | 1,100 | 0 | 17,332 |
-| `wm150.elf` | 65,064 | 732 | 11,840 | 4 | 5,856 |
+| `wm150.elf` | 65,072 | 732 | 11,840 | 4 | 5,856 |
 
-Using UNSCII 8 for the splash version and Roboto 16 for the centered
-stream label freed 1,436 bytes of flash compared with the 67,236-byte
-build. Static RAM is unchanged. All five splashes fit. The
+The one-pixel gaps above and below the power bar and the adjusted text
+position added eight bytes of flash to each build. Static RAM is unchanged.
+All five splashes fit. The
 loader retains its 13 KiB region. The 90 KiB application slot ends
 before `0x0801F800`. Settings stay on pages 126 and 127.
+
+### Optional compact fonts
+
+`build.bat WM_COMPACT_FONTS=1 all test` produces `build/compact/wm150.bin`
+at the same application address, `0x08009000`. This variant uses 57,884
+bytes, leaving 34,276 bytes free. It saves 7,924 bytes of flash and uses
+the same static SRAM as the default build. Its reset vector is
+`0x08010581`, CRC32 is `90180722` and SHA-256 is
+`02bd86cc442c4da1de4794125abc21abf572eea997e2614870a8d0b150810845`.
+Both font builds passed all 17 application suites, undefined-behavior
+checks, image verification and simulated HID updates. The default
+application remains byte-identical to the production image above.
 
 ### Offline checks passed
 
@@ -100,19 +112,20 @@ before `0x0801F800`. Settings stay on pages 126 and 127.
   passed.
 - [Release checker](../../tools/check_release.py) matched both BINs to the
   ELFs and maps and checked all 65 vector words each. MSP is `0x20005000`,
-  with Thumb reset vectors `0x08001935` and `0x08010549` respectively.
+  with Thumb reset vectors `0x08001935` and `0x08010551` respectively.
   Inspected the handoff in source and disassembly. The loader releases PA8,
   stops SysTick, sets VTOR and loads the application MSP and reset vector.
   Application startup initializes RAM, clears inherited interrupts and
   validates the 72 MHz clock before reuse. TIMER2 is inactive and the map
   contains no floating-point formatting.
-- The simulated panel matched all seven approved scenes in both layouts
-  pixel for pixel. [Screen tests](../../tests/test_screen.c) also cover
+- Across seven scenes, two layouts and both font builds, only the
+  expected pixels changed. The power text moved down one row and rows
+  202 and 224 stayed black above and below the fill. [Screen tests](../../tests/test_screen.c) also cover
   partial updates across 100 A, large-to-small label replacements, layout
   changes before the next reading and the red fault field. Regenerating the
   [font tables](../../src/data/readme.md#meter-fonts) reproduced identical bytes.
-- `load_image` accepted the 65,800-byte `WMF1` / `W150` image with CRC32
-  `34C57CC1`. Replayed the Python uploader through the C loader in simulated
+- `load_image` accepted the 65,808-byte `WMF1` / `W150` image with CRC32
+  `D2B5FB4B`. Replayed the Python uploader through the C loader in simulated
   USB and flash for this BIN and a 92,160-byte image. Both verified readback,
   acknowledgements and untouched settings. The updater rejects 92,161 bytes.
 - [CLI](../../src/cli.c), [transport scheduling](../../src/stream.c) and

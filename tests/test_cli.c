@@ -253,7 +253,7 @@ static void test_lifecycle(void)
     {
         step(true);
     }
-    panel_expect_roboto(38, 73, "25.0", &wm_roboto_64, 0xFFE0);
+    panel_expect_roboto(38, PANEL_LARGE_BASELINE, "25.0", &wm_roboto_large, 0xFFE0);
     panel_expect_roboto(183, 18, "V", &wm_roboto_16, 0xFFE0);
 
     /* Hold the active display row while a real layout save waits. */

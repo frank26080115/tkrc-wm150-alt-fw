@@ -71,8 +71,8 @@ static void test_layout_pixels(void)
         bar(199);
         if (large)
         {
-            panel_expect_roboto(38, 73, "50.0", &wm_roboto_64, VOLTS);
-            panel_expect_roboto(46, 174, "160", &wm_roboto_64, AMPS);
+            panel_expect_roboto(38, PANEL_LARGE_BASELINE, "50.0", &wm_roboto_large, VOLTS);
+            panel_expect_roboto(46, 101 + PANEL_LARGE_BASELINE, "160", &wm_roboto_large, AMPS);
             panel_expect_roboto(183, 18, "V", &wm_roboto_16, VOLTS);
             panel_expect_roboto(182, 119, "A", &wm_roboto_16, AMPS);
         }
@@ -81,7 +81,7 @@ static void test_layout_pixels(void)
             panel_expect_roboto(11, 56, "50.0V", &wm_roboto_16, VOLTS);
             panel_expect_roboto(14, 157, "160A", &wm_roboto_16, AMPS);
         }
-        panel_expect_roboto(35, 219, "8000W", &wm_roboto_16, POWER);
+        panel_expect_roboto(35, 220, "8000W", &wm_roboto_16, POWER);
         panel_expect_text(2, 229, "35mAh", &wm_unscii_8, 1, WHITE);
         panel_expect_text(128, 229, "01:02:03", &wm_unscii_8, 1, WHITE);
         panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, WHITE);
@@ -97,8 +97,8 @@ static void test_layout_pixels(void)
         bar(0);
         if (large)
         {
-            panel_expect_roboto(56, 73, "0.0", &wm_roboto_64, VOLTS);
-            panel_expect_roboto(56, 174, "0.0", &wm_roboto_64, AMPS);
+            panel_expect_roboto(56, PANEL_LARGE_BASELINE, "0.0", &wm_roboto_large, VOLTS);
+            panel_expect_roboto(56, 101 + PANEL_LARGE_BASELINE, "0.0", &wm_roboto_large, AMPS);
         }
         else
         {
@@ -134,7 +134,7 @@ static void test_text_replacements(void)
         panel_expect_text(262, 229, "65535us", &wm_unscii_8, 1, WHITE);
         if (large)
         {
-            panel_expect_roboto(38, 174, "99.9", &wm_roboto_64, AMPS);
+            panel_expect_roboto(38, 101 + PANEL_LARGE_BASELINE, "99.9", &wm_roboto_large, AMPS);
         }
         else
         {
@@ -150,7 +150,7 @@ static void test_text_replacements(void)
         render(false);
         if (large)
         {
-            panel_expect_roboto(46, 174, "100", &wm_roboto_64, AMPS);
+            panel_expect_roboto(46, 101 + PANEL_LARGE_BASELINE, "100", &wm_roboto_large, AMPS);
         }
         else
         {
@@ -174,7 +174,7 @@ static void test_text_replacements(void)
         render(false);
         if (state.large)
         {
-            panel_expect_roboto(46, 174, "100", &wm_roboto_64, AMPS);
+            panel_expect_roboto(46, 101 + PANEL_LARGE_BASELINE, "100", &wm_roboto_large, AMPS);
             panel_expect_roboto(182, 119, "A", &wm_roboto_16, AMPS);
         }
         else
@@ -257,9 +257,9 @@ static void test_scale_and_revision(void)
     render(false);
     column(319, 0, 100, 0, VOLTS);
     column(319, 101, 100, 0, AMPS);
-    panel_expect_roboto(20, 73, "102.4", &wm_roboto_64, VOLTS);
-    panel_expect_roboto(46, 174, "164", &wm_roboto_64, AMPS);
-    panel_expect_roboto(38, 219, "OVRW", &wm_roboto_16, POWER);
+    panel_expect_roboto(20, PANEL_LARGE_BASELINE, "102.4", &wm_roboto_large, VOLTS);
+    panel_expect_roboto(46, 101 + PANEL_LARGE_BASELINE, "164", &wm_roboto_large, AMPS);
+    panel_expect_roboto(38, 220, "OVRW", &wm_roboto_16, POWER);
     bar(199);
 
     /* A new calibration reprojects retained samples before the next
@@ -312,11 +312,11 @@ static void test_cadence(void)
         if (t == 100)
         {
             bar(100);
-            panel_expect_roboto(40, 219, "500W", &wm_roboto_16, POWER);
+            panel_expect_roboto(40, 220, "500W", &wm_roboto_16, POWER);
         }
         if (t == 200)
         {
-            panel_expect_roboto(35, 219, "2000W", &wm_roboto_16, POWER);
+            panel_expect_roboto(35, 220, "2000W", &wm_roboto_16, POWER);
         }
     }
     assert(!screen_stats().missed);
@@ -357,7 +357,7 @@ static void test_pwm_fault_refresh(void)
     state.meter.fresh = false;
     state.now_ms += 200;
     render(false);
-    panel_expect_roboto(65, 73, "--.-", &wm_roboto_64, VOLTS);
+    panel_expect_roboto(WM_COMPACT_FONTS ? 68 : 65, PANEL_LARGE_BASELINE, "--.-", &wm_roboto_large, VOLTS);
     panel_expect_roboto(183, 18, "V", &wm_roboto_16, VOLTS);
     state.meter.fresh = true;
     state.now_ms += 200;
@@ -570,7 +570,8 @@ static void bar(unsigned width)
         assert(panel_pixels[y][120] == WHITE);
         for (unsigned i = 1; i <= 199; ++i)
         {
-            assert(panel_pixels[y][120 + i] == (i <= width ? POWER : 0));
+            bool filled = y >= 203 && y <= 223 && i <= width;
+            assert(panel_pixels[y][120 + i] == (filled ? POWER : 0));
         }
     }
 }

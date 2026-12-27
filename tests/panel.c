@@ -23,28 +23,46 @@ void panel_reset(void)
 }
 
 void panel_expect_roboto(unsigned x, unsigned baseline, const char *text,
-                         const wm_aa_font_t *font, uint16_t color)
+                         const wm_mask_font_t *font, uint16_t color)
 {
-    /* Decode a whole glyph at a time and blend directly from the RGB565
-     * channels, independently of the firmware's row clipping and ramps. */
+    /* Check the entire source glyph, including every pixel of a 4x block,
+     * independently of the firmware's row clipping and color ramps. */
+    unsigned scale = WM_COMPACT_FONTS && font == &wm_roboto_large ? 4U : 1U;
     for (; *text; ++text)
     {
         const char *code = strchr(font->codes, *text);
         assert(code);
-        const wm_aa_glyph_t *g = &font->glyphs[code - font->codes];
+        const wm_mask_glyph_t *g = &font->glyphs[code - font->codes];
         for (unsigned i = 0; i < g->width * g->height; ++i)
         {
+#if WM_COMPACT_FONTS
+            unsigned byte = font->pixels[g->offset + i / 8];
+            unsigned a = byte & (0x80U >> (i % 8)) ? 15 : 0;
+#else
             unsigned byte = font->pixels[g->offset + i / 2];
             unsigned a = (i % 2) ? byte % 16 : byte / 16;
+#endif
+            /* The 16 px dash overhangs its advance. Transparent pixels
+             * there may contain ink from the following dash. */
+            if (!a && text[1] && g->left + i % g->width >= g->advance)
+            {
+                continue;
+            }
             unsigned r = ((color >> 11) * a + 7) / 15;
             unsigned green = (((color >> 5) & 63) * a + 7) / 15;
             unsigned b = ((color & 31) * a + 7) / 15;
-            unsigned px = x + g->left + i % g->width;
-            unsigned py = baseline + g->top + i / g->width;
-            assert(px < 320 && py < 240);
-            assert(panel_pixels[py][px] == ((r << 11) | (green << 5) | b));
+            unsigned px = x + scale * (g->left + i % g->width);
+            unsigned py = baseline + scale * (g->top + i / g->width);
+            assert(px + scale <= 320 && py + scale <= 240);
+            for (unsigned dy = 0; dy < scale; ++dy)
+            {
+                for (unsigned dx = 0; dx < scale; ++dx)
+                {
+                    assert(panel_pixels[py + dy][px + dx] == ((r << 11) | (green << 5) | b));
+                }
+            }
         }
-        x += g->advance;
+        x += g->advance * scale;
     }
 }
 

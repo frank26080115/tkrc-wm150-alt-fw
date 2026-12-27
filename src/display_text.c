@@ -10,61 +10,87 @@
 
 #include <string.h>
 
-static const wm_aa_glyph_t *find_glyph(const wm_aa_font_t *font, char code);
+static const wm_mask_glyph_t *find_glyph(const wm_mask_font_t *font, char code);
+static int mask_scale(const wm_mask_font_t *font);
 static char *decimal(char *out, uint32_t tenths);
 static uint32_t rounded(uint32_t value, uint32_t divisor);
 static char *digits(char *out, uint64_t value, unsigned minimum);
 
 // -----------------------------------------------------------------------------
-// Proportional four-bit coverage on a black background
+// Proportional glyph masks on a black background
 // -----------------------------------------------------------------------------
 
-void display_aa_row(uint16_t *pixels, unsigned width, int x, int row,
-                    const wm_aa_font_t *font, const char *text, unsigned count,
-                    const uint16_t shades[16])
+void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
+                      const wm_mask_font_t *font, const char *text, unsigned count,
+                      const uint16_t shades[WM_MASK_LEVELS])
 {
+    int scale = mask_scale(font);
     for (unsigned i = 0; i < count; ++i)
     {
-        const wm_aa_glyph_t *g = find_glyph(font, text[i]);
+        const wm_mask_glyph_t *g = find_glyph(font, text[i]);
         if (!g)
         {
             continue;
         }
-        unsigned y = row - g->top;
-        if (y < g->height)
+        unsigned y = row - g->top * scale;
+        if (y < (unsigned)(g->height * scale))
         {
             const uint8_t *mask = font->pixels + g->offset;
-            unsigned p = y * g->width;
-            int left = x + g->left;
-            for (int col = 0; col < g->width; ++col, ++p)
+            unsigned p = (y / scale) * g->width;
+            int left = x + g->left * scale;
+            for (int col = 0; col < g->width * scale; col += scale, ++p)
             {
-                /* Odd-width glyphs can start a row in the low nibble. */
+#if WM_COMPACT_FONTS
+                if (!(mask[p / 8] & (0x80U >> (p % 8))))
+                {
+                    continue;
+                }
+                int start = left + col;
+                for (int dx = 0; dx < scale; ++dx)
+                {
+                    if ((unsigned)(start + dx) < width)
+                    {
+                        pixels[start + dx] = shades[1];
+                    }
+                }
+#else
                 uint8_t alpha = (p & 1U) ? mask[p / 2] & 15U : mask[p / 2] >> 4;
                 if (alpha && (unsigned)(left + col) < width)
                 {
                     pixels[left + col] = shades[alpha];
                 }
+#endif
             }
         }
-        x += g->advance;
+        x += g->advance * scale;
     }
 }
 
-unsigned display_aa_width(const wm_aa_font_t *font, const char *text, unsigned count)
+unsigned display_mask_width(const wm_mask_font_t *font, const char *text, unsigned count)
 {
     unsigned width = 0;
     for (unsigned i = 0; i < count; ++i)
     {
-        const wm_aa_glyph_t *g = find_glyph(font, text[i]);
+        const wm_mask_glyph_t *g = find_glyph(font, text[i]);
         if (g)
         {
             width += g->advance;
         }
     }
-    return width;
+    return width * mask_scale(font);
 }
 
-static const wm_aa_glyph_t *find_glyph(const wm_aa_font_t *font, char code)
+static int mask_scale(const wm_mask_font_t *font)
+{
+#if WM_COMPACT_FONTS
+    return font->scale;
+#else
+    (void)font;
+    return 1;
+#endif
+}
+
+static const wm_mask_glyph_t *find_glyph(const wm_mask_font_t *font, char code)
 {
     const char *p = strchr(font->codes, code);
     return p && code ? &font->glyphs[p - font->codes] : NULL;

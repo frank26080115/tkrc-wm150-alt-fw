@@ -199,7 +199,7 @@ static void queue_changes(const display_fields_t *previous)
     queue_reading(101, &previous->current, &f->current);
     if (strcmp(previous->power, f->power))
     {
-        queue_rect(35, 207, 50, 12);
+        queue_rect(35, POWER_TEXT_TOP, 50, POWER_TEXT_HEIGHT);
     }
     if (strcmp(previous->capacity, f->capacity))
     {
@@ -213,7 +213,7 @@ static void queue_changes(const display_fields_t *previous)
     {
         unsigned left = previous->bar < f->bar ? previous->bar : f->bar;
         unsigned right = previous->bar + f->bar - left;
-        queue_rect(121 + left, 202, right - left, 23);
+        queue_rect(121 + left, POWER_BAR_TOP, right - left, POWER_BAR_HEIGHT);
     }
     unsigned plot_bytes = (319U - d) * sizeof(display_column_t);
     if (memcmp(rows[WM_VOLTAGE], frame.trace[WM_VOLTAGE], plot_bytes))

@@ -245,8 +245,8 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | --- | --- | --- |
 | Two plot bands | Y = 0–99 and 101–200, each 100 px high | Voltage above current. Use the same divider X = D in both. |
 | Horizontal rules | Y = 100, 201 and 225 | White from X = 0 to 319. |
-| Power text | X = 0–119, Y = 202–224 | Center Roboto 16 at X = 60 with baseline Y = 219. Always append `W`. |
-| Power divider and fill | X = 120 rule, X = 121–319 fill, Y = 202–224 | Always restore the unused portion to black when the bar shrinks. |
+| Power text | X = 0–119, Y = 202–224 | Center Roboto 16 at X = 60 with baseline Y = 220. Always append `W`. |
+| Power divider and fill | X = 120 rule, X = 121–319 fill, Y = 203–223 | Keep rows 202 and 224 black over the fill area. Restore the unused portion to black when the bar shrinks. |
 | Bottom bar | Y = 226–239, 14 px high | UNSCII 8 at Y = 229–236. Capacity starts at X = 2, elapsed time centers at X = 160 and the pulse field ends at X = 317. Use white except on pulse faults. |
 
 **Servo fault indication.** When PWM is disabled by a fault, clear the entire pulse-width field and show **`PWM OFF` in red** (RGB565 `0xF800`) on black. Reserve X = 262–317 for seven 8-pixel cells. Invalidate this field immediately and repaint it at the next display opportunity, even if no new measurement arrives. Preserve the indication across layout changes and ADC recovery until reboot. Leave all other text colors unchanged. This field appears only on the meter layouts.
@@ -271,7 +271,9 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | Small | Roboto 16, right aligned, baseline Y = 56 | Inline | 56 | 57–319 | 263 px |
 | Large | Native Roboto 64, centered at X = 100, baseline Y = 73 | Roboto 16, upper right, baseline Y = 18 | 200 | 201–319 | 119 px |
 
-Use the [four-bit glyph subsets](../src/data/readme.md#meter-fonts) with rounded RGB565 coverage on black. Leave four pixels of padding on each side of the small field and seven around the large text. Account for the extra pixel on the right of `A`. Only redraw detached units when they change. Preserve the dividers and plot regions on text updates.
+The default build uses the [four-bit glyph subsets](../src/data/readme.md#meter-fonts) with rounded RGB565 coverage on black. With `WM_COMPACT_FONTS=1`, store only one-bit Roboto 16 and enlarge it 4× for the large readings. Use baseline Y = 74 for those readings to keep the same rows 26–73. All other Roboto text stays at 1×. Both builds support both layouts.
+
+Leave four pixels of padding on each side of the small field and seven around the large text. Account for the extra pixel on the right of `A`. Only redraw detached units when they change. Preserve the dividers and plot regions on text updates.
 
 **Reading precision.** Show one decimal for voltage. Round current to tenths first. Use one decimal through `99.9A`, then round the original mA value to whole amps. For example, 99,949 mA displays as `99.9A`, 99,950 mA as `100A` and 100,500 mA as `101A`. Missing samples show `--.-` with the unit and `--W` for power. For extreme calibration gains, keep the number visible by using metric prefixes and putting the unit below an oversized small reading. These rules apply only to the display. CSV precision is unchanged.
 

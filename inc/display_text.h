@@ -6,10 +6,10 @@
 
 /* Count excludes the unit when it is drawn separately. Row is signed and
  * relative to the baseline. Transparent pixels leave the cleared row alone. */
-unsigned display_aa_width(const wm_aa_font_t *font, const char *text, unsigned count);
-void display_aa_row(uint16_t *pixels, unsigned width, int x, int row,
-                    const wm_aa_font_t *font, const char *text, unsigned count,
-                    const uint16_t shades[16]);
+unsigned display_mask_width(const wm_mask_font_t *font, const char *text, unsigned count);
+void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
+                      const wm_mask_font_t *font, const char *text, unsigned count,
+                      const uint16_t shades[WM_MASK_LEVELS]);
 
 /* Draw row zero through height * scale - 1. Erase the background of each
  * cell to black and leave any pixels beyond the clipped string untouched. */

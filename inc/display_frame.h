@@ -9,6 +9,12 @@
 #define DISPLAY_WIDTH   320U
 #define DISPLAY_HEIGHT  240U
 
+/* Shared by the full-frame renderer and partial LCD updates. */
+#define POWER_TEXT_TOP      208U
+#define POWER_TEXT_HEIGHT    12U
+#define POWER_BAR_TOP       203U
+#define POWER_BAR_HEIGHT     21U
+
 typedef struct
 {
     /* Inline labels use the full string. Otherwise the unit starts at count. */

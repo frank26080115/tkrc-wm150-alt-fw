@@ -1,4 +1,4 @@
-"""Build the meter's native bitmap subsets from a local LVGL 6.1.2 tree."""
+"""Build both meter font configurations from a local LVGL 6.1.2 tree."""
 
 import argparse
 import io
@@ -28,11 +28,15 @@ def main():
         '#include "data/meter_fonts.h"',
         "",
     ]
-    small = lvgl_glyphs(fonts / "lv_font_roboto_16.c", SMALL, 4)
+    small = list(lvgl_glyphs(fonts / "lv_font_roboto_16.c", SMALL, 4))
     large = native_digits(woff)
     footer = lvgl_glyphs(fonts / "lv_font_unscii_8.c", FOOTER, 1)
+    source.append("#if WM_COMPACT_FONTS")
+    source.extend(roboto_table("roboto_16", small, compact=True))
+    source.append("#else")
     source.extend(roboto_table("roboto_16", small))
     source.extend(roboto_table("roboto_64", large))
+    source.append("#endif\n")
     source.extend(footer_table(footer))
     OUTPUT.write_bytes("\n".join(source).encode("ascii"))
 
@@ -74,21 +78,37 @@ def native_digits(woff):
         yield char, r - l, b - t, advance, x + l, y + t, data
 
 
-def roboto_table(name, glyphs):
+def one_bit_mask(pixels, count):
+    """Keep coverage 8..15, packing each glyph continuously across rows."""
+    packed = bytearray((count + 7) // 8)
+    for i in range(count):
+        # The most significant bit of each four-bit sample is the threshold.
+        if pixels[i // 2] & (0x08 if i % 2 else 0x80):
+            packed[i // 8] |= 0x80 >> (i % 8)
+    return packed
+
+
+def roboto_table(name, glyphs, compact=False):
     codes, data = "", bytearray()
-    yield f"static const wm_aa_glyph_t {name}_glyphs[] = {{"
+    yield f"static const wm_mask_glyph_t {name}_glyphs[] = {{"
     for char, w, h, advance, left, top, pixels in glyphs:
         yield f"    {{{len(data)}, {w}, {h}, {advance}, {left}, {top}}},  /* {char} */"
         codes += char
-        data.extend(pixels)
+        data.extend(one_bit_mask(pixels, w * h) if compact else pixels)
     yield "};\n"
     yield f"static const uint8_t {name}_pixels[] = {{"
     for i in range(0, len(data), 16):
         yield "    " + hex_row(data[i:i + 16])
     yield "};\n"
-    yield f"const wm_aa_font_t wm_{name} = {{"
-    yield f'    "{codes}", {name}_glyphs, {name}_pixels'
-    yield "};\n"
+    fields = f'"{codes}", {name}_glyphs, {name}_pixels'
+    if compact:
+        yield f"const wm_mask_font_t wm_roboto_16 = {{ {fields}, 1 }};"
+        yield f"const wm_mask_font_t wm_roboto_large = {{ {fields}, 4 }};\n"
+    else:
+        label = "roboto_large" if name == "roboto_64" else name
+        yield f"const wm_mask_font_t wm_{label} = {{"
+        yield f"    {fields}"
+        yield "};\n"
 
 
 def footer_table(glyphs):

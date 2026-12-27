@@ -150,6 +150,17 @@ for two seconds. [splash.json](art/splash/splash.json) selects the resolution
 and palette size for each image. See the [generation commands and size comparison](src/data/readme.md)
 for the 320 × 240 and 160 × 120 modes with four or eight colors.
 
+For smaller firmware, set `WM_COMPACT_FONTS` to `1` in
+[`inc/wm_config.h`](inc/wm_config.h). This stores Roboto 16 at one bit
+per pixel and expands it 4× for the large readings. The default `0` uses
+antialiased Roboto 16 and native Roboto 64. Both builds retain the small
+and large layout choices on the device.
+
+To try the compact fonts without editing the header, run
+`build.bat WM_COMPACT_FONTS=1 all test`. This writes
+`build/compact/wm150.bin` separately from `build/wm150.bin` and saves
+7,924 bytes of flash with the supplied artwork.
+
 For a complete offline rebuild use GNU Make, Arm GCC and binutils on
 PATH, a native C11 compiler (Clang by default, set `HOST_CC` to override),
 Python 3 and Pillow for the artwork tests. From the repository root in

@@ -26,7 +26,7 @@ int main(void)
     test_unit_glyphs();
     test_coverage_rows();
     test_scaled_rows();
-    puts("WM150 meter text, antialiased and fixed bitmap row tests passed");
+    puts("WM150 meter text, proportional and fixed bitmap row tests passed");
     return 0;
 }
 
@@ -108,26 +108,39 @@ static void test_footer(void)
 static void test_unit_glyphs(void)
 {
     assert(strspn("0123456789.-kMVAWOR", wm_roboto_16.codes) == strlen("0123456789.-kMVAWOR"));
-    assert(strspn("0123456789.-", wm_roboto_64.codes) == strlen("0123456789.-"));
+    assert(strspn("0123456789.-", wm_roboto_large.codes) == strlen("0123456789.-"));
     check_glyphs(&wm_unscii_8, "0123456789:mAhusPWM OFFv.");
-    assert(display_aa_width(&wm_roboto_16, "PC STREAM MODE", 14) == 136);
+    assert(display_mask_width(&wm_roboto_16, "PC STREAM MODE", 14) == 136);
+#if WM_COMPACT_FONTS
+    assert(wm_roboto_large.pixels == wm_roboto_16.pixels);
+    assert(wm_roboto_large.glyphs == wm_roboto_16.glyphs);
+    assert(wm_roboto_16.scale == 1 && wm_roboto_large.scale == 4);
+#endif
     assert(!display_glyph(&wm_unscii_8, '?'));
 }
 
 static void test_coverage_rows(void)
 {
-    /* Second row of an odd-width mask starts in the low nibble. Exercise
-     * clipping on both edges and a transparent pixel over existing ink. */
-    const wm_aa_glyph_t glyph = {0, 3, 2, 4, 0, -2};
+    /* An odd-width mask starts its second row partway through a byte.
+     * Exercise clipping on both edges and transparency over existing ink. */
+    const wm_mask_glyph_t glyph = {0, 3, 2, 4, 0, -2};
+#if WM_COMPACT_FONTS
+    const uint8_t mask[] = {0xBC};  /* Rows 101 and 111 */
+    const wm_mask_font_t font = {"X", &glyph, mask, 1};
+    const uint16_t shades[] = {0, 11};
+#else
     const uint8_t mask[] = {0x10, 0x34, 0x56};
-    const wm_aa_font_t font = {"X", &glyph, mask};
+    const wm_mask_font_t font = {"X", &glyph, mask};
     const uint16_t shades[16] = {0, 11, 22, 33, 44, 55, 66};
+#endif
     uint16_t row[] = {1, 2, 3, 4, 5};
-    assert(display_aa_width(&font, "X?X", 3) == 8);
-    display_aa_row(row + 1, 3, 1, -2, &font, "X", 1, shades);
+    assert(display_mask_width(&font, "X?X", 3) == 8);
+    display_mask_row(row + 1, 3, 1, -2, &font, "X", 1, shades);
     assert(row[0] == 1 && row[1] == 2 && row[2] == 11 && row[3] == 4 && row[4] == 5);
-    display_aa_row(row + 1, 3, -1, -1, &font, "X", 1, shades);
-    assert(row[0] == 1 && row[1] == 55 && row[2] == 66 && row[3] == 4 && row[4] == 5);
+    display_mask_row(row + 1, 3, -1, -1, &font, "X", 1, shades);
+    assert(row[0] == 1 && row[3] == 4 && row[4] == 5);
+    assert(row[1] == (WM_COMPACT_FONTS ? 11 : 55));
+    assert(row[2] == (WM_COMPACT_FONTS ? 11 : 66));
 }
 
 static void test_scaled_rows(void)
