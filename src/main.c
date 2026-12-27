@@ -22,6 +22,8 @@
 
 #include <stdatomic.h>
 
+#define SPLASH_DURATION_MS  2000U
+
 // -----------------------------------------------------------------------------
 // Globals
 // -----------------------------------------------------------------------------
@@ -40,7 +42,6 @@ static void wm_run(void);
 static void initialize_current_filter_and_pwm(void);
 static void sample_voltages_and_update_alert(void);
 static void service_active_screen(bool redraw);
-static void play_startup_tones(void);
 
 // -----------------------------------------------------------------------------
 // Main flow
@@ -62,29 +63,49 @@ int main(void)
 
 static void wm_run(void)
 {
-    lcd_init_and_draw_splash();
-    finish_splash();
-    load_operating_config(&config);
-    if (!start_sampling_and_load_calibration(&calibration))
+    lcd_init();
+    uint8_t seed;
+    if (!adc_start_scan_dma(&seed))
     {
-        return;
-    }
-
-    /* Finish any first-boot flash programming before enabling servo pulses. */
-    if (!save_operating_config_if_pending(&config))
-    {
+        finish_splash();
         lcd_clear(0);
-        lcd_draw_text_8x16(10, 100, "Config write failed", 0xFFFF, 0);
+        lcd_draw_text_8x16(10, 100, "ADC startup failed", 0xFFFF, 0);
         return;
     }
-    play_startup_tones();
-    initialize_current_filter_and_pwm();
-    delay_ms(1000);
+    seed_ui_random(seed);
+    lcd_draw_splash();
+    finish_splash();
+    uint32_t splash_start = get_tick_ms();
+
+    load_operating_config(&config);
+    bool calibrated = load_meter_calibration(&calibration);
+    if (calibrated)
+    {
+        /* Finish first-boot programming before enabling servo pulses. */
+        if (!save_operating_config_if_pending(&config))
+        {
+            lcd_clear(0);
+            lcd_draw_text_8x16(10, 100, "Config write failed", 0xFFFF, 0);
+            return;
+        }
+        initialize_current_filter_and_pwm();
+    }
 
     bool redraw = true;
     while (!scan_failed)
     {
         cli_process();
+        /* Keep USB, ADC and any running PWM live during the presentation. */
+        if (redraw && get_tick_ms() - splash_start < SPLASH_DURATION_MS)
+        {
+            __WFI();
+            continue;
+        }
+        if (!calibrated)
+        {
+            service_factory_setup(&calibration);
+            return;
+        }
         sample_voltages_and_update_alert();
         service_active_screen(redraw);
         redraw = false;
@@ -199,14 +220,5 @@ static void service_active_screen(bool redraw)
     else
     {
         update_measurement_screen(&snapshot);
-    }
-}
-
-static void play_startup_tones(void)
-{
-    for (unsigned tone = 5; tone <= 7; ++tone)
-    {
-        start_notification_tones(tone);
-        delay_ms(100);
     }
 }

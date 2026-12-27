@@ -8,9 +8,12 @@
 
 #include "drawing.h"
 #include "middle/spi.h"
+#include "splash_decoder.h"
 #include "sys_utils.h"
 #include "version.h"
 #include "wm_hardware.h"
+
+#include <string.h>
 
 // -----------------------------------------------------------------------------
 // Controller configuration
@@ -48,12 +51,13 @@ static const lcd_register_t panel_setup[] = {
 // -----------------------------------------------------------------------------
 
 static void lcd_write_command(uint16_t command);
+static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH]);
 
 // -----------------------------------------------------------------------------
 // Panel startup
 // -----------------------------------------------------------------------------
 
-void lcd_init_and_draw_splash(void)
+void lcd_init(void)
 {
     GPIO_BOP(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
     delay_ms(5);
@@ -70,15 +74,29 @@ void lcd_init_and_draw_splash(void)
         }
     }
     lcd_write_command(0x29);                  /* Display on */
-    lcd_write_command(0x2C);
+}
 
-    lcd_clear(0);
-    lcd_draw_indexed_image((WM_LCD_WIDTH - wm_splash_image.width) / 2,
-                           (WM_LCD_HEIGHT - wm_splash_image.height) / 2 - 24,
-                           &wm_splash_image);
-    lcd_draw_text_8x16(92, 192, "www.ToolkitRC.com", 0xC618, 0);
-    lcd_draw_text_8x16(140, 152, "WM150", 0xC618, 0);
-    lcd_draw_text_8x16(264, 210, firmware_version, 0x8410, 0);
+void lcd_draw_splash(void)
+{
+    _Static_assert(WM_SPLASH_WIDTH == WM_LCD_WIDTH && WM_SPLASH_HEIGHT == WM_LCD_HEIGHT,
+                   "Splash output must cover the LCD");
+    lcd_set_write_window(0, 0, WM_LCD_WIDTH - 1, WM_LCD_HEIGHT - 1);
+    if (!wm_splash_count ||
+        !splash_decode(&wm_splash_images[ui_random() % wm_splash_count], write_splash_row))
+    {
+        lcd_clear(0);
+    }
+
+    int x = (int)WM_LCD_WIDTH - 2 - (int)strlen(firmware_version) * wm_font_5x10.width;
+    lcd_draw_text_5x10(x, 2, firmware_version, 0xFFFF, 0);
+}
+
+static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH])
+{
+    for (unsigned x = 0; x < WM_SPLASH_WIDTH; ++x)
+    {
+        lcd_write_data(row[x]);
+    }
 }
 
 void lcd_clear(uint16_t color)

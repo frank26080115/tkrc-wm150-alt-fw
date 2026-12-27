@@ -55,6 +55,9 @@ test: | $(BUILD_DIR)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_meter.c \
 	    src/measurements.c src/calibration.c -o $(BUILD_DIR)/test_meter.exe
 	$(BUILD_DIR)/test_meter.exe
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc tests/test_splash.c \
+	    src/splash_decoder.c src/data/splash_data.c -o $(BUILD_DIR)/test_splash.exe
+	$(BUILD_DIR)/test_splash.exe
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Iinc -Itests/usb $(USB_INCLUDES) \
 	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
 	    src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe

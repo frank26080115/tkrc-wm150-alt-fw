@@ -8,6 +8,10 @@ void system_reset(void);
 uint32_t get_tick_ms(void);
 void delay_ms(uint32_t milliseconds);
 
+/* Shared by boot artwork and UI choices. Seed once from the initial ADC scan. */
+void seed_ui_random(uint8_t seed);
+uint32_t ui_random(void);
+
 void start_notification_tones(uint16_t selection);
 void set_voltage_alert(bool active);
 void schedule_alert_tone(uint16_t selection);

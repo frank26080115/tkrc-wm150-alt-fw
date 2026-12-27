@@ -222,7 +222,7 @@ static uint32_t image_crc32(uint32_t stack, uint32_t reset, uint32_t length)
 {
     /* GD32F10x manual section 8.2 specifies 4 AHB cycles per 32-bit word.
      * Allowing 10-16 cycles/word for the whole loop at 72 MHz gives an
-     * estimated 1.2-1.9 ms for 33 KiB and 2.0-3.3 ms for the full 57 KiB.
+     * estimated 1.2-1.9 ms for 33 KiB and 3.2-5.1 ms for the full 90 KiB.
      * One scan at boot, two at FINISH (before and after vector commit).
      * Excludes oscillator startup. Verify on the board with DWT_CYCCNT. */
     rcu_periph_clock_enable(RCU_CRC);

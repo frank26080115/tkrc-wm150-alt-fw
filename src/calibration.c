@@ -50,48 +50,50 @@ static bool valid_knob_range(const wm_calibration_t *cal);
 static void add_sample(batch_t *batch, uint32_t sample);
 static void play_step_tones(unsigned count);
 static void draw_step(int y, unsigned step, const char *label, unsigned value);
-static bool calibration_error(const char *message);
+static void calibration_error(const char *message);
 
 // -----------------------------------------------------------------------------
 // Main flow
 // -----------------------------------------------------------------------------
 
-bool start_sampling_and_load_calibration(wm_calibration_t *cal)
+bool load_meter_calibration(wm_calibration_t *cal)
 {
-    if (!adc_start_scan_dma())
-    {
-        return calibration_error("ADC startup failed");
-    }
-
     uint16_t id[4];
     read_calibration_id(id);
     if (!load_factory_calibration(cal))
     {
         cal->stage = CAL_ZERO;
+        return false;
     }
-    else if (memcmp(cal->board_id, id, sizeof(id)) == 0)
+    return memcmp(cal->board_id, id, sizeof(id)) == 0 &&
+           valid_current_points(cal) && valid_knob_range(cal);
+}
+
+void service_factory_setup(wm_calibration_t *cal)
+{
+    uint16_t id[4];
+    read_calibration_id(id);
+    if (memcmp(cal->board_id, id, sizeof(id)) == 0)
     {
-        if (valid_current_points(cal) && valid_knob_range(cal))
-        {
-            return true;
-        }
-        return calibration_error("Invalid calibration");
+        calibration_error("Invalid calibration");
+        return;
     }
 
     /* Never replace an unknown record or a finished unit's calibration. */
     if (!can_resume(cal))
     {
-        return calibration_error("Check calibration record");
+        calibration_error("Check calibration record");
+        return;
     }
     lcd_clear(0);
     if (!run_factory_calibration(cal, id))
     {
-        return calibration_error("Calibration failed");
+        calibration_error("Calibration failed");
+        return;
     }
 
     lcd_draw_text_8x16(10, 200, "step 8:", 0xFFFF, 0);
     lcd_draw_text_8x16(20, 220, "write done", 0xFFFF, 0);
-    return false;  /* Do not run the meter until the next boot. */
 }
 
 static bool run_factory_calibration(wm_calibration_t *cal, const uint16_t id[4])
@@ -352,9 +354,8 @@ static void draw_step(int y, unsigned step, const char *label, unsigned value)
     lcd_draw_text_8x16(y == 0 ? 20 : 80, y == 0 ? 20 : y, text, 0xFFFF, 0);
 }
 
-static bool calibration_error(const char *message)
+static void calibration_error(const char *message)
 {
     lcd_clear(0);
     lcd_draw_text_8x16(10, 100, message, 0xFFFF, 0);
-    return false;
 }

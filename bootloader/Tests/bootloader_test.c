@@ -538,7 +538,9 @@ static void test_commit(void)
 
 static void test_full_slot(void)
 {
-    make_image(sizeof(image), 0xE7BCF110);
+    assert(APP_END == 0x0801F800U && sizeof(image) == 90U * PAGE_SIZE);
+    assert(!flash_begin(sizeof(image) + 1U, 0));
+    make_image(sizeof(image), 0x56111749);
     unsigned pages = sizeof(image) / PAGE_SIZE;
     for (unsigned pass = 0; pass < 2; ++pass)
     {
@@ -548,12 +550,12 @@ static void test_full_slot(void)
         {
             send_page(page);
         }
-        assert(erases == before + 57 && !flash_app_valid());
+        assert(erases == before + pages && !flash_app_valid());
         if (pass == 0)
         {
             chunk(pages, 0); /* An extra page would cross APP_END. */
             expect_stall();
-            assert(erases == before + 57 && !flash_app_valid());
+            assert(erases == before + pages && !flash_app_valid());
         }
     }
     finish();

@@ -13,7 +13,7 @@ import zlib
 VID, PID = 0x1209, 0xBEBA
 PRODUCT = "WM150 HID Bootloader v4"
 VERSION = 4
-APP_BASE, APP_END = 0x08009000, 0x08017400
+APP_BASE, APP_END = 0x08009000, 0x0801F800
 RAM_BASE, RAM_END = 0x20000000, 0x20005000
 HEADER_OFFSET = 0x104  # Immediately after the 65 interrupt vectors.
 HEADER = struct.Struct("<4s4sII")
@@ -43,7 +43,7 @@ def validate_image(image):
     """Raise ValueError if the build stamp, file contents or vectors are invalid."""
     code_start = HEADER_OFFSET + HEADER.size
     if len(image) > APP_END - APP_BASE:
-        raise ValueError("Application exceeds the 57 KiB flash area")
+        raise ValueError(f"Application exceeds the {(APP_END - APP_BASE) // 1024} KiB flash area")
     if len(image) < code_start + 2:
         raise ValueError("File is too short for the WM150 header and reset handler")
 

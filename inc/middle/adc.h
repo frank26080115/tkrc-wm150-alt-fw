@@ -5,7 +5,8 @@
 #include "wm_common.h"
 
 void setup_adc0_scan(void);
-bool adc_start_scan_dma(void);
+/* Pack the first five raw LSBs into bits 0..4 in rank order. */
+bool adc_start_scan_dma(uint8_t *boot_seed);
 bool adc_scan_healthy(void);
 uint32_t current_adc_sum(void);
 uint32_t voltage_adc_sum(void);

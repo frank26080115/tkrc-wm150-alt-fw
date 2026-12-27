@@ -3,8 +3,8 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    /* Bound this build to the stock update's erase pages (36 through 92). */
-    FLASH (rx)  : ORIGIN = 0x08009000, LENGTH = 57K
+    /* Pages 36 through 125. The last two pages belong to settings. */
+    FLASH (rx)  : ORIGIN = 0x08009000, LENGTH = 90K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 20K
 }
 
@@ -70,6 +70,6 @@ ASSERT(ADDR(.isr_vector) == 0x08009000, "Unexpected application vector address")
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == (16 + 49) * 4, "Unexpected GD32F10X_MD vector table size")
 ASSERT(ADDR(.wm_image) == ORIGIN(FLASH) + 0x104 && SIZEOF(.wm_image) == 16, "Invalid WM150 image header")
-ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == 0x08017400, "Unexpected application flash limit")
+ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == 0x0801F800, "Unexpected application flash limit")
 ASSERT((__stack_top & 7) == 0, "Initial stack must be 8-byte aligned")
 ASSERT(__bss_end <= __stack_limit, "Static data overlaps the 2 KiB stack reserve")

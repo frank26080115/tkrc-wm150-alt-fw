@@ -29,9 +29,9 @@ def ack(kind, page=255, session=1):
 
 class ImageTests(unittest.TestCase):
     def test_size_boundaries_and_vectors(self):
-        for size in (0x116, 1025, 57 * 1024):
+        for size in (0x116, 1025, 57 * 1024, 90 * 1024):
             fw.validate_image(application(size))
-        for data in (application(57 * 1024 + 1), application(stack=0x20005008),
+        for data in (application(90 * 1024 + 1), application(stack=0x20005008),
                      application(stack=0x20000004), application(reset=0x08009111),
                      application(reset=0x08009114), application(reset=0x08009401)):
             with self.subTest(vectors=data[:8]), self.assertRaises(ValueError):

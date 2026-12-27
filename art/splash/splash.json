@@ -1,0 +1,8 @@
+{
+  "size": "320x240",
+  "colors": 4,
+  "min_color_distance": 48,
+  "images": {
+    "splash_1.png": { "colors": 8 }
+  }
+}

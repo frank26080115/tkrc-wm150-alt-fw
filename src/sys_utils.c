@@ -37,6 +37,7 @@ static const tone_t tones[] = {
 };
 
 static volatile uint32_t tick_ms;
+static uint32_t ui_random_state;
 static volatile uint16_t tone_selection;
 static volatile uint8_t sequence_step;
 static volatile bool voltage_alert;
@@ -105,6 +106,27 @@ void delay_ms(uint32_t milliseconds)
         cli_process();
         __WFI();
     }
+}
+
+// -----------------------------------------------------------------------------
+// UI choices
+// -----------------------------------------------------------------------------
+
+void seed_ui_random(uint8_t seed)
+{
+    /* xorshift32 needs nonzero state, including when all ADC low bits are 0. */
+    ui_random_state = (uint32_t)seed + 1U;
+}
+
+uint32_t ui_random(void)
+{
+    /* Foreground only. Avoid the newlib-nano srand() heap allocation. */
+    uint32_t x = ui_random_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    ui_random_state = x;
+    return x;
 }
 
 // -----------------------------------------------------------------------------

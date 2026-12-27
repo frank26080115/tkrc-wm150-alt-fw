@@ -7,6 +7,16 @@ high-density build commands do not apply to the WM150.
 
 ## Change log
 
+### 2026-12-26 · 90 KiB application slot
+
+- Extended the application through page 125 to accommodate the splash
+  collection. The base, header and HID v4 protocol are unchanged. The
+  loader still preserves page 13 and the last two pages.
+- Images larger than 57 KiB require this loader and its matching Python
+  updater. Install the loader separately before using HID for those images.
+  A full 90 KiB hardware CRC scan should take about 3.2–5.1 ms at 72 MHz,
+  pending measurement on the board.
+
 ### 2026-12-25 · HID v4
 
 - The loader now uses the GD32 hardware CRC unit with the same image
@@ -109,12 +119,12 @@ threshold need bench verification. To adjust the threshold, rebuild with
 | --- | --- | --- | --- |
 | Loader | `0x08000000` | `0x08003400` | Linker limit of 13 KiB |
 | Calibration and reserved pages | `0x08003400` | `0x08009000` | Preserved |
-| Application | `0x08009000` | `0x08017400` | 57 writable pages of 1 KiB |
-| Remaining flash, including settings at `0x0801F800` | `0x08017400` | `0x08020000` | Preserved |
+| Application | `0x08009000` | `0x0801F800` | 90 writable pages of 1 KiB |
+| Settings | `0x0801F800` | `0x08020000` | Preserved |
 
 The loader itself links at the reset base. HID accepts a **stamped application**
 linked at `0x08009000`, with its initial stack and Thumb reset vectors at the
-start. The 57 KiB limit follows the WM150 application linker and flash map.
+start. The 90 KiB limit follows the WM150 application linker and flash map.
 The loader never performs a mass erase or writes option bytes. Its range
 checks apply to HID uploads only. An external programmer can still erase
 calibration when replacing the loader.

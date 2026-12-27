@@ -22,6 +22,7 @@ static volatile uint16_t samples[WM_ADC_DMA_FRAME_COUNT][WM_ADC_SCAN_LENGTH];
 // -----------------------------------------------------------------------------
 
 static void setup_adc_dma(void);
+static bool wait_for_dma(uint32_t flag, uint32_t start);
 static bool adc_run_calibration(void);
 static bool wait_for_calibration(uint32_t mask);
 static uint32_t sum_rank(unsigned rank);
@@ -61,7 +62,7 @@ void setup_adc0_scan(void)
     setup_adc_dma();
 }
 
-bool adc_start_scan_dma(void)
+bool adc_start_scan_dma(uint8_t *boot_seed)
 {
     if (!adc_run_calibration())
     {
@@ -72,17 +73,34 @@ bool adc_start_scan_dma(void)
     adc_dma_mode_enable(WM_ADC_PERIPH);
     adc_software_trigger_enable(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL);
 
-    /* At 12 MHz a complete window takes about 6.7 ms. Do not interpret
-     * the zero-filled BSS as a current or knob calibration sample. */
+    /* At half transfer the first scan is stable for another 3.36 ms.
+     * Waiting until full transfer would race the circular DMA wrap. */
     uint32_t start = get_tick_ms();
-    while (dma_flag_get(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, DMA_FLAG_FTF) == RESET)
+    if (!wait_for_dma(DMA_FLAG_HTF, start))
+    {
+        return false;
+    }
+    uint8_t seed = 0;
+    for (unsigned rank = 0; rank < WM_ADC_SCAN_LENGTH; ++rank)
+    {
+        seed |= (samples[0][rank] & 1U) << rank;
+    }
+    *boot_seed = seed;
+
+    /* The metering functions still need all 64 scans populated. */
+    return wait_for_dma(DMA_FLAG_FTF, start);
+}
+
+static bool wait_for_dma(uint32_t flag, uint32_t start)
+{
+    while (dma_flag_get(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL, flag) == RESET)
     {
         if (!adc_scan_healthy() || get_tick_ms() - start >= ADC_TIMEOUT_MS)
         {
             return false;
         }
     }
-    return true;
+    return adc_scan_healthy();
 }
 
 // -----------------------------------------------------------------------------

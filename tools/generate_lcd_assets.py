@@ -72,6 +72,11 @@ def append_font(lines, firmware, address, count, width, height):
         lines.append(f"    0x{record[-2]:02X}, /* {chr(record[-2])} */")
         for row in range(0, stride - 2, 16):
             lines.append(byte_row(record[row:min(row + 16, stride - 2)]))
+    if height == 10:
+        # The stock numeric font lacks the 'v' and decimal point in "v2.0".
+        lines.extend(["    0x76, /* v */", byte_row([0, 0, 0, 0, 17, 17, 17, 10, 4, 0]),
+                      "    0x2E, /* . */", byte_row([0, 0, 0, 0, 0, 0, 0, 0, 4, 0])])
+        count += 2
     if height == 14:
         # The knob warning ends with '!', absent from the original 7x14 table.
         # Crop the 8x16 exclamation mark to avoid the stock out-of-bounds font read.

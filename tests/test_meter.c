@@ -148,29 +148,38 @@ static void test_factory_sequence(void)
 {
     wm_calibration_t cal;
     memset(&saved, 0xFF, sizeof(saved));
-    assert(!start_sampling_and_load_calibration(&cal));  /* Wait for restart. */
+    assert(!load_meter_calibration(&cal) && writes == 0);
+    service_factory_setup(&cal);  /* Only after the splash deadline. */
     assert(writes == 4 && saved.stage == 0x55);
     assert(saved.current_zero == 1000 && saved.current_5a == 7000);
     assert(saved.current_10a == 12500 && saved.voltage_at_5a == 120000);
     assert(saved.knob_min == 100 && saved.knob_max == 3916);
     assert(saved.upper_span == 5500 && saved.upper_intercept == -1363);
-    assert(start_sampling_and_load_calibration(&cal) && writes == 4);
+    assert(load_meter_calibration(&cal) && writes == 4);
 
     saved.board_id[0]++;
-    assert(!start_sampling_and_load_calibration(&cal) && writes == 4);
+    assert(!load_meter_calibration(&cal));
+    service_factory_setup(&cal);
+    assert(writes == 4);
     saved.board_id[0]--;
     saved.current_10a = saved.current_5a;
-    assert(!start_sampling_and_load_calibration(&cal) && writes == 4);
+    assert(!load_meter_calibration(&cal));
+    service_factory_setup(&cal);
+    assert(writes == 4);
 
     /* An interrupted factory run can resume at the 10 A checkpoint. */
     memset(saved.board_id, 0xFF, sizeof(saved.board_id));
     saved.stage = 0x33;
     fail_save = true;
-    assert(!start_sampling_and_load_calibration(&cal) && writes == 4);
+    assert(!load_meter_calibration(&cal));
+    service_factory_setup(&cal);
+    assert(writes == 4);
     fail_save = false;
     knob_samples = 0;
-    assert(!start_sampling_and_load_calibration(&cal) && writes == 6);
-    assert(start_sampling_and_load_calibration(&cal));
+    assert(!load_meter_calibration(&cal));
+    service_factory_setup(&cal);
+    assert(writes == 6);
+    assert(load_meter_calibration(&cal));
 }
 
 // -----------------------------------------------------------------------------
@@ -233,7 +242,6 @@ void lcd_draw_text_8x16(int x, int y, const char *text, uint16_t fg, uint16_t bg
 }
 
 uint32_t voltage_adc_sum(void) { return 120000; }
-bool adc_start_scan_dma(void) { return true; }
 bool adc_scan_healthy(void) { return true; }
 void delay_ms(uint32_t ms) { (void)ms; }
 void start_notification_tones(uint16_t tone) { (void)tone; }
