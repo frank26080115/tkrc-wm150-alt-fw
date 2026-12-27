@@ -8,6 +8,7 @@
 #include "middle/adc.h"
 #include "middle/io_utils.h"
 #include "middle/settings_flash.h"
+#include "panel.h"
 #include "ppm/hardware.h"
 #include "screen.h"
 #include "sys_utils.h"
@@ -23,8 +24,8 @@
 static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
 static uint16_t scan[WM_RANK_COUNT];
 static uint32_t now, flash_delay;
-static unsigned ranks, writes, starts, cli_calls, meter_calls, fast_calls, draws;
-static bool fail_start, fail_write, early, lcd_busy, fast_command, output_enabled;
+static unsigned ranks, writes, starts, cli_calls, draws;
+static bool fail_start, fail_write, early, fast_command, output_enabled;
 static bool usb, panel, seeded, presented;
 static uint8_t first_seed;
 static uint32_t overlay_ms;
@@ -37,10 +38,12 @@ static void test_capture(void);
 static void test_saves(void);
 static void test_faults(void);
 static void test_fast_entry(void);
+static void test_failed_display_handoff(void);
 static void test_failed_restart(void);
 static void prepare(bool blank);
 static void boot(void);
 static void enter_meter(void);
+static void finish_fast_image(void);
 static wm_runtime_snapshot_t snapshot(void);
 static wm_session_t settings(void);
 static void tick(void);
@@ -63,6 +66,7 @@ int main(void)
     test_saves();
     test_faults();
     test_fast_entry();
+    test_failed_display_handoff();
     test_failed_restart();
     puts("WM150 live runtime tests passed");
     return 0;
@@ -110,6 +114,7 @@ static void test_boot(void)
                      (policy == WM_FONT_KNOB && !(bits & 1U)) ||
                      (policy == WM_FONT_RANDOM && (bits & 1U));
         assert(snapshot().large == large && snapshot().pwm.active);
+        assert(panel_pixels[0][large ? 200 : 56] == 0xFFFF);
         assert(snapshot().elapsed_ms == 2069U && snapshot().meter.history.writes == 82);
         scan[WM_RANK_KNOB] = large ? 0 : 4095;
         advance(100);
@@ -131,7 +136,7 @@ static void test_meter_and_windows(void)
 
     /* Block foreground consumption for 135 ms. Every scan is counted and
      * both channels close on the actual emission tick, including impulses. */
-    unsigned before = meter_calls;
+    unsigned before = screen_stats().frames;
     scan[WM_RANK_CURRENT] = 4095;
     complete();
     scan[WM_RANK_CURRENT] = 0;
@@ -143,7 +148,7 @@ static void test_meter_and_windows(void)
     assert(w.raw[WM_CURRENT].minimum == 0 && w.raw[WM_CURRENT].maximum == 4095);
     assert(w.raw[WM_CURRENT].count == snapshot().meter.sequence - frame.meter.sequence);
     assert(w.raw[WM_VOLTAGE].count == w.raw[WM_CURRENT].count);
-    assert(w.charge_ma_us == snapshot().meter.charge_ma_us && meter_calls == before);
+    assert(w.charge_ma_us == snapshot().meter.charge_ma_us && screen_stats().frames == before);
     assert(snapshot().meter.history.writes - frame.meter.history.writes == 6);
     uint16_t pair[2];
     frame = snapshot();
@@ -158,7 +163,7 @@ static void test_meter_and_windows(void)
     runtime_session_lost();
     assert(snapshot().stream == WM_INTERACTIVE && !runtime_stop_stream(WM_ADC_CSV));
     runtime_poll();
-    assert(meter_calls == before + 1 && !snapshot().adc_faults);
+    assert(screen_stats().frames == before + 1 && !snapshot().adc_faults);
 }
 
 static void test_scan_time(void)
@@ -294,13 +299,21 @@ static wm_completion_t save(wm_save_action_t action)
 {
     wm_completion_t event;
     unsigned before = writes;
-    lcd_busy = true;
+    advance(100);
+    runtime_poll();
+    assert(panel_busy);
+    panel_hold = true;
     assert(runtime_save(action));
     runtime_poll();
     advance(4);
     assert(!runtime_take_completion(&event) && !runtime_start_stream(WM_FAST));
     assert(writes == before && ranks == 5);
-    lcd_busy = false;
+    panel_hold = false;
+    panel_shifting = true;
+    runtime_poll();
+    complete();
+    assert(ranks == 5 && writes == before);
+    panel_shifting = false;
     runtime_poll();
     assert(ranks == 5 && writes == before);
     complete();
@@ -361,6 +374,11 @@ static void test_faults(void)
     assert(!ranks && ppm_mock_low() && snapshot().pwm.fault);
     runtime_scan_isr(scan, WM_RANK_COUNT);  /* Late IRQ after shutdown. */
     assert(!snapshot().meter.fresh && snapshot().meter.sequence == seq);
+    for (unsigned i = 0; i < 11; ++i)
+    {
+        runtime_poll();
+    }
+    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, 0xF800);
     advance(10);
     runtime_poll();
     assert(ranks == 5);
@@ -372,8 +390,15 @@ static void test_faults(void)
     assert(runtime_log_close(&w) && w.raw[WM_CURRENT].count == 1);
     assert(runtime_stop_stream(WM_LOG_CSV) && runtime_layout(WM_FONT_LARGE));
     assert(snapshot().pwm.fault && ppm_mock_low() && ppm_mock_starts == 1);
+    for (unsigned i = 0; i < 241; ++i)
+    {
+        runtime_poll();
+    }
+    assert(panel_pixels[0][200] == 0xFFFF);
+    panel_expect_text(285, 228, "PWM OFF", &wm_font_5x10, 1, 0xF800);
     assert(runtime_start_stream(WM_FAST));
     runtime_poll();
+    finish_fast_image();
     complete();
     runtime_poll();
     complete();
@@ -387,6 +412,7 @@ static void test_faults(void)
     assert(ppm_mock_starts == 1 && snapshot().meter.fresh);
     boot();
     assert(!snapshot().pwm.fault);
+    panel_expect_text(290, 228, "1740us", &wm_font_5x10, 1, 0xFFFF);
     runtime_scan_isr(scan, 2);  /* Wrong scan table. */
     assert(snapshot().adc_faults == 1 && ppm_mock_low());
 }
@@ -429,11 +455,13 @@ static void test_fast_entry(void)
         {
             assert(runtime_start_stream(from));
         }
-        advance(2);
+        advance(100);
+        runtime_poll();  /* Start a real plot window before the command. */
+        assert(panel_busy);
         wm_runtime_snapshot_t prior = snapshot();
         assert(prior.pwm.width_us == 1740);
-        lcd_busy = fast_command = true;
-        unsigned calls = cli_calls, frames = meter_calls;
+        panel_hold = fast_command = true;
+        unsigned calls = cli_calls, frames = screen_stats().frames, windows = panel_windows;
         runtime_poll();
         assert(snapshot().stream == WM_FAST && cli_calls == calls + 1);
         assert(!runtime_start_stream(WM_LOG_CSV) && !runtime_stop_stream(WM_FAST));
@@ -442,10 +470,11 @@ static void test_fast_entry(void)
         scan[WM_RANK_KNOB] = 4095;
         advance(50);
         runtime_poll();
-        assert(!fast_calls && ranks == 5);
-        lcd_busy = false;
+        assert(panel_windows == windows && ranks == 5);
+        panel_hold = false;
         runtime_poll();
-        assert(fast_calls == 1 && ranks == 5);
+        assert(panel_windows == windows + 1 && ranks == 5);
+        finish_fast_image();
         complete();
         assert(!ranks);
         runtime_poll();
@@ -501,7 +530,8 @@ static void test_fast_entry(void)
         assert(result.meter.history.writes == prior.meter.history.writes);
         assert(result.pwm.active && result.pwm.width_us == 1740);
         assert(result.pwm.low_q4 == prior.pwm.low_q4 && result.pwm.high_q4 == prior.pwm.high_q4);
-        assert(cli_calls == calls + 1 && meter_calls == frames && fast_calls == 1);
+        assert(cli_calls == calls + 1 && screen_stats().frames == frames && panel_windows == windows + 1);
+        panel_expect_fast();
         TIMER_CCHP(TIMER0) = 0;
         tick();
         assert(ppm_mock_low() && snapshot().pwm.fault && ranks == 2);
@@ -511,6 +541,25 @@ static void test_fast_entry(void)
         complete();
         assert(ranks == 5 && snapshot().pwm.width_us == 900 && !snapshot().pairs);
     }
+}
+
+static void test_failed_display_handoff(void)
+{
+    boot();
+    assert(runtime_start_stream(WM_FAST));
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    {
+        runtime_poll();
+        assert(panel_busy && ranks == 5);
+        panel_error = true;
+        runtime_poll();
+        assert(!panel_busy);
+    }
+    assert(screen_stats().transfer_errors == 2);
+    complete();
+    assert(!ranks);
+    runtime_poll();
+    assert(ranks == 2 && snapshot().stream == WM_FAST && snapshot().pwm.width_us == 1740);
 }
 
 // -----------------------------------------------------------------------------
@@ -523,9 +572,9 @@ static void prepare(bool blank)
     {
         memset(pages, 0xff, sizeof pages);
     }
-    now = flash_delay = ranks = writes = starts = cli_calls = meter_calls = fast_calls = draws = 0;
+    now = flash_delay = ranks = writes = starts = cli_calls = draws = 0;
     pages_read = 0;
-    fail_start = fail_write = early = lcd_busy = fast_command = output_enabled = false;
+    fail_start = fail_write = early = fast_command = output_enabled = false;
     usb = panel = seeded = presented = false;
     first_seed = 255;
     scan[0] = scan[3] = 0;
@@ -533,6 +582,7 @@ static void prepare(bool blank)
     scan[WM_RANK_CURRENT] = 819;
     scan[WM_RANK_KNOB] = 1432;
     ppm_mock_reset();
+    panel_reset();
     setup_pulse_timer0();
 }
 
@@ -547,13 +597,35 @@ static void boot(void)
 static void enter_meter(void)
 {
     runtime_poll();
-    assert(presented && seeded && !cli_calls && !meter_calls);
+    assert(presented && seeded && !cli_calls && !panel_windows);
     advance(1999);
     runtime_poll();
-    assert(!cli_calls && !meter_calls && !snapshot().ready);
+    assert(!cli_calls && !panel_windows && !snapshot().ready);
     advance(1);
     runtime_poll();
-    assert(snapshot().ready && cli_calls == 1 && meter_calls == 1);
+    assert(snapshot().ready && cli_calls == 1 && panel_windows == 1);
+    for (unsigned i = 0; i < 240; ++i)
+    {
+        runtime_poll();
+    }
+    assert(!panel_busy && panel_words == 320 * 240);
+}
+
+static void finish_fast_image(void)
+{
+    /* The final SPI bit must leave the pin before stopping the full table. */
+    panel_shifting = true;
+    for (unsigned i = 0; i < 240; ++i)
+    {
+        runtime_poll();
+    }
+    assert(panel_busy && ranks == 5);
+    complete();
+    assert(ranks == 5);
+    panel_shifting = false;
+    runtime_poll();
+    assert(!panel_busy);
+    panel_expect_fast();
 }
 
 static wm_runtime_snapshot_t snapshot(void)
@@ -649,6 +721,11 @@ void cli_init(void)
     usb = true;
 }
 
+bool cli_session_changed(void)
+{
+    return false;
+}
+
 void cli_process(void)
 {
     assert(!irq_mask && presented && now - overlay_ms >= 2000U);
@@ -704,23 +781,6 @@ void finish_splash(void)
     presented = true;
 }
 
-bool screen_idle(void)
-{
-    return !lcd_busy;
-}
-
-void screen_meter(bool first)
-{
-    assert(first == (meter_calls == 0));
-    ++meter_calls;
-}
-
-void screen_fast(void)
-{
-    assert(!lcd_busy && !fast_calls);
-    ++fast_calls;
-}
-
 static uint8_t *page(uint32_t address)
 {
     assert(address == WM_SETTINGS_MAIN_ADDRESS || address == WM_SETTINGS_BACKUP_ADDRESS);
@@ -735,7 +795,7 @@ const uint8_t *wm_settings_flash_page(uint32_t address)
 
 bool wm_settings_flash_erase(uint32_t address)
 {
-    assert(!ranks && !lcd_busy && !irq_mask);
+    assert(!ranks && !panel_busy && !irq_mask);
     ++writes;
     flash_delay += 37;
     memset(page(address), 0xff, WM_SETTINGS_PAGE_SIZE);

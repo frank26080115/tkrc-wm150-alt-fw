@@ -1,4 +1,4 @@
-/* Check the LCD splash and interim screen at the SPI and text boundaries. */
+/* Check the LCD splash at the SPI and text boundaries. */
 
 // -----------------------------------------------------------------------------
 // Includes, observations and function prototypes
@@ -7,8 +7,6 @@
 #include "drawing.h"
 #include "lcd.h"
 #include "middle/spi.h"
-#include "runtime.h"
-#include "screen.h"
 #include "splash_decoder.h"
 #include "sys_utils.h"
 #include "version.h"
@@ -20,20 +18,17 @@
 
 typedef struct
 {
-    unsigned words, random_calls, clears, labels;
+    unsigned words, random_calls, clears;
     uint32_t signature;
-    bool version, width, unit, fault, fast;
+    bool version;
 } display_trace_t;
 
 uint32_t gpio_set, gpio_clear;
-static wm_runtime_snapshot_t frame;
 static display_trace_t trace;
 static uint32_t random_value, expected_signature;
 
 static void test_splash_selection(void);
 static void test_splash_fallback(void);
-static void test_pwm_fault_refresh(void);
-static void test_fast_label(void);
 static void check_image(const wm_splash_asset_t *images, size_t count, uint32_t draw);
 static void collect_row(const uint16_t *row);
 static void check_glyphs(const wm_bitmap_font_t *font, const char *text);
@@ -46,8 +41,6 @@ int main(void)
 {
     test_splash_selection();
     test_splash_fallback();
-    test_pwm_fault_refresh();
-    test_fast_label();
     puts("WM150 presentation tests passed");
     return 0;
 }
@@ -74,53 +67,6 @@ static void test_splash_fallback(void)
     trace = (display_trace_t){0};
     lcd_draw_splash(&bad, 1);
     assert(trace.clears == 1 && trace.version);
-}
-
-static void test_pwm_fault_refresh(void)
-{
-    frame.now_ms = 5000;
-    frame.meter.fresh = true;
-    frame.meter.sequence = 42;
-    frame.pwm = (ppm_status_t){.width_us = 1740, .active = true};
-    trace = (display_trace_t){0};
-    screen_meter(true);
-    assert(trace.clears == 1 && trace.width && trace.unit && !trace.fault);
-
-    trace = (display_trace_t){0};
-    ++frame.now_ms;
-    screen_meter(false);
-    assert(!trace.labels);
-
-    /* Same tick and same scan. The fault alone must bypass the refresh limit. */
-    frame.pwm = (ppm_status_t){.fault = true};
-    screen_meter(false);
-    assert(trace.fault && !trace.width && !trace.unit);
-
-    /* Neither stale data nor later recovery restores the numeric field. */
-    for (unsigned i = 0; i < 2; ++i)
-    {
-        trace = (display_trace_t){0};
-        frame.now_ms += 200;
-        frame.meter.fresh = i != 0;
-        frame.meter.sequence += i;
-        screen_meter(false);
-        assert(trace.fault && !trace.width && !trace.unit);
-    }
-
-    /* A fresh boot supplies a healthy status and requests a new frame. */
-    trace = (display_trace_t){0};
-    frame.pwm = (ppm_status_t){.width_us = 1740, .active = true};
-    screen_meter(true);
-    assert(trace.width && trace.unit && !trace.fault);
-}
-
-static void test_fast_label(void)
-{
-    trace = (display_trace_t){0};
-    assert(screen_idle());
-    screen_fast();
-    assert(trace.clears == 1 && trace.fast && trace.labels == 1);
-    assert(screen_idle());
 }
 
 // -----------------------------------------------------------------------------
@@ -181,7 +127,7 @@ void lcd_draw_text_5x10(int x, int y, const char *text, uint16_t foreground, uin
 }
 
 // -----------------------------------------------------------------------------
-// Interim screen drawing calls
+// Splash fallback and font checks
 // -----------------------------------------------------------------------------
 
 void lcd_fill_rect(int x_start, int y_start, int x_end, int y_end, uint16_t color)
@@ -189,44 +135,7 @@ void lcd_fill_rect(int x_start, int y_start, int x_end, int y_end, uint16_t colo
     assert(!trace.version && color == 0);
     if (x_start == 0 && y_start == 0 && x_end == 319 && y_end == 239)
     {
-        assert(!trace.labels);
         ++trace.clears;
-    }
-}
-
-void lcd_draw_text_8x16(int x, int y, const char *text, uint16_t foreground, uint16_t background)
-{
-    assert(background == 0);
-    check_glyphs(&wm_font_8x16, text);
-    ++trace.labels;
-    if (!strcmp(text, "   PWM OFF   "))
-    {
-        /* Leading/trailing spaces cover the previous digits and unit. */
-        assert(x == 96 && y == 185 && foreground == 0xF800);
-        trace.fault = true;
-    }
-    else if (y == 185)
-    {
-        assert(foreground == 0xFFFF);
-        if (x == 96)
-        {
-            assert(!strcmp(text, "      1740"));
-            trace.width = true;
-        }
-        else
-        {
-            assert(x == 184 && !strcmp(text, "us"));
-            trace.unit = true;
-        }
-    }
-    else if (!strcmp(text, "PC STREAM MODE"))
-    {
-        assert(trace.clears == 1 && x == 104 && y == 112 && foreground == 0xFFFF);
-        trace.fast = true;
-    }
-    else
-    {
-        assert(foreground != 0xF800);
     }
 }
 
@@ -246,17 +155,19 @@ static void check_glyphs(const wm_bitmap_font_t *font, const char *text)
 }
 
 // -----------------------------------------------------------------------------
-// Runtime boundaries
+// Unused asynchronous bus operations
 // -----------------------------------------------------------------------------
 
-void runtime_snapshot(wm_runtime_snapshot_t *out) { *out = frame; }
-ppm_status_t ppm_status(void) { return frame.pwm; }
-uint32_t get_tick_ms(void) { return frame.now_ms; }
 void delay_ms(uint32_t ms) { (void)ms; }
 uint32_t ui_random(void) { ++trace.random_calls; return random_value; }
-
-wm_live_values_t wm_live_values(const wm_snapshot_t *snapshot)
+void spi_begin_transfer(void) { assert(false); }
+bool spi_send_row(const uint16_t *pixels, unsigned count)
 {
-    assert(snapshot->fresh);
-    return (wm_live_values_t){12000, 2500, 30000};
+    (void)pixels;
+    (void)count;
+    assert(false);
+    return false;
 }
+bool spi_row_done(void) { assert(false); return false; }
+bool spi_bus_idle(void) { assert(false); return false; }
+bool spi_transfer_failed(void) { assert(false); return false; }

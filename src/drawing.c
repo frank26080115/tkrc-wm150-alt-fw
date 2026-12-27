@@ -6,6 +6,7 @@
 
 #include "drawing.h"
 
+#include "display_text.h"
 #include "lcd.h"
 #include "wm_hardware.h"
 
@@ -15,7 +16,6 @@
 
 static void draw_text(int x, int y, const char *text, const wm_bitmap_font_t *font,
                       uint16_t foreground, uint16_t background);
-static const uint8_t *find_glyph(const wm_bitmap_font_t *font, uint8_t character, int stride);
 
 // -----------------------------------------------------------------------------
 // Images and text
@@ -276,7 +276,7 @@ static void draw_text(int x, int y, const char *text, const wm_bitmap_font_t *fo
 
     while (*text && x <= (int)WM_LCD_WIDTH - width)
     {
-        const uint8_t *glyph = find_glyph(font, (uint8_t)*text++, 1 + height * row_bytes);
+        const uint8_t *glyph = display_glyph(font, (uint8_t)*text++);
         lcd_set_write_window(x, y, x + width - 1, y + height - 1);
         for (int row = 0; row < height; ++row)
         {
@@ -289,17 +289,4 @@ static void draw_text(int x, int y, const char *text, const wm_bitmap_font_t *fo
         }
         x += width;
     }
-}
-
-static const uint8_t *find_glyph(const wm_bitmap_font_t *font, uint8_t character, int stride)
-{
-    const uint8_t *code = font->glyphs;
-    for (int i = 0; i < font->glyph_count; ++i, code += stride)
-    {
-        if (*code == character)
-        {
-            return code + 1;
-        }
-    }
-    return NULL;
 }

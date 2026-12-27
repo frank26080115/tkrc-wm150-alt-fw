@@ -21,7 +21,7 @@
 
 static usb_dev device;
 static usb_class serial_class;
-static volatile bool new_session;
+static volatile bool new_session, closed;
 static bool dtr;
 
 _Static_assert(USB_CDC_PACKET_SIZE == USB_CDC_RX_LEN, "CDC receive buffer size");
@@ -34,6 +34,7 @@ _Static_assert(sizeof(usb_cdc_desc_config_set) == USB_CDC_ACM_CONFIG_DESC_SIZE,
 
 static uint8_t configure(usb_dev *dev, uint8_t index);
 static uint8_t control_request(usb_dev *dev, usb_req *req);
+static void discard_transfers(usb_dev *dev);
 
 // -----------------------------------------------------------------------------
 // USB startup and interrupt handling
@@ -41,6 +42,7 @@ static uint8_t control_request(usb_dev *dev, usb_req *req);
 
 void usb_cdc_init(void)
 {
+    new_session = dtr = closed = false;
     /* The bootloader enumerates as HID. Force a fresh attach for CDC even
      * when the cable stays connected through the jump to the application. */
     gpio_bit_reset(GPIOA, GPIO_PIN_12);
@@ -73,7 +75,18 @@ void usb_cdc_init(void)
 
 void USBD_LP_CAN0_RX0_IRQHandler(void)
 {
+    bool was_online = device.cur_status == USBD_CONFIGURED;
     usbd_isr();
+    if (was_online != (device.cur_status == USBD_CONFIGURED))
+    {
+        /* Reset bypasses the class deinit callback. Signal a session loss
+         * now, even if the host never sets another configuration. */
+        if (device.cur_status == USBD_SUSPENDED)
+        {
+            discard_transfers(&device);
+        }
+        new_session = true;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -82,12 +95,47 @@ void USBD_LP_CAN0_RX0_IRQHandler(void)
 
 bool usb_cdc_new_session(void)
 {
-    if (!new_session)
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    if (closed && device.cur_status == USBD_CONFIGURED && cdc->packet_receive)
     {
-        return false;
+        /* A new terminal may omit DTR even if its predecessor used it. */
+        closed = false;
+        new_session = true;
     }
+    bool changed = new_session;
     new_session = false;
-    return true;
+    __set_PRIMASK(mask);
+    return changed;
+}
+
+bool usb_cdc_session_changed(void)
+{
+    return new_session;
+}
+
+bool usb_cdc_online(void)
+{
+    return device.cur_status == USBD_CONFIGURED && !closed && !new_session;
+}
+
+bool usb_cdc_tx_ready(void)
+{
+    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    return usb_cdc_online() && cdc && cdc->packet_sent;
+}
+
+void usb_cdc_discard_input(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    if (usb_cdc_online() && cdc->packet_receive)
+    {
+        cdc_acm_data_receive(&device);
+    }
+    __set_PRIMASK(mask);
 }
 
 size_t usb_cdc_read(uint8_t packet[USB_CDC_PACKET_SIZE])
@@ -97,7 +145,7 @@ size_t usb_cdc_read(uint8_t packet[USB_CDC_PACKET_SIZE])
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
-    if (device.cur_status == USBD_CONFIGURED && !new_session && cdc->packet_receive)
+    if (usb_cdc_online() && cdc->packet_receive)
     {
         length = cdc->receive_length;
         memcpy(packet, cdc->data, length);
@@ -115,7 +163,7 @@ size_t usb_cdc_write(const uint8_t *data, size_t length)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
-    if (device.cur_status == USBD_CONFIGURED && !new_session && cdc->packet_sent && length)
+    if (usb_cdc_tx_ready() && length)
     {
         sent = USB_MIN(length, USB_CDC_PACKET_SIZE);
         cdc->packet_sent = 0;
@@ -134,7 +182,7 @@ static uint8_t configure(usb_dev *dev, uint8_t index)
     uint8_t status = cdc_class.init(dev, index);
     if (status == USBD_OK)
     {
-        dtr = false;
+        dtr = closed = false;
         new_session = true;
         cdc_acm_data_receive(dev);
     }
@@ -143,7 +191,7 @@ static uint8_t configure(usb_dev *dev, uint8_t index)
 
 static uint8_t control_request(usb_dev *dev, usb_req *req)
 {
-    if (req->wIndex != CDC_COM_INTERFACE)
+    if (req->wIndex != CDC_COM_INTERFACE || dev->cur_status != USBD_CONFIGURED)
     {
         return REQ_NOTSUPP;
     }
@@ -155,11 +203,13 @@ static uint8_t control_request(usb_dev *dev, usb_req *req)
         bool open = (req->wValue & 1U) != 0;
         if (dtr && !open)
         {
-            usb_cdc_handler *cdc = dev->class_data[CDC_COM_INTERFACE];
-            if (cdc->packet_receive)
-            {
-                cdc_acm_data_receive(dev);
-            }
+            discard_transfers(dev);
+            closed = true;
+            new_session = true;
+        }
+        if (open && closed)
+        {
+            closed = false;
             new_session = true;
         }
         dtr = open;
@@ -172,4 +222,22 @@ static uint8_t control_request(usb_dev *dev, usb_req *req)
         return cdc_class.req_process(dev, req);
     }
     return REQ_NOTSUPP;
+}
+
+static void discard_transfers(usb_dev *dev)
+{
+    /* Withdraw stalled IN data from packet RAM without changing the USB
+     * data toggle. No previous reply may leak into the next session. */
+    unsigned ep = EP_ID(CDC_IN_EP);
+    USBD_EP_TX_STAT_SET(ep, EPTX_NAK);
+    if (USBD_EPxCS(ep) & EPxCS_TX_ST)
+    {
+        USBD_EP_TX_ST_CLEAR(ep);
+    }
+    usb_cdc_handler *cdc = dev->class_data[CDC_COM_INTERFACE];
+    cdc->packet_sent = 1;
+    if (cdc->packet_receive)
+    {
+        cdc_acm_data_receive(dev);
+    }
 }

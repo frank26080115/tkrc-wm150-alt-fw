@@ -474,7 +474,8 @@ static void finish_capture(void)
 
     bool valid = wm_capture_finish(&candidate);
     mask = lock();
-    valid = valid && session.capture.state == WM_CAPTURE_READY;
+    /* A USB reset or close can arrive during foreground curve validation. */
+    valid = valid && session.capture.state == WM_CAPTURE_READY && !cli_session_changed();
     if (valid)
     {
         session.working = candidate.working;

@@ -18,14 +18,29 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | --- | --- |
 | `version` | Prints the same [version string](src/version.c) as the LCD splash screen. |
 | `reboot` | Calls `NVIC_SystemReset()`. Reopen the port after the normal boot sequence. |
-| `help` | Lists the commands registered with Embedded CLI. |
+| `help` or `help <command>` | List commands or show usage. |
+| `layout` | Show the active layout, staged policy and saved policy. |
+| `layout small` or `layout large` | Preview a size immediately. |
+| `layout random` or `layout knob` | Stage a boot-time choice. Knob codes 2,048 and higher select large text. |
+| `layout_save` | Save just the staged layout policy. |
+| `calib_view` | Show working points, sources, unsaved edits and settings page health. |
+| `calib_volt_zero` or `calib_curr_zero` | Capture zero on the selected input. |
+| `calib_volt_a <mV>` or `calib_volt_b <mV>` | Capture a voltage reference in integer millivolts. |
+| `calib_curr_a <mA>` or `calib_curr_b <mA>` | Capture a current reference in integer milliamps. |
+| `calib_clear <channel> <point>` | Remove `zero`, `a` or `b` from the working `volt` or `curr` calibration. |
+| `calib_cancel` or `calib_save` | Discard or save just the calibration edits. |
+| `calib_destroy` | Erase both settings pages, including the layout. Reboot to use defaults. |
+
+Wait for completion after a capture or save. A capture uses 953 new scans
+and reports the raw range. Accepted calibration changes affect the meter
+immediately. Enter reference values as positive integers without unit suffixes.
 
 The application uses the GigaDevice CDC example ID `28E9:018A` and product
 string `GD32-CDC_ACM` for development. The device descriptor uses class
 `02` and subclass `02` for [Windows Usbser.sys](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids).
 The [HID bootloader](bootloader/README.md) has its own USB identity. The
-console accepts commands after the two-second splash. The numeric display
-is temporary. Calibration, layout and streaming commands are still pending.
+console accepts commands after the two-second splash. USB stream commands
+and delivery are scheduled for run 4.
 
 ## Build and test
 
@@ -39,8 +54,9 @@ and palette size for each image. See the [generation commands and size compariso
 for the 320 × 240 and 160 × 120 modes with four or eight colors.
 
 Run `build.bat test` or `make test` to exercise startup, ADC, servo output,
-measurement, calibration, settings recovery, fast stream production,
-splash decoding, USB enumeration and CLI commands on the host.
+measurement, calibration, settings recovery, fast stream production, LCD
+transfers, both meter layouts, splash decoding, USB enumeration and CLI
+commands on the host.
 The tests use a native C compiler, defaulting to Clang. Set `HOST_CC` to
 select another compiler.
 

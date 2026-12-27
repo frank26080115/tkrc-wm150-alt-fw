@@ -47,8 +47,11 @@ static const lcd_register_t panel_setup[] = {
 };
 
 // -----------------------------------------------------------------------------
-// Function prototypes
+// Foreground transaction state and function prototypes
 // -----------------------------------------------------------------------------
+
+static unsigned row_width, rows_left;
+static bool rect_active, rect_failed;
 
 static void lcd_write_command(uint16_t command);
 static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH]);
@@ -101,6 +104,66 @@ static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH])
 void lcd_clear(uint16_t color)
 {
     lcd_fill_rect(0, 0, WM_LCD_WIDTH - 1, WM_LCD_HEIGHT - 1, color);
+}
+
+// -----------------------------------------------------------------------------
+// Meter transfers
+// -----------------------------------------------------------------------------
+
+void lcd_begin_rect(unsigned x, unsigned y, unsigned width, unsigned height)
+{
+    if (rect_active || !width || !height || x >= WM_LCD_WIDTH || y >= WM_LCD_HEIGHT ||
+        width > WM_LCD_WIDTH - x || height > WM_LCD_HEIGHT - y)
+    {
+        rect_failed = true;
+        return;
+    }
+
+    spi_begin_transfer();
+    rect_active = true;
+    rect_failed = false;
+    row_width = width;
+    rows_left = height;
+    lcd_set_write_window(x, y, x + width - 1U, y + height - 1U);
+
+    /* One data transaction covers all rows in this window. */
+    GPIO_BOP(WM_LCD_DC_PORT) = WM_LCD_DC_PIN;
+    GPIO_BC(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
+}
+
+void lcd_send_row(const uint16_t *pixels, unsigned count)
+{
+    if (!rect_active || rect_failed || !rows_left || count != row_width ||
+        !spi_send_row(pixels, count))
+    {
+        rect_failed = true;
+        return;
+    }
+    --rows_left;
+}
+
+bool lcd_row_done(void)
+{
+    return spi_row_done();
+}
+
+bool lcd_end_rect(void)
+{
+    if (rect_active)
+    {
+        if (!spi_bus_idle())
+        {
+            return false;
+        }
+        GPIO_BOP(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
+        rect_active = false;
+    }
+    return true;
+}
+
+bool lcd_transfer_failed(void)
+{
+    return rect_failed || spi_transfer_failed();
 }
 
 // -----------------------------------------------------------------------------

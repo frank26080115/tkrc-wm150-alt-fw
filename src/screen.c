@@ -1,86 +1,324 @@
-/* Interim numeric meter using the stock text primitives. Run 3 replaces
- * this synchronous view with the two layouts and scheduled plot transfers. */
+/* Cooperative WM150 display. Coalesce missed deadlines and alternate row
+ * buffers so neither plot preparation nor a delayed SPI transfer owns DMA0
+ * channel 0 or holds a lock on the meter. */
 
 // -----------------------------------------------------------------------------
-// Includes and function prototypes
+// Includes and configuration
 // -----------------------------------------------------------------------------
 
 #include "screen.h"
 
-#include "drawing.h"
+#include "display_frame.h"
+#include "display_text.h"
 #include "lcd.h"
-#include "runtime.h"
-#include "sys_utils.h"
 
-#define WHITE  0xFFFFU
-#define RED    0xF800U
+#include <string.h>
 
-static void draw_number(int y, uint32_t value, const char *unit, uint16_t color);
+#define ANIMATION_MS 100U
+#define NUMBERS_MS   200U
+
+/* Up to six labels, two plots and a power fill strip per frame. */
+typedef struct
+{
+    display_rect_t rects[9];
+    unsigned count, index, row;
+    bool open, retry, fault_patch;
+} transfer_t;
+
+typedef struct
+{
+    uint32_t animation_ms, numbers_ms;
+    bool valid, pending, full, fast;
+    screen_stats_t stats;
+} schedule_t;
 
 // -----------------------------------------------------------------------------
-// Foreground display
+// State and function prototypes
+// -----------------------------------------------------------------------------
+
+static schedule_t schedule;
+static display_frame_t frame;
+static transfer_t tx;
+static uint16_t rows[2][DISPLAY_WIDTH];
+
+_Static_assert(sizeof rows[0] >= sizeof frame.trace[0], "One previous plot per idle row");
+
+static void check_deadline(uint32_t now);
+static void queue_frame(const wm_runtime_snapshot_t *snapshot);
+static void queue_changes(const display_fields_t *previous);
+static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height);
+static void send_next_row(void);
+static void prepare_row(const display_rect_t *rect);
+static bool cancel_meter(void);
+
+// -----------------------------------------------------------------------------
+// Public scheduling and handoff
 // -----------------------------------------------------------------------------
 
 void screen_meter(bool first)
 {
-    static uint32_t last_ms;
-    static bool fault;
-    if (!first && get_tick_ms() - last_ms < 200U && ppm_status().fault == fault)
-    {
-        return;
-    }
+    wm_runtime_snapshot_t snapshot;
+    runtime_snapshot(&snapshot);
     if (first)
     {
-        lcd_clear(0);
+        schedule = (schedule_t){.animation_ms = snapshot.now_ms, .pending = true, .full = true};
+        tx = (transfer_t){0};
+        frame.limit[WM_VOLTAGE] = frame.limit[WM_CURRENT] = 0;
     }
-    wm_runtime_snapshot_t frame;
-    runtime_snapshot(&frame);
-    last_ms = frame.now_ms;
-    fault = frame.pwm.fault;
-    if (frame.meter.fresh)
-    {
-        wm_live_values_t values = wm_live_values(&frame.meter);
-        draw_number(25, values.voltage_mv, "mV", 0xFFE0);
-        draw_number(55, values.current_ma, "mA", 0x46FF);
-        draw_number(85, values.power_mw, "mW", 0xF81F);
-    }
-    else
-    {
-        lcd_fill_rect(88, 25, 224, 100, 0);
-        lcd_draw_text_8x16(96, 55, "ADC wait", WHITE, 0);
-    }
-    draw_number(125, frame.meter.charge_ma_us / WM_MA_US_PER_MAH, "mAh", WHITE);
-    draw_number(155, frame.elapsed_ms / 1000U, "s", WHITE);
-    if (fault)
-    {
-        lcd_draw_text_8x16(96, 185, "   PWM OFF   ", RED, 0);
-    }
-    else
-    {
-        draw_number(185, frame.pwm.width_us, "us", WHITE);
-    }
-}
+    check_deadline(snapshot.now_ms);
 
-void screen_fast(void)
-{
-    lcd_clear(0);
-    lcd_draw_text_8x16(104, 112, "PC STREAM MODE", WHITE, 0);
+    if (tx.fault_patch)
+    {
+        /* Finish these ten rows even if a layout or curve changed too. */
+        send_next_row();
+        return;
+    }
+
+    /* A fault is independent of the last valid scan and text deadline.
+     * Stop after the in-flight row and repair this field before other work. */
+    if (schedule.valid && snapshot.pwm.fault && !frame.fields.fault)
+    {
+        if (!cancel_meter())
+        {
+            return;
+        }
+        frame.fields.fault = true;
+        display_pulse(frame.fields.pulse, 0, true);
+        tx.fault_patch = true;
+        queue_rect(285, 228, 35, 10);
+    }
+    else if (schedule.valid && (snapshot.large != frame.fields.large ||
+                                snapshot.meter.revision != frame.fields.revision))
+    {
+        if (!cancel_meter())
+        {
+            return;
+        }
+        schedule.full = schedule.pending = true;
+    }
+
+    if (!tx.count && schedule.pending)
+    {
+        queue_frame(&snapshot);
+    }
+    if (tx.count)
+    {
+        send_next_row();
+    }
 }
 
 bool screen_idle(void)
 {
-    return true;  /* All transfers finish before the drawing call returns. */
+    if (!schedule.fast)
+    {
+        return cancel_meter();
+    }
+    if (tx.count)
+    {
+        send_next_row();
+    }
+    return !tx.count;
 }
 
-static void draw_number(int y, uint32_t value, const char *unit, uint16_t color)
+void screen_fast(void)
 {
-    char digits[] = "          ";
-    unsigned pos = sizeof(digits) - 1;
-    do
+    /* The caller has drained all meter transfers and latched fast mode. */
+    schedule.fast = true;
+    queue_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+}
+
+screen_stats_t screen_stats(void)
+{
+    return schedule.stats;
+}
+
+// -----------------------------------------------------------------------------
+// Frame and damage tracking
+// -----------------------------------------------------------------------------
+
+static void check_deadline(uint32_t now)
+{
+    uint32_t elapsed = now - schedule.animation_ms;
+    if (elapsed >= ANIMATION_MS)
     {
-        digits[--pos] = '0' + value % 10U;
-        value /= 10U;
-    } while (value);
-    lcd_draw_text_8x16(96, y, digits, color, 0);
-    lcd_draw_text_8x16(184, y, unit, color, 0);
+        uint32_t due = elapsed / ANIMATION_MS;
+        schedule.animation_ms += due * ANIMATION_MS;
+        schedule.stats.missed += (tx.count || schedule.pending) ? due : due - 1U;
+        schedule.pending = true;
+    }
+}
+
+static void queue_frame(const wm_runtime_snapshot_t *snapshot)
+{
+    display_fields_t previous = frame.fields;
+    bool numbers = !schedule.valid || snapshot->now_ms - schedule.numbers_ms >= NUMBERS_MS;
+    /* Both DMA rows are free here. Reuse them for the previous spans so
+     * stationary plots require no bus time, even as history advances. */
+    if (!schedule.full)
+    {
+        for (unsigned ch = 0; ch < WM_CHANNEL_COUNT; ++ch)
+        {
+            memcpy(rows[ch], frame.trace[ch], sizeof frame.trace[ch]);
+        }
+    }
+    if (!display_prepare(&frame, snapshot, numbers))
+    {
+        ++schedule.stats.invalidated;
+        schedule.full = true;
+        return;  /* Retry from the current cursor on the next poll. */
+    }
+    if (numbers)
+    {
+        schedule.numbers_ms = snapshot->now_ms;
+        ++schedule.stats.number_updates;
+    }
+    if (schedule.full)
+    {
+        queue_rect(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+    }
+    else
+    {
+        queue_changes(&previous);
+    }
+    schedule.valid = true;
+    schedule.pending = schedule.full = false;
+    ++schedule.stats.frames;
+}
+
+static void queue_changes(const display_fields_t *previous)
+{
+    const display_fields_t *f = &frame.fields;
+    unsigned d = display_divider(f->large);
+    unsigned height = f->large ? 64U : 16U;
+    unsigned top = (100U - height) / 2U;
+    if (strcmp(previous->pulse, f->pulse))
+    {
+        queue_rect(285, 228, 35, 10);
+    }
+    if (strcmp(previous->voltage, f->voltage))
+    {
+        queue_rect(4, top, d - 8, height);
+    }
+    if (strcmp(previous->current, f->current))
+    {
+        queue_rect(4, top + 101, d - 8, height);
+    }
+    if (strcmp(previous->power, f->power))
+    {
+        queue_rect(40, 205, 40, 16);
+    }
+    if (strcmp(previous->capacity, f->capacity))
+    {
+        queue_rect(0, 228, 75, 10);
+    }
+    if (strcmp(previous->elapsed, f->elapsed))
+    {
+        queue_rect(132, 228, 55, 10);
+    }
+    if (previous->bar != f->bar)
+    {
+        unsigned left = previous->bar < f->bar ? previous->bar : f->bar;
+        unsigned right = previous->bar + f->bar - left;
+        queue_rect(121 + left, 202, right - left, 23);
+    }
+    unsigned plot_bytes = (319U - d) * sizeof(display_column_t);
+    if (memcmp(rows[WM_VOLTAGE], frame.trace[WM_VOLTAGE], plot_bytes))
+    {
+        queue_rect(d + 1, 0, 319 - d, 100);
+    }
+    if (memcmp(rows[WM_CURRENT], frame.trace[WM_CURRENT], plot_bytes))
+    {
+        queue_rect(d + 1, 101, 319 - d, 100);
+    }
+}
+
+static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height)
+{
+    tx.rects[tx.count++] = (display_rect_t){x, y, width, height};
+}
+
+// -----------------------------------------------------------------------------
+// One in-flight DMA row and one prepared row
+// -----------------------------------------------------------------------------
+
+static void send_next_row(void)
+{
+    const display_rect_t *rect = &tx.rects[tx.index];
+    if (!tx.open)
+    {
+        lcd_begin_rect(rect->x, rect->y, rect->width, rect->height);
+        tx.open = true;
+        tx.row = 0;
+        prepare_row(rect);
+    }
+    else if (!lcd_row_done())
+    {
+        return;
+    }
+
+    if (!lcd_transfer_failed() && tx.row < rect->height)
+    {
+        lcd_send_row(rows[tx.row & 1U] + rect->x, rect->width);
+        if (++tx.row < rect->height)
+        {
+            prepare_row(rect);
+        }
+        return;
+    }
+
+    if (!lcd_end_rect())
+    {
+        return;
+    }
+    tx.open = false;
+    if (lcd_transfer_failed())
+    {
+        ++schedule.stats.transfer_errors;
+        if (!tx.retry)
+        {
+            tx.retry = true;
+            return;  /* Reissue the failed window from row zero. */
+        }
+        /* A failed panel must not hold the fast ADC transition forever.
+         * In meter mode rebuild from live data at the next deadline. */
+        tx.retry = tx.fault_patch = false;
+        tx.index = tx.count = 0;
+        schedule.full = true;
+        return;
+    }
+    tx.retry = tx.fault_patch = false;
+    if (++tx.index == tx.count)
+    {
+        tx.index = tx.count = 0;
+    }
+}
+
+static void prepare_row(const display_rect_t *rect)
+{
+    uint16_t *pixels = rows[tx.row & 1U];
+    if (schedule.fast)
+    {
+        display_fast_row(tx.row, pixels);
+    }
+    else
+    {
+        display_meter_row(&frame, rect, tx.row, pixels);
+    }
+}
+
+static bool cancel_meter(void)
+{
+    if (tx.open && !lcd_end_rect())
+    {
+        return false;
+    }
+    if (tx.count)
+    {
+        tx.open = tx.retry = tx.fault_patch = false;
+        tx.index = tx.count = 0;
+        /* After a storage pause or priority patch, some of the old frame
+         * may be visible. The next snapshot restores the whole layout. */
+        schedule.full = schedule.pending = true;
+    }
+    return true;
 }

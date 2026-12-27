@@ -62,8 +62,8 @@ _Static_assert(WM_ADC_SCAN_LENGTH == WM_RANK_COUNT &&
                WM_UNKNOWN_SENSE_ADC_RANK == WM_RANK_UNKNOWN + 1 &&
                WM_PULSE_CONTROL_ADC_RANK == WM_RANK_KNOB + 1, "Meter scan order");
 
-/* RGB565 LCD. PB14 is configured as SPI1 MISO input. Panel wiring is unverified.
- * The stock image reserves a TX DMA channel but the display routines poll SPI1.
+/* RGB565 LCD. SPI1 transmits rows through DMA0 CH4. PB14 remains an input.
+ * Verify continuous chip select and sustained 18 MHz writes on the board.
  */
 #define WM_LCD_WIDTH                      320U
 #define WM_LCD_HEIGHT                     240U

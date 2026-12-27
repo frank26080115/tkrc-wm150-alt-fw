@@ -119,5 +119,7 @@ To regenerate the tables, place the original V1.16 update at
 `python tools/generate_lcd_assets.py` from the repository root.
 The generator verifies the input, converts both palettes to RGB565, and stores
 each font character code followed by its bitmap rows. The 7x14 font uses the
-8x16 exclamation mark cropped to fit the startup warning. The 5x10 font
-includes the additional version glyphs `v` and `.`.
+8x16 exclamation mark cropped to fit the stock startup warning. The 5x10
+table adds `v` and `.` for the version, `h` and `u` for the footer units,
+and the letters and space in `PWM OFF`. The meter scales the 8x16 glyphs
+at draw time for the large layout and the PC streaming screen.

@@ -18,6 +18,20 @@ FONTS = [
     (0x0800FB74, 16, 10, 20),
 ]
 
+# Extra glyphs for the version and meter footer. Bit 0 is the left edge.
+EXTRA_5X10 = {
+    "v": [0, 0, 0, 0, 17, 17, 17, 10, 4, 0],
+    ".": [0, 0, 0, 0, 0, 0, 0, 0, 4, 0],
+    "h": [0, 0, 2, 2, 14, 18, 18, 18, 18, 0],
+    "u": [0, 0, 0, 0, 9, 9, 9, 9, 14, 0],
+    "P": [0, 0, 7, 9, 9, 7, 1, 1, 1, 0],
+    "W": [0, 0, 17, 17, 17, 21, 21, 21, 10, 0],
+    "M": [0, 0, 17, 27, 21, 21, 17, 17, 17, 0],
+    " ": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "O": [0, 0, 6, 9, 9, 9, 9, 9, 6, 0],
+    "F": [0, 0, 15, 1, 1, 7, 1, 1, 1, 0],
+}
+
 
 def main():
     firmware = UPDATE_PATH.read_bytes()
@@ -73,10 +87,9 @@ def append_font(lines, firmware, address, count, width, height):
         for row in range(0, stride - 2, 16):
             lines.append(byte_row(record[row:min(row + 16, stride - 2)]))
     if height == 10:
-        # The stock numeric font lacks the 'v' and decimal point in "v2.0".
-        lines.extend(["    0x76, /* v */", byte_row([0, 0, 0, 0, 17, 17, 17, 10, 4, 0]),
-                      "    0x2E, /* . */", byte_row([0, 0, 0, 0, 0, 0, 0, 0, 4, 0])])
-        count += 2
+        for char, rows in EXTRA_5X10.items():
+            lines.extend([f"    0x{ord(char):02X}, /* {char} */", byte_row(rows)])
+        count += len(EXTRA_5X10)
     if height == 14:
         # The knob warning ends with '!', absent from the original 7x14 table.
         # Crop the 8x16 exclamation mark to avoid the stock out-of-bounds font read.
