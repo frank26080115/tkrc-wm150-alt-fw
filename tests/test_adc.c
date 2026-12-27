@@ -13,6 +13,7 @@ unsigned irq_mask, irq_priority, irq_enabled, irq_pending;
 uint32_t dma_flags, dma_remaining, dma_interrupts;
 unsigned dma_enabled, dma_circular;
 
+static unsigned previous_length;
 static uint32_t tick, stuck_calibration, calibration_seen;
 static uint32_t event_during_copy, event_during_callback;
 static volatile uint16_t *buffer;
@@ -143,6 +144,7 @@ static void test_calibration_timeout(void)
     assert(!adc_start(true));
     check_stopped();
     stuck_calibration = 0;
+    previous_length = 0;
     start(true);
     interrupt(DMA_FLAG_HTF, 2);
     assert(scans == 1 && !faults);
@@ -168,7 +170,8 @@ static void start(bool fast)
     assert(!scans && !faults && !irq_mask && !irq_pending && !dma_flags);
     assert(irq_enabled && irq_priority == 1 && dma_enabled && dma_circular);
     assert(dma_interrupts == (DMA_INT_HTF | DMA_INT_FTF | DMA_INT_ERR));
-    assert(calibration_seen == (ADC_CTL1_CLB | ADC_CTL1_RSTCLB));
+    assert(calibration_seen == (length == previous_length ? 0U : (ADC_CTL1_CLB | ADC_CTL1_RSTCLB)));
+    previous_length = length;
     assert(ADC_CTL0(ADC0) == ADC_CTL0_SM);
     assert(ADC_CTL1(ADC0) == (ADC_CTL1_ADCON | ADC_CTL1_CTN | ADC_CTL1_DMA |
                               ADC_CTL1_ETERC | ADC_CTL1_SWRCST | ADC0_1_2_EXTTRIG_REGULAR_NONE));

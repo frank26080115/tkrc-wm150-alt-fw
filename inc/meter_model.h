@@ -67,6 +67,7 @@ typedef struct
     uint16_t history_q4[WM_CHANNEL_COUNT][WM_HISTORY_SLOTS];
     wm_raw_stats_t raw[WM_CHANNEL_COUNT];
     uint32_t lost_windows;
+    bool filters_seeded;  /* Freshness can lapse during a settings save. */
     bool logging;
     bool invalid_window;
 } wm_model_t;

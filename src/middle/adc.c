@@ -33,6 +33,7 @@ static const uint8_t fast_channels[] = {
 
 static volatile uint16_t samples[2U * WM_ADC_SCAN_LENGTH];
 static volatile unsigned active_count;
+static unsigned configured_count;
 static volatile uint32_t expected_event;
 
 // -----------------------------------------------------------------------------
@@ -55,26 +56,38 @@ bool adc_start(bool fast)
 
     rcu_periph_clock_enable(RCU_ADC0);
     adc_stop();
-    gpio_init(GPIOA, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ,
-              WM_AUX_SENSE_PIN | WM_VOLTAGE_SENSE_PIN | WM_CURRENT_SENSE_PIN | WM_UNKNOWN_SENSE_PIN);
-    gpio_init(WM_PULSE_CONTROL_PORT, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ, WM_PULSE_CONTROL_PIN);
-    adc_deinit(WM_ADC_PERIPH);
-    adc_mode_config(ADC_MODE_FREE);
-    adc_special_function_config(WM_ADC_PERIPH, ADC_SCAN_MODE, ENABLE);
-    adc_special_function_config(WM_ADC_PERIPH, ADC_CONTINUOUS_MODE, ENABLE);
-    adc_data_alignment_config(WM_ADC_PERIPH, ADC_DATAALIGN_RIGHT);
-    adc_channel_length_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, count);
-    for (unsigned i = 0; i < count; ++i)
+    /* ADC disable stops conversion but retains the sequence and calibration.
+     * Re-arm DMA from rank one after a save without resetting ADC0. */
+    if (configured_count == count)
     {
-        adc_regular_channel_config(WM_ADC_PERIPH, i, channels[i], WM_ADC_SAMPLE_TIME);
+        adc_enable(WM_ADC_PERIPH);
+        delay_ms(1);
     }
-    adc_external_trigger_source_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL,
-                                       ADC0_1_2_EXTTRIG_REGULAR_NONE);
-    adc_external_trigger_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, ENABLE);
-    if (!adc_run_calibration())
+    else
     {
-        adc_stop();
-        return false;
+        configured_count = 0;
+        gpio_init(GPIOA, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ,
+                  WM_AUX_SENSE_PIN | WM_VOLTAGE_SENSE_PIN | WM_CURRENT_SENSE_PIN | WM_UNKNOWN_SENSE_PIN);
+        gpio_init(WM_PULSE_CONTROL_PORT, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ, WM_PULSE_CONTROL_PIN);
+        adc_deinit(WM_ADC_PERIPH);
+        adc_mode_config(ADC_MODE_FREE);
+        adc_special_function_config(WM_ADC_PERIPH, ADC_SCAN_MODE, ENABLE);
+        adc_special_function_config(WM_ADC_PERIPH, ADC_CONTINUOUS_MODE, ENABLE);
+        adc_data_alignment_config(WM_ADC_PERIPH, ADC_DATAALIGN_RIGHT);
+        adc_channel_length_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, count);
+        for (unsigned i = 0; i < count; ++i)
+        {
+            adc_regular_channel_config(WM_ADC_PERIPH, i, channels[i], WM_ADC_SAMPLE_TIME);
+        }
+        adc_external_trigger_source_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL,
+                                           ADC0_1_2_EXTTRIG_REGULAR_NONE);
+        adc_external_trigger_config(WM_ADC_PERIPH, ADC_REGULAR_CHANNEL, ENABLE);
+        if (!adc_run_calibration())
+        {
+            adc_stop();
+            return false;
+        }
+        configured_count = count;
     }
 
     setup_adc_dma(count);

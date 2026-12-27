@@ -55,6 +55,7 @@ bool wm_model_scan(wm_model_t *m, const uint16_t scan[WM_RANK_COUNT], uint32_t n
 
     wm_snapshot_t *s = &m->latest;
     filter_scan(m, scan);
+    m->filters_seeded = true;
     integrate(s, scan[WM_RANK_CURRENT]);
     if (m->logging && !m->invalid_window)
     {
@@ -199,7 +200,7 @@ static void filter_scan(wm_model_t *m, const uint16_t *scan)
     {
         uint32_t target = (uint32_t)scan[i] << 16;
         uint32_t *state = &m->latest.filtered_q16[i];
-        if (!m->latest.fresh)
+        if (!m->filters_seeded)
         {
             *state = target;
             m->residue[i] = 0;

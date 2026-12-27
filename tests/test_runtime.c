@@ -327,7 +327,12 @@ static wm_completion_t save(wm_save_action_t action)
     assert(!armed.meter.fresh && armed.pwm.width_us == prior.pwm.width_us);
     assert(armed.meter.charge_ma_us == prior.meter.charge_ma_us);
     assert(armed.elapsed_ms - prior.elapsed_ms == 26U + 37U * (writes - before));
+    /* One noisy restart sample must not relearn the low endpoint. */
+    uint16_t knob = scan[WM_RANK_KNOB];
+    scan[WM_RANK_KNOB] = 0;
     complete();
+    scan[WM_RANK_KNOB] = knob;
+    assert(snapshot().pwm.low_q4 == armed.pwm.low_q4);
     runtime_poll();
     assert(runtime_take_completion(&event) && !event.capture);
     assert(!runtime_take_completion(&event));
