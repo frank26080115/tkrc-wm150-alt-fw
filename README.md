@@ -57,8 +57,13 @@ desired position before the reset at upload completion. Once the single
 the repository root is
 
 ```powershell
-python bootloader\py_tool\fw_update.py build\wm150.bin
+.\flash.bat
 ```
+
+This runs `build.bat all` and uploads `build\wm150.bin` only if the build
+succeeds. To flash a specific existing image without rebuilding, use
+`.\flash.bat build\compact\wm150.bin`. Both paths use the Python HID updater
+and require `hidapi`.
 
 A missing or invalid application selects HID recovery without the entry
 checks or timeout. Retry a failed transfer from the beginning. There is
