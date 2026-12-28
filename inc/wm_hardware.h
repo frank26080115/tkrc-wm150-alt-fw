@@ -32,7 +32,7 @@
 #define WM_ADC_SAMPLE_TIME                ADC_SAMPLETIME_239POINT5
 #define WM_ADC_SCAN_LENGTH                5U
 
-/* TIMER2 update drives ADC0 only in terminal fast mode. APB1 timers run
+/* TIMER2 CH0 reference drives ADC0 only in terminal fast mode. APB1 timers run
  * at 72 MHz. At 12 MHz ADC clock the two conversions take 14 or 9 us,
  * including 12.5 conversion cycles per channel. */
 #define WM_FAST_TIMER                     TIMER2

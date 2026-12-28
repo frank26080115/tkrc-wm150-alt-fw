@@ -22,7 +22,7 @@ The WM150 alternative firmware samples **50,000 voltage/current pairs per second
 
 Both builds use USB full-speed CDC ACM with a 64-byte bulk endpoint limit. Each pair contains two unsigned 12-bit codes (0–4095), packed into four bytes. The queue holds 480 pairs (1,920 bytes). No averaging, low-pass filtering, calibration or decimation is applied.
 
-Each TIMER2 update starts one scan of PA4 voltage followed by PA6 current. Each conversion adds 12.5 cycles to the sampling time. The ADC waits for the next trigger after the second conversion. Shorter sampling times reduce the time for the analog inputs to settle, especially at 100 kHz.
+Each rising edge of TIMER2's internal CH0 reference starts one scan of PA4 voltage followed by PA6 current. The timer output pin stays disabled. Each conversion adds 12.5 cycles to the sampling time. The ADC waits for the next trigger after the second conversion. Shorter sampling times reduce the time for the analog inputs to settle, especially at 100 kHz.
 
 **The rate is fixed at build time.** Both images use `start_fast` and identical payloads. Read `rate_hz` from the JSON header. Normal metering and CSV keep their existing timing.
 

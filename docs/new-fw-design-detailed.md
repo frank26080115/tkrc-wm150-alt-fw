@@ -39,7 +39,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 | Processor | Cortex-M3, 72 MHz from an 8 MHz crystal. AHB/APB1/APB2 run at 72/36/72 MHz. Use fixed-point arithmetic in the acquisition interrupt. |
 | Memory | 128 KiB internal flash in 1 KiB erase pages, 20 KiB SRAM. The current application slot is 90 KiB. Section 8 gives the limits for a relocated build. |
 | Boot | The current HID v4 loader jumps to `0x08009000`. A relocated build needs the matching loader. Retain clock validation and reuse, relocated vectors, the 16-byte `WMF1` / `W150` length and CRC header at image offset `0x104`, and the stamped binary build. |
-| ADC | 12-bit ADC0, 12 MHz, DMA0 channel 0. Meter scans run continuously. In PC STREAM MODE, TIMER2 triggers one two-channel scan per update. |
+| ADC | 12-bit ADC0, 12 MHz, DMA0 channel 0. Meter scans run continuously. In PC STREAM MODE, TIMER2 triggers one two-channel scan per period. |
 | Servo | PA8, TIMER0 channel 0, 1 MHz counter, 20 ms period. The bootloader uses PA8 as an input before handoff. |
 | Display | Landscape RGB565. SPI1 at 18 MHz, 16-bit words, PB13 clock, PB15 data out, PB12 active-low chip select, PB2 command/data. PB14 is configured as input. DMA0 channel 4 is the proposed TX channel. Verify sustained writes on the board. |
 | USB | Dedicated USBD peripheral at 48 MHz, PA11 D− and PA12 D+. Application CDC ACM virtual serial port, 64-byte bulk packets. Bootloader HID is a separate interface used during boot. |
@@ -110,7 +110,7 @@ A conversion is one ADC reading. A scan, also called a DMA round, is one pass th
 | 1 | PA4 / IN4 | Main battery voltage | Raw 12-bit ADC code |
 | 2 | PA6 / IN6 | Load current | Raw 12-bit ADC code |
 
-Reserve TIMER2 for fast mode. Its 72 MHz clock and prescaler 0 give a scan rate of `72,000,000 / (CAR + 1)` Hz. Select the timer update event as TRGO and disable ADC continuous conversion so each trigger starts one regular scan. No timer interrupt or pin output is required.
+Reserve TIMER2 for fast mode. Its 72 MHz clock and prescaler 0 give a scan rate of `72,000,000 / (CAR + 1)` Hz. Select the internal CH0 compare reference (`O0CPRE`) as TRGO and disable ADC continuous conversion. PWM1 with compare at `(CAR + 1) / 2` gives one rising edge per period. Leave the CH0 pin output and timer interrupts disabled. PA6 must remain an analog input. The original update-event trigger produced no ADC conversions on the test board.
 
 | `WM_FAST_100KHZ` | Nominal pairs/s | CAR | Sampling cycles per input | PA4 to PA6 skew | Two conversions | Trigger period |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

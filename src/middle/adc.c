@@ -109,7 +109,7 @@ bool adc_start(bool fast)
     adc_dma_mode_enable(WM_ADC_PERIPH);
     if (fast)
     {
-        /* One complete PA4/PA6 sequence per update. Start only after DMA. */
+        /* One PA4/PA6 sequence per rising TRGO edge. Start only after DMA. */
         TIMER_CTL0(WM_FAST_TIMER) = TIMER_CTL0_CEN;
     }
     else
@@ -200,11 +200,14 @@ static void setup_fast_timer(void)
     timer_deinit(WM_FAST_TIMER);
     TIMER_PSC(WM_FAST_TIMER) = 0;
     TIMER_CAR(WM_FAST_TIMER) = WM_FAST_TIMER_RELOAD;
-    /* Load the divider and reset phase while ADC0 is off. The update
-     * trigger is internal, with no output pin or timer interrupt. */
+    /* On the WM150 the short update TRGO left ADC0 idle. Use the internal
+     * CH0 reference instead. PWM1 starts low and rises halfway through
+     * each period. Keep the output gate closed because PA6 is an ADC pin. */
+    TIMER_CH0CV(WM_FAST_TIMER) = (WM_FAST_TIMER_RELOAD + 1U) / 2U;
+    TIMER_CHCTL0(WM_FAST_TIMER) = TIMER_OC_MODE_PWM1;
     TIMER_SWEVG(WM_FAST_TIMER) = TIMER_SWEVG_UPG;
     TIMER_INTF(WM_FAST_TIMER) = 0;
-    TIMER_CTL1(WM_FAST_TIMER) = TIMER_TRI_OUT_SRC_UPDATE;
+    TIMER_CTL1(WM_FAST_TIMER) = TIMER_TRI_OUT_SRC_O0CPRE;
 }
 
 static void setup_adc_dma(unsigned count)
