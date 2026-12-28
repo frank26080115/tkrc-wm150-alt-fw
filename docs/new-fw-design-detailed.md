@@ -101,7 +101,7 @@ A conversion is one ADC reading. A scan, also called a DMA round, is one pass th
 | 2 | PA4 / IN4 | Main battery voltage | 10 ms |
 | 3 | PA6 / IN6 | Load current | 10 ms |
 | 4 | PA7 / IN7 | Unidentified diagnostic input | 20 ms |
-| 5 | PB0 / IN8 | Servo potentiometer | 250 ms |
+| 5 | PB0 / IN8 | Servo potentiometer | 62.5 ms |
 
 **Fast table** — PC STREAM MODE only. Both builds use the same two ranks and wire format. Select the timing constants at build time with `WM_FAST_100KHZ` in [wm_config.h](../inc/wm_config.h). The command remains `start_fast`.
 
@@ -143,7 +143,7 @@ For the normal meter, use an independent time constant for each physical input. 
 
 `filtered += alpha × (raw − filtered)`, where `alpha = 1 − exp(−scan_period / tau)`.
 
-Use the same time unit for both operands of the ratio. Seed from the first valid sample. Retain fractional ADC counts internally, for example with 16 fractional bits and a signed 64-bit intermediate for the correction. Round only at a defined output boundary. Verify small steps eventually move the filter. The proposed 10 ms and 250 ms filters reach about 95% of a step in 30 ms and 750 ms respectively. PC STREAM MODE sends both raw codes directly from the completed DMA half. It never initializes, updates or reads the filters for this stream.
+Use the same time unit for both operands of the ratio. Seed from the first valid sample. Retain fractional ADC counts internally, for example with 16 fractional bits and a signed 64-bit intermediate for the correction. Round only at a defined output boundary. Verify small steps eventually move the filter. The proposed 10 ms and 62.5 ms filters reach about 95% of a step in 30 ms and 187.5 ms respectively. PC STREAM MODE sends both raw codes directly from the completed DMA half. It never initializes, updates or reads the filters for this stream.
 
 | Consumer | Input | Update |
 | --- | --- | --- |

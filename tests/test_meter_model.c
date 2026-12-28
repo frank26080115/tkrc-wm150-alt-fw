@@ -44,7 +44,7 @@ int main(void)
 
 static void test_filter_response(void)
 {
-    const unsigned tau_ms[] = {20, 10, 10, 20, 250};
+    const unsigned tau_us[] = {20000, 10000, 10000, 20000, 62500};
     for (unsigned rank = 0; rank < WM_RANK_COUNT; ++rank)
     {
         wm_model_t m;
@@ -58,7 +58,7 @@ static void test_filter_response(void)
         }
 
         scan[rank] += 4000;
-        const unsigned steps = (3000 * tau_ms[rank] + 52) / 105;
+        const unsigned steps = (3U * tau_us[rank] + WM_FULL_SCAN_US / 2U) / WM_FULL_SCAN_US;
         for (unsigned n = 1; n <= steps; ++n)
         {
             assert(wm_model_scan(&m, scan, n * 105 / 1000));

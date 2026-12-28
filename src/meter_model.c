@@ -9,7 +9,7 @@
 
 #include <string.h>
 
-/* round((1 - exp(-105 us / tau)) * 2^24), with tau of 20, 10 and 250 ms. */
+/* round((1 - exp(-105 us / tau)) * 2^24), with tau of 20, 10 and 62.5 ms. */
 _Static_assert(WM_FULL_SCAN_US == 105, "Recompute the filter coefficients");
 #define FILTER_ONE (1U << 24)
 static const uint32_t alpha[WM_RANK_COUNT] = {
@@ -17,7 +17,7 @@ static const uint32_t alpha[WM_RANK_COUNT] = {
     [WM_RANK_VOLTAGE] = 175239,
     [WM_RANK_CURRENT] = 175239,
     [WM_RANK_UNKNOWN] = 87850,
-    [WM_RANK_KNOB]    = 7045
+    [WM_RANK_KNOB]    = 28162
 };
 
 // -----------------------------------------------------------------------------
