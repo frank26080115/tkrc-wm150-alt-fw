@@ -92,7 +92,7 @@ Send the same command after consuming the previous stream's start acknowledgemen
 
 ### Stream header
 
-Read one ASCII JSON line, at most 512 bytes including the LF. This is the final text before binary data. A default uncalibrated meter sends the following line.
+Read one ASCII JSON line, at most 512 bytes including the LF. This is the final text before binary data. The example below uses explicitly cleared calibration points. A blank device supplies the [first-board defaults](bench-measurements.md#default-calibration) instead. Always parse the actual header. The five-channel reference points can have systematic errors in fast mode.
 
 ```json
 {"format":"wm150-v1","firmware":"v2.0","rate_hz":50000,"current_delay_ns":7000,"adc_bits":12,"bytes_per_pair":4,"tags":["V_lo6","V_hi6","I_lo6","I_hi6"],"voltage_mV":{"source":"nominal","points":[[0,0],[1536,19875]]},"current_mA":{"source":"nominal","points":[[0,0],[4095,160000]]}}

@@ -260,7 +260,9 @@ static void test_lifecycle(void)
     exchange("layout\r");
     assert(strstr(reply, "active=small pending=small saved=none"));
     exchange("calib_view\r");
-    assert(strstr(reply, "curr nominal zero=-") && strstr(reply, "volt nominal zero=-"));
+    assert(strstr(reply, "volt measured zero=18.375 A=1867.8125/24182mV B=-"));
+    assert(strstr(reply, "curr measured zero=99.8125 A=117.625/1000mA B=188.5625/5000mA"));
+    wm_channel_cal_t initial_current = settings().working.channel[WM_CURRENT];
     assert(strstr(reply, "main=erased backup=erased"));
     exchange("layout large\r");
     assert(snapshot().large);
@@ -279,6 +281,7 @@ static void test_lifecycle(void)
     alternating = false;
     assert(strstr(reply, "OK curr zero ADC=100.5 value=0mA min=100 max=101"));
 
+    exchange("calib_clear curr b\r");
     scan[WM_RANK_CURRENT] = 1100;
     exchange("calib_curr_a 5000\rver");
     settle();
@@ -338,7 +341,9 @@ static void test_lifecycle(void)
     settle();
     assert(writes == 2 && strstr(reply, "OK write=ok ADC=running"));
     wm_session_t s = settings();
-    assert(!s.store.committed.channel[WM_CURRENT].a.value && wm_session_calibration_dirty(&s));
+    assert(s.store.committed.channel[WM_CURRENT].a.value == initial_current.a.value);
+    assert(s.store.committed.channel[WM_CURRENT].a.adc_q4 == initial_current.a.adc_q4);
+    assert(wm_session_calibration_dirty(&s));
     assert(s.store.committed.font_policy == WM_FONT_KNOB);
     exchange("layout small\r");
     exchange("calib_save\r");
@@ -639,7 +644,8 @@ static void test_csv_windows(void)
 
 static void test_stream_switches(void)
 {
-    preset(NULL);
+    /* Exercise the nominal formulas with an explicitly cleared record. */
+    preset(&(wm_settings_t){.font_policy = WM_FONT_SMALL});
     set_scan(1536, 819);
     boot();
     exchange("start_log 25\r\nstart_adc\nend_log\r");
@@ -762,7 +768,7 @@ static void test_fast_usb(void)
         }
         else
         {
-            preset(NULL);
+            preset(from == WM_INTERACTIVE ? NULL : &(wm_settings_t){.font_policy = WM_FONT_SMALL});
             set_scan(2000, 100);
             boot();
             if (from == WM_ADC_CSV)
@@ -783,8 +789,10 @@ static void test_fast_usb(void)
                  "\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"],"
                  "\"voltage_mV\":%s,\"current_mA\":%s}\n",
                  firmware_version, WM_FAST_100KHZ ? 100000U : 50000U, WM_FAST_100KHZ ? 4500U : 7000U,
+                 from == WM_INTERACTIVE ? "{\"source\":\"measured\",\"points\":[[18.375,0],[1867.8125,24182]]}" :
                  from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,1000]]}" :
                                       "{\"source\":\"nominal\",\"points\":[[0,0],[1536,19875]]}",
+                 from == WM_INTERACTIVE ? "{\"source\":\"measured\",\"points\":[[99.8125,0],[117.625,1000],[188.5625,5000]]}" :
                  from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,4000000000]]}" :
                                       "{\"source\":\"nominal\",\"points\":[[0,0],[4095,160000]]}");
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);

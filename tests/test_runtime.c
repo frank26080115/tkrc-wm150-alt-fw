@@ -176,7 +176,7 @@ static void test_meter_and_windows(void)
     wm_runtime_snapshot_t frame = snapshot();
     assert(frame.fresh_mask == 31 && frame.ranks == 5 && frame.pwm.width_us == 1740);
     assert(!frame.large && settings().store.boot_main == WM_PAGE_ERASED && !writes);
-    assert(wm_live_values(&frame.meter).current_ma == 32000);
+    assert(wm_live_values(&frame.meter).current_ma == 40549);
     assert(runtime_start_stream(WM_LOG_CSV));
     assert(!runtime_capture(WM_CURRENT, WM_POINT_ZERO, 0) && !runtime_save(WM_SAVE_LAYOUT));
     assert(!runtime_stop_stream(WM_ADC_CSV));
@@ -216,7 +216,7 @@ static void test_meter_and_windows(void)
 static void test_scan_time(void)
 {
     boot();
-    assert(runtime_capture(WM_CURRENT, WM_POINT_A, 12000));
+    assert(runtime_capture(WM_CURRENT, WM_POINT_B, 12000));
     advance(101);
     runtime_poll();
     wm_completion_t event;
@@ -261,8 +261,8 @@ static void test_capture(void)
 {
     boot();
     wm_completion_t event;
-    assert(runtime_capture(WM_CURRENT, WM_POINT_A, 5000));
-    assert(!runtime_capture(WM_CURRENT, WM_POINT_B, 10000));
+    assert(runtime_capture(WM_CURRENT, WM_POINT_B, 5000));
+    assert(!runtime_capture(WM_CURRENT, WM_POINT_A, 10000));
     assert(!runtime_save(WM_SAVE_LAYOUT) && !runtime_layout(WM_FONT_LARGE));
     assert(!runtime_cancel() && !runtime_start_stream(WM_FAST));
     assert(!runtime_clear(WM_CURRENT, WM_POINT_A));
@@ -284,8 +284,8 @@ static void test_capture(void)
     assert(!runtime_start_stream(WM_LOG_CSV));
     assert(runtime_take_completion(&event) && event.capture && event.ok);
     assert(!runtime_take_completion(&event) && snapshot().meter.revision == 1);
-    assert(settings().working.channel[WM_CURRENT].a.adc_q4 == 900U * 16U + 8U);
-    assert(runtime_clear(WM_CURRENT, WM_POINT_A) && snapshot().meter.revision == 2);
+    assert(settings().working.channel[WM_CURRENT].b.adc_q4 == 900U * 16U + 8U);
+    assert(runtime_clear(WM_CURRENT, WM_POINT_B) && snapshot().meter.revision == 2);
     assert(runtime_cancel() && snapshot().meter.revision == 3);
 
     assert(runtime_capture(WM_VOLTAGE, WM_POINT_ZERO, 0));
@@ -314,6 +314,7 @@ static void test_saves(void)
     assert(save(WM_SAVE_LAYOUT).ok && writes == 2 && !memcmp(pages[0], pages[1], sizeof pages[0]));
     assert(settings().store.committed.font_policy == WM_FONT_KNOB);
     assert(runtime_layout(WM_FONT_SMALL) && !snapshot().large);
+    assert(runtime_clear(WM_CURRENT, WM_POINT_B));
     assert(runtime_capture(WM_CURRENT, WM_POINT_A, 5000));
     advance(102);
     runtime_poll();

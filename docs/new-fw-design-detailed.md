@@ -16,7 +16,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 | --- | --- |
 | [**D1**](#memory-ownership) | Reserve pages 126 and 127 for settings. No stock migration or downgrade support. [Expand the application](#flash-expansion) if needed, including into former factory calibration space. |
 | [**D2**](#conversion-model) | Use integer mA for current and integer mV for voltage calibration references. |
-| [**D3**](#conversion-model) | With no calibration, map ADC code 0 to 0 A and code 4,095 to 160 A. Measurements, power, charge and logging must work on first boot. |
+| [**D3**](#conversion-model) | Start with the first-board calibration when no settings are usable. Clearing all points restores the nominal 0 to 160 A conversion. |
 | [**D4**](#5-servo-pulse-generation) | Retain the original knob direction and adjustable 10% and 90% endpoint seeds. On normal-mode ADC failure or a detected PWM generation failure, disable PWM until MCU reboot and show the servo readout in red. |
 | [**D5**](#scan-definition) | One DMA round is one complete scan. Start with five inputs. [PC STREAM MODE](#pc-stream-mode) uses only PA4 and PA6, sends tagged raw ADC codes with no low-pass filter, shows a static label, ignores the knob and repeats the last pulse width. |
 | [**D6**](#time-and-amplitude-mapping) | One X pixel represents one stored sample per trace. Visible duration follows the available width. |
@@ -48,7 +48,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 ### Startup and ownership
 
 1. Validate the inherited clock configuration or establish it on standalone reset. Start the application millisecond clock and board peripherals. Preserve the USB detach and reattach sequence so a host can switch from HID to CDC.
-2. Read both settings pages. Resolve recovery and select calibration or nominal defaults before sampling. Remove the automatic factory calibration workflow. Restrict runtime settings writes to pages 126 and 127. An erased unit must reach the meter without operator input.
+2. Read both settings pages. Resolve recovery and select calibration or compiled defaults before sampling. Remove the automatic factory calibration workflow. Restrict runtime settings writes to pages 126 and 127. An erased unit must reach the meter without operator input.
 3. Prepare the display and the stopped servo timer. Calibrate the ADC peripheral, arm circular DMA and start with the full scan table. Seed filters from the first complete scan. Establish the measurement time origin, publish the first snapshot and begin checking PA8 as specified in section 5.
 4. Capture the first full scan, including raw PB0, and seed the global random number generator. Select and render the splash. Keep acquisition, servo and USB running during the two-second presentation. Resolve the [font policy](#layout-selection-and-text) once at the end of the splash, allowing the knob voltage to settle before sampling it for the layout. **Proposed** sequencing is to accept commands after the two-second presentation.
 5. In meter mode, service the CLI, calibration requests, display and USB cooperatively. After accepting `start_fast`, transfer control to a dedicated acquisition loop that never invokes the CLI again. Both loops may sleep between interrupts when idle.
@@ -181,7 +181,7 @@ Each of voltage and current must support an optional zero and two optional refer
 
 **D2 — Units.** Use integer mV and mA in unsigned 32-bit fields for voltage and current references respectively. **ADC encoding.** Represent each persisted ADC value as unsigned Q12.4, the same format as history. A stored value of 16,000 means 1,000 ADC counts. A presence bit per zero point distinguishes measured zero from absent zero. Debug CSV reports ordinary integer ADC counts.
 
-**D3 — First boot.** With no calibration, use a straight line from (0 counts, 0 mA) to (4,095 counts, 160,000 mA). Use the nominal voltage slope below. Enable current, power, charge and measurement CSV immediately. Report nominal coefficients in `calib_view` so they cannot be mistaken for measured references. Leave optional points absent when saving this state. The assumed range establishes only the arithmetic. Accuracy and load ratings require independent verification.
+**D3 — First boot.** Load the [first-board calibration](bench-measurements.md#default-calibration) for five-channel operation. Use the shorted input and 24,182 mV for voltage, and the unloaded, 1,000 mA and 5,000 mA points at 24 V for current. The 3 A check is independent. Values above the highest references are extrapolated. Enable current, power, charge and measurement CSV immediately. Use the nominal rules below when a channel has no A or B reference.
 
 **Partial calibration.** Resolve each channel independently. Let `x` be its ADC value and `z` its recorded zero, or zero counts when no zero is present. Use ordinary counts including any fractional part. Reject a zero at the upper rail.
 
@@ -562,7 +562,7 @@ Use CRC-32/ISO-HDLC with reflected polynomial `0xEDB88320`, initial and final XO
 
 Validate magic, supported format, CRC, font policy (only 0–3 are valid), flags, presence and calibration constraints before using a page. Compare generations modulo 2³². A positive unsigned difference less than 2³¹ means newer. Treat a half-range difference as ambiguous.
 
-**Proposed version handling.** Before applying the repair table, check for a newer schema with intact magic and CRC. In that case preserve both pages, inhibit automatic repair and saves, and report the incompatibility until the operator explicitly resets settings. Run with a supported copy if available, otherwise use nominal defaults in RAM. In the table, invalid means erased or damaged.
+**Proposed version handling.** Before applying the repair table, check for a newer schema with intact magic and CRC. In that case preserve both pages, inhibit automatic repair and saves, and report the incompatibility until the operator explicitly resets settings. Run with a supported copy if available, otherwise use compiled defaults in RAM. In the table, invalid means erased or damaged.
 
 | Main | Backup | Boot action |
 | --- | --- | --- |
@@ -581,7 +581,7 @@ Validate magic, supported format, CRC, font policy (only 0–3 are valid), flags
 
 ### Blank-device behavior
 
-An erased page consists of `0xFF` bytes and fails the magic check. If neither application page is usable, use the default font policy `2` (always small), clear all reference and zero presence fields, and derive nominal voltage and the **0–160 A** current conversion from section 4. Enter normal five-channel operation and allow calibration, measurement logging and diagnostics immediately. Show the source as nominal in `calib_view`. Repeat this behavior after a successful `calib_destroy` followed by reboot.
+An erased page consists of `0xFF` bytes and fails the magic check. If neither application page is usable, use font policy `2` (always small) and the section 4 first-board references. Show both channels as measured in `calib_view`. Repeat after `calib_destroy` and reboot. A valid saved record takes precedence in full, including any points the user cleared.
 
 **Proposed persistence.** On a blank device, keep defaults in RAM until the first explicit save. The first save creates generation 1 on backup then main, even if the selected settings equal the defaults. If corrupt pages are encountered, report their status.
 
@@ -616,7 +616,7 @@ There is no access to a running test image on the board during this phase. Use i
 
 | Order | Work and likely files | Host or build evidence |
 | ---: | --- | --- |
-| 1 | Define units, nominal defaults, calibration math and settings codec in `inc/wm_types.h`, `src/measurements.c` and `src/calibration.c`. Remove the factory startup workflow. | Check erased boot, optional points, arithmetic limits and known CRC vectors. |
+| 1 | Define units, compiled defaults, calibration math and settings codec in `inc/wm_types.h`, `src/measurements.c` and `src/calibration.c`. Remove the factory startup workflow. | Check erased boot, optional points, arithmetic limits and known CRC vectors. |
 | 2 | Replace DMA polling in `src/middle/adc.c` with two tables and completion interrupts. Separate clocks, mode transitions and consumers in `src/main.c` and `src/sys_utils.c`. | Feed tagged half/full buffers of both lengths. Verify each full scan updates metering once and each fast scan produces one pair. |
 | 3 | Implement knob mapping and timer transitions in `src/middle/ppm.c` and `src/init.c`. Remove the startup guard and low-voltage alarm. Keep the tone API dormant. | Test endpoint learning, direction, deadbands, startup, ADC failure shutdown and the fixed output from fast-mode entry until reboot. |
 | 4 | Implement the stream selector, capture commands and nonblocking transfers in `src/cli.c` and `src/middle/usb_cdc.c`. Size Embedded CLI binding storage, help output and command buffers. | Test CSV replacement and stalls. Verify fast-mode entry disables parsing across USB resets. Decode synthetic fast captures independently on the PC. |
@@ -633,7 +633,7 @@ For this repository, run `build.bat all test` on Windows or `make all test` with
 
 | Host test | Expected result |
 | --- | --- |
-| Erased flash, first save and reboot | Boot with no factory data or settings. Codes 0, 819 and 4,095 yield 0, 32 and 160 A. Power, charge, calibration and CSV work. First save produces matching pages. |
+| Erased flash, first save and reboot | Boot with no factory data or settings. Check the first-board references. After explicitly clearing all current points, codes 0, 819 and 4,095 yield 0, 32 and 160 A. Power, charge, calibration and CSV work. First save produces matching pages. |
 | Constant 24 V and 12 A for 100,000 full scans at 105 µs | 10.5 s, 35 mAh and 0.84 Wh. Changing the CSV period or blocking USB leaves both totals unchanged. |
 | Independent step and impulse on each full-table rank | Only the corresponding filter responds. Measurement CSV preserves unfiltered extrema. Diagnostic CSV remains in rank order. |
 | 10 s of on-time normal operation | 400 paired history writes and 100, 200 or 400 measurement rows at 100, 50 or 25 ms. ADC CSV yields 100 rows in a separate run. Exercise tick wrap. |
@@ -654,7 +654,7 @@ For this repository, run `build.bat all test` on Windows or `make all test` with
 | Screen edges and rate limits | Verify rules at Y = 100, 201, 225 and X = 120 for power. Verify 0 and 199 fill pixels, readable over-range numbers, clipped traces, all unit glyphs, 5 Hz numbers and 10 Hz animations. |
 | Boot presentation and alarm removal | Inject all 32 combinations of the five ADC low bits. Verify the global seed and selection order. Exercise empty, single and multiple splash lists. Verify 2,000 ms after the version overlay. Verify PB11 remains inactive during startup, low voltage, calibration, normal use, faults and fast streaming. |
 | Flash capacity | For each supported layout check the linked start, vector table, stamped image, loader limits and updater limits agree. Settings pages must survive the largest permitted update. |
-| Interrupted save, either page corrupted, both invalid, unsupported version | Recover the newest valid settings, repair only the intended mirror, handle newer schemas explicitly and use nominal defaults when necessary. Interrupt after erase, during payload and after CRC on both pages. |
+| Interrupted save, either page corrupted, both invalid, unsupported version | Recover the newest valid settings, repair only the intended mirror, handle newer schemas explicitly and use compiled defaults when necessary. Interrupt after erase, during payload and after CRC on both pages. |
 | Individual calibration edits | Verify fractional ADC points survive a Q12.4 round trip. Clear B and then A with a measured zero present. Check the nominal voltage slope and the 160 A full-scale current rule. Clear zero, cancel, then repeat and save. Verify only the selected points change. |
 | Calibration lifecycle | Capture zero and references in mV or mA, preview, cancel, save, restart, destroy and restart on simulated flash. Verify layout is independent of pending calibration and all writes stay within pages 126 and 127. |
 

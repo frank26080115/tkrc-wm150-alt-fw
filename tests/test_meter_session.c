@@ -42,6 +42,14 @@ static void test_lifecycle(void)
     wm_session_t s;
     blank_boot(&s);
     assert(s.working.font_policy == WM_FONT_SMALL && !wm_session_calibration_dirty(&s));
+    /* Five-channel bench captures, including the independent 3 A check. */
+    const wm_curve_t *current = &s.curves.channel[WM_CURRENT];
+    assert(wm_convert_q4(current, 1597) == 0);
+    assert(wm_convert_q4(current, 1882) == 1000);
+    assert(wm_convert_q4(current, 2449) == 2998);
+    assert(wm_convert_q4(current, 3017) == 5000);
+    assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 294) == 0);
+    assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 29885) == 24182);
     assert(wm_session_stage_layout(&s, WM_FONT_KNOB));
     assert(capture(&s, WM_VOLTAGE, WM_POINT_ZERO, 0, 0));
     assert(s.working.channel[WM_VOLTAGE].has_zero);
@@ -62,6 +70,7 @@ static void test_lifecycle(void)
     assert(wm_capture_finish(&s));
     assert(s.capture.minimum == 100 && s.capture.maximum == 101);
     assert(s.working.channel[WM_CURRENT].zero_q4 == 1608);
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));
     assert(capture(&s, WM_CURRENT, WM_POINT_B, 10000, 1600));
     assert(wm_session_calibration_dirty(&s) && erases == 0);
@@ -103,7 +112,7 @@ static void test_lifecycle(void)
     assert(wm_session_write(&s, WM_SAVE_LAYOUT) == WM_STORE_DESTROYED);
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_DESTROYED);
     assert(wm_session_boot(&s) == WM_STORE_OK && s.working.font_policy == WM_FONT_SMALL);
-    assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], 819 * 16) == 32000 && erases == 8);
+    assert(wm_convert_q4(current, 2449) == 2998 && erases == 8);
 }
 
 static void test_clear_and_save(void)
@@ -112,6 +121,7 @@ static void test_clear_and_save(void)
     blank_boot(&s);
     assert(capture(&s, WM_VOLTAGE, WM_POINT_A, 12000, 900));
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO, 0, 100));
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));
     assert(capture(&s, WM_CURRENT, WM_POINT_B, 10000, 1600));
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_OK);
@@ -185,12 +195,15 @@ static void test_capture_rejection(void)
     assert(!capture(&s, WM_CURRENT, WM_POINT_A, UINT32_MAX, 1));
     assert(!capture(&s, WM_CURRENT, WM_POINT_A, 5000, 0));
     assert(!wm_session_calibration_dirty(&s));
+    assert(!capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100)); /* Conflicts with default B. */
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));
     assert(!capture(&s, WM_CURRENT, WM_POINT_B, 10000, 1100));
     assert(!capture(&s, WM_CURRENT, WM_POINT_B, 4999, 1600));
     assert(!capture(&s, WM_CURRENT, WM_POINT_ZERO, 0, 1101));
     assert(wm_convert_q4(&s.curves.channel[WM_CURRENT], 1100 * 16) == 5000);
-    assert(!s.working.channel[WM_CURRENT].b.value && !s.working.channel[WM_CURRENT].has_zero);
+    assert(!s.working.channel[WM_CURRENT].b.value && s.working.channel[WM_CURRENT].has_zero);
+    assert(s.working.channel[WM_CURRENT].zero_q4 == s.store.committed.channel[WM_CURRENT].zero_q4);
     assert(erases == 0);
 }
 
@@ -203,6 +216,9 @@ static void test_preview_charge(void)
     wm_session_t s;
     wm_model_t model;
     blank_boot(&s);
+    /* Start from a saved nominal curve for the exact charge arithmetic. */
+    assert(wm_store_save(&s.store, &(wm_settings_t){.font_policy = WM_FONT_SMALL}) == WM_STORE_OK);
+    assert(wm_session_boot(&s) == WM_STORE_OK);
     wm_model_init(&model, &s.curves, 0);
     const uint16_t scan[] = {0, 1536, 819, 0, 0};
     wm_log_window_t window;
@@ -236,6 +252,7 @@ static void test_interrupted_edit(void)
     wm_session_t s;
     blank_boot(&s);
     assert(wm_session_write(&s, WM_SAVE_LAYOUT) == WM_STORE_OK);
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));
     fail_write = WM_SETTINGS_BACKUP_ADDRESS;
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_DEGRADED);

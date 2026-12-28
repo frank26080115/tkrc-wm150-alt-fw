@@ -27,6 +27,24 @@ _Static_assert(WM_CURRENT == 0 && WM_VOLTAGE == 1 && WM_CHANNEL_COUNT == 2,
 /* One foreground writer. Keep the page off the interruptible call stack. */
 static uint8_t image[WM_SETTINGS_PAGE_SIZE];
 
+/* First-board, five-channel captures. See docs/bench-measurements.md.
+ * Use the unloaded current offset at the same input voltage as the load
+ * tests. ADC coordinates are absolute counts multiplied by 16. */
+static const wm_settings_t board_defaults = {
+    .channel = {
+        [WM_CURRENT] = {
+            .has_zero = true, .zero_q4 = 1597U,
+            .a = {.value = 1000U, .adc_q4 = 1882U},
+            .b = {.value = 5000U, .adc_q4 = 3017U},
+        },
+        [WM_VOLTAGE] = {
+            .has_zero = true, .zero_q4 = 294U,
+            .a = {.value = 24182U, .adc_q4 = 29885U},
+        },
+    },
+    .font_policy = WM_FONT_SMALL
+};
+
 // -----------------------------------------------------------------------------
 // Function prototypes
 // -----------------------------------------------------------------------------
@@ -169,7 +187,7 @@ static uint32_t select_pages(wm_store_t *store)
     }
     if (!store->has_record)
     {
-        store->committed = (wm_settings_t){.font_policy = WM_FONT_SMALL};
+        store->committed = board_defaults;
         store->generation = 0;
         return 0;
     }

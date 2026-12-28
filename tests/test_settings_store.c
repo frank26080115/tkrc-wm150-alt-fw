@@ -67,11 +67,15 @@ static void test_codec_and_blank_boot(void)
     wm_store_t store;
     blank();
     assert(wm_store_boot(&store) == WM_STORE_OK && !store.has_record && writes == 0);
-    assert(store.committed.font_policy == 2 && !store.committed.channel[WM_CURRENT].has_zero);
-    assert(wm_store_save(&store, &store.committed) == WM_STORE_OK);
+    assert(store.committed.font_policy == WM_FONT_SMALL);
+    assert(store.committed.channel[WM_CURRENT].has_zero && store.committed.channel[WM_VOLTAGE].has_zero);
+    /* An explicit save with all points cleared must survive the next boot. */
+    assert(wm_store_save(&store, &defaults) == WM_STORE_OK);
     assert(writes == 2 && operations[0] == BACKUP && operations[1] == MAIN);
     assert(store.has_record && store.generation == 1);
     assert(store.boot_main == WM_PAGE_ERASED && store.boot_backup == WM_PAGE_ERASED);
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.has_record && writes == 2);
+    assert(!store.committed.channel[WM_CURRENT].has_zero && !store.committed.channel[WM_VOLTAGE].has_zero);
     assert(main_page[12] == 2 && main_page[13] == 0);
     for (unsigned i = 16; i < 56; ++i)
     {

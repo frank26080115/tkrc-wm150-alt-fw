@@ -41,7 +41,8 @@ images available before starting.
 3. Boot from main flash. With a valid image and PA8 released, expect a
    versioned splash, the small meter layout and a CDC port. After the
    two-second splash, run `version` and `calib_view`. Both channels should
-   be nominal. Continue with the [first-board checks](#first-board-checks).
+   show the [first-board references](docs/bench-measurements.md#default-calibration)
+   as measured, with both pages erased. Continue with the [first-board checks](#first-board-checks).
 
 ## Later updates and recovery
 
@@ -282,11 +283,19 @@ The firmware can write two pages outside the application when it runs.
 | `0x0801F800` | Main calibration and layout record |
 | `0x0801FC00` | Backup copy |
 
-Blank pages use nominal calibration and the small layout in RAM until an
-explicit save. Boot can repair a damaged mirror from a valid one. The old
-factory page at `0x08003400` is unused.
-The nominal current range is 0–160 A and nominal voltage is 19.875 V
-at code 1,536. Check against known inputs before relying on either.
+Blank pages use the small layout and [first-board calibration](docs/bench-measurements.md#default-calibration)
+in RAM until an explicit save. The references are 0 and 24.182 V, and
+0, 1 and 5 A. Values above those points are extrapolated. Check your own
+board before relying on them. A valid saved record always wins, including
+points you cleared. Boot can repair a damaged mirror from a valid one.
+The old factory page at `0x08003400` is unused.
+
+To replace the current references, clear B first with `calib_clear curr b`
+if your new A would reach or exceed B. Clear A too if the new zero would
+reach A. Clearing both A and B restores the nominal slope for voltage
+(19.875 V per 1,536 counts) or the 160 A full-scale rule for current.
+Use `calib_save` to keep edits through a reboot.
+
 `calib_view` reports page health. A conflict or newer settings format
 blocks saves. Record both pages before choosing an explicit reset with
 `calib_destroy` and rebooting. A failed save can leave the new backup
