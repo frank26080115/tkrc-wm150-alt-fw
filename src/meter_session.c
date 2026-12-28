@@ -6,15 +6,17 @@
 
 #include "meter_session.h"
 
-/* Cover 100 ms with complete scans, independent of foreground latency. */
+/* Cover each interval with whole scans, independent of foreground latency. */
 #define CAPTURE_SCANS ((100000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
-_Static_assert(CAPTURE_SCANS <= UINT16_MAX && CAPTURE_SCANS * WM_ADC_FULL_SCALE <= UINT32_MAX,
+#define SLOW_SCANS   ((1000000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
+_Static_assert(SLOW_SCANS <= UINT16_MAX && SLOW_SCANS <= UINT32_MAX / WM_ADC_FULL_SCALE,
                "Capture counters too small");
 
 // -----------------------------------------------------------------------------
 // Function prototypes
 // -----------------------------------------------------------------------------
 
+static void accumulate(wm_capture_stats_t *stats, uint16_t code);
 static bool editable(const wm_session_t *s);
 static bool valid_point(wm_channel_t channel, wm_point_t point);
 static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
@@ -78,8 +80,21 @@ bool wm_capture_start(wm_session_t *s, wm_channel_t channel, wm_point_t point, u
     }
     s->capture = (wm_capture_t){
         .state = WM_CAPTURE_RUNNING, .channel = channel, .point = point,
-        .value = value, .minimum = UINT16_MAX
+        .value = value
     };
+    s->capture.raw[channel].minimum = UINT16_MAX;
+    return true;
+}
+
+bool wm_slow_sample_start(wm_session_t *s)
+{
+    if (s->capture.state != WM_CAPTURE_IDLE)
+    {
+        return false;
+    }
+    s->capture = (wm_capture_t){.state = WM_CAPTURE_RUNNING, .paired = true};
+    s->capture.raw[WM_VOLTAGE].minimum = UINT16_MAX;
+    s->capture.raw[WM_CURRENT].minimum = UINT16_MAX;
     return true;
 }
 
@@ -91,25 +106,44 @@ void wm_capture_sample(wm_session_t *s, const uint16_t scan[WM_RANK_COUNT])
         return;
     }
 
-    uint16_t code = scan[capture->channel == WM_CURRENT ? WM_RANK_CURRENT : WM_RANK_VOLTAGE];
-    if (code < capture->minimum)
+    if (capture->paired)
     {
-        capture->minimum = code;
+        accumulate(&capture->raw[WM_VOLTAGE], scan[WM_RANK_VOLTAGE]);
+        accumulate(&capture->raw[WM_CURRENT], scan[WM_RANK_CURRENT]);
     }
-    if (code > capture->maximum)
+    else
     {
-        capture->maximum = code;
+        uint16_t code = scan[capture->channel == WM_CURRENT ? WM_RANK_CURRENT : WM_RANK_VOLTAGE];
+        accumulate(&capture->raw[capture->channel], code);
+        if (code >= WM_ADC_FULL_SCALE)
+        {
+            capture->state = WM_CAPTURE_FAILED;
+            return;
+        }
     }
-    if (code >= WM_ADC_FULL_SCALE)
-    {
-        capture->state = WM_CAPTURE_FAILED;
-        return;
-    }
-    capture->sum += code;
-    if (++capture->count == CAPTURE_SCANS)
+    if (++capture->count == (capture->paired ? SLOW_SCANS : CAPTURE_SCANS))
     {
         capture->state = WM_CAPTURE_READY;
     }
+}
+
+static void accumulate(wm_capture_stats_t *stats, uint16_t code)
+{
+    stats->sum += code;
+    if (code < stats->minimum)
+    {
+        stats->minimum = code;
+    }
+    if (code > stats->maximum)
+    {
+        stats->maximum = code;
+    }
+}
+
+uint16_t wm_capture_mean_q4(const wm_capture_t *capture, wm_channel_t channel)
+{
+    uint64_t sum = capture->raw[channel].sum;
+    return capture->count ? (sum * 16U + capture->count / 2U) / capture->count : 0;
 }
 
 bool wm_capture_finish(wm_session_t *s)
@@ -125,10 +159,13 @@ bool wm_capture_finish(wm_session_t *s)
         return false;
     }
 
-    uint16_t adc_q4 = ((uint64_t)capture->sum * 16U + capture->count / 2U) / capture->count;
-    bool ok = set_point(s, capture->channel, capture->point, capture->value, adc_q4, true);
     capture->state = WM_CAPTURE_IDLE;
-    return ok;
+    if (capture->paired)
+    {
+        return true;
+    }
+    return set_point(s, capture->channel, capture->point, capture->value,
+                     wm_capture_mean_q4(capture, capture->channel), true);
 }
 
 void wm_capture_abort(wm_session_t *s)
@@ -139,6 +176,14 @@ void wm_capture_abort(wm_session_t *s)
 // -----------------------------------------------------------------------------
 // Working copy
 // -----------------------------------------------------------------------------
+
+bool wm_session_set_reference(wm_session_t *s, wm_channel_t channel, wm_point_t point,
+                              wm_reference_t reference)
+{
+    return editable(s) && valid_point(channel, point) && point != WM_POINT_ZERO &&
+           reference.value && reference.adc_q4 && reference.adc_q4 < WM_ADC_Q4_MAX &&
+           set_point(s, channel, point, reference.value, reference.adc_q4, true);
+}
 
 bool wm_session_clear(wm_session_t *s, wm_channel_t channel, wm_point_t point)
 {

@@ -1,0 +1,100 @@
+# WM150 USB CLI reference
+
+## Connection
+
+Open the meter's USB serial port in a terminal at **115200 baud, 8 data bits, no parity, 1 stop bit**. Disable local echo. The `>` prompt appears after startup. Press Enter to submit each command.
+
+| Command | Description |
+| --- | --- |
+| `help` | Lists all commands. |
+| `help pwm` | Displays usage for a specific command, in this case `pwm`. |
+| `version` | Displays the firmware version. |
+
+## CSV logging
+
+| Start | Stop | Output |
+| --- | --- | --- |
+| `start_log` | `end_log` | Measurements every 100 ms by default. Accepts 25, 50 or 100 ms, e.g. `start_log 25`. |
+| `start_adc` | `end_adc` | Filtered ADC readings every 100 ms. |
+
+Only one stream can run at a time. Starting another stream replaces the current one. During CSV logging, the terminal displays no prompt or command echo. Enter the matching stop command to resume interactive use.
+
+Measurement columns, in transmission order (no header)
+
+```csv
+millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh,energy_Wh,pwm_us
+```
+
+ADC columns, in transmission order (no header)
+
+```csv
+millis,PA3,PA4,PA6,PA7,PB0
+```
+
+## PC stream mode
+
+`start_fast` sends a JSON header followed by binary voltage and current samples. The [desktop receiver](docs/fast-data-streaming.md#desktop-receiver) issues this command automatically.
+
+The meter holds the last servo output and ignores the knob and all commands, including `reboot`. **A hardware reset or power cycle is required to exit.**
+
+## Display layout
+
+| Command | Description |
+| --- | --- |
+| `layout` | Shows the active, pending and saved settings. |
+| `layout small`, `layout large` | Applies the selected text size immediately. |
+| `layout random` | Selects a random text size at each boot. |
+| `layout knob` | Selects the size at boot based on knob position. The lower half selects small text, the upper half large text. |
+| `layout_save` | Saves the layout setting for subsequent boots. |
+
+## Servo output
+
+`pwm 1500` overrides the knob and sets the pulse width to 1,500 microseconds. Valid values are whole numbers from 900 to 2,100. Any negative value, e.g. `pwm -1`, restores knob control.
+
+The override survives USB disconnection and clears on reboot. **Check the knob position before restoring control.** The servo may move immediately.
+
+## Calibration
+
+Hold the input steady during each capture and wait for the prompt before issuing another command. Enter reference readings in whole millivolts or milliamps without unit suffixes.
+
+| Reference | Voltage example | Current example |
+| --- | --- | --- |
+| Zero | `calib_volt_zero` at verified 0 V | `calib_curr_zero` with the load off |
+| Lower point A | `calib_volt_a 12000` at 12 V | `calib_curr_a 1000` at 1 A |
+| Higher point B | `calib_volt_b 24000` at 24 V | `calib_curr_b 5000` at 5 A |
+
+### Record a sample and enter the reference later
+
+`slow_sample` averages voltage and current over the same second without changing calibration. Record the external instrument readings during that second and keep the corresponding `ADC` numbers. Example output
+
+```text
+OK scans=9524
+volt ADC=900.5 value=11534mV min=900 max=901
+curr ADC=117.5 value=993mA min=117 max=118
+```
+
+`value` uses the meter's current calibration. Use the **external reading first**, followed by the **ADC average** from the same channel. Discard a reading marked `clipped`.
+
+| Point | Voltage example | Current example |
+| --- | --- | --- |
+| A | `calib_volt_a_set 12000 900.5` | `calib_curr_a_set 1000 117.5` |
+| B | `calib_volt_b_set 24182 1867.8125` | `calib_curr_b_set 5000 188.5625` |
+
+The `_set` commands work with the equipment disconnected. They take no new sample. ADC counts accept up to four decimal places and round to the nearest 1/16 count.
+
+### Review and save
+
+Changes take effect immediately. If a new A would equal or exceed the existing B, clear B first.
+
+| Command | Description |
+| --- | --- |
+| `calib_view` | Shows calibration points, unsaved changes and storage status. |
+| `calib_clear curr b` | Removes one point. The first argument is `volt` or `curr`, the second is `zero`, `a` or `b`. |
+| `calib_cancel` | Discards unsaved calibration changes. |
+| `calib_save` | Saves calibration without changing the saved layout. |
+| `calib_destroy` | **Erases all saved calibration and layout settings.** Reboot to restore the built-in defaults. |
+
+## Restart and firmware updates
+
+- `reboot` restarts the meter. Reopen the serial port after startup.
+- `bootloader` restarts the meter in USB HID update mode. The [Python updater](bootloader/README.md#updating-the-application) issues this command automatically.

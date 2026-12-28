@@ -22,7 +22,7 @@
 typedef enum
 {
     VERSION, REBOOT, BOOTLOADER, SET_PWM, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
-    START_LOG, END_LOG, START_ADC, END_ADC, START_FAST
+    START_LOG, END_LOG, START_ADC, END_ADC, START_FAST, SLOW_SAMPLE, SET_REFERENCE
 } operation_t;
 
 typedef struct
@@ -46,12 +46,17 @@ static const command_t commands[] = {
     {"start_fast", "Raw pairs until MCU reset", START_FAST, 0, 0},
     {"layout", "[random|knob|small|large] Show or stage policy", LAYOUT, 0, 0},
     {"layout_save", "Save layout only", SAVE_LAYOUT, 0, 0},
+    {"slow_sample", "One-second voltage and current averages", SLOW_SAMPLE, 0, 0},
     {"calib_volt_zero", "Capture zero voltage", CAPTURE, WM_VOLTAGE, WM_POINT_ZERO},
     {"calib_volt_a", "<mV> Capture voltage A", CAPTURE, WM_VOLTAGE, WM_POINT_A},
     {"calib_volt_b", "<mV> Capture voltage B", CAPTURE, WM_VOLTAGE, WM_POINT_B},
     {"calib_curr_zero", "Capture zero current", CAPTURE, WM_CURRENT, WM_POINT_ZERO},
     {"calib_curr_a", "<mA> Capture current A", CAPTURE, WM_CURRENT, WM_POINT_A},
     {"calib_curr_b", "<mA> Capture current B", CAPTURE, WM_CURRENT, WM_POINT_B},
+    {"calib_volt_a_set", "<mV> <ADC>", SET_REFERENCE, WM_VOLTAGE, WM_POINT_A},
+    {"calib_volt_b_set", "<mV> <ADC>", SET_REFERENCE, WM_VOLTAGE, WM_POINT_B},
+    {"calib_curr_a_set", "<mA> <ADC>", SET_REFERENCE, WM_CURRENT, WM_POINT_A},
+    {"calib_curr_b_set", "<mA> <ADC>", SET_REFERENCE, WM_CURRENT, WM_POINT_B},
     {"calib_clear", "<volt|curr> <zero|a|b> Remove a point", CLEAR, 0, 0},
     {"calib_view", "Show calibration and storage health", VIEW, 0, 0},
     {"calib_cancel", "Undo calibration edits", CANCEL, 0, 0},
@@ -74,7 +79,9 @@ static const char *const health[] = {
 // -----------------------------------------------------------------------------
 
 static EmbeddedCli *console;
-static CLI_UINT storage[BYTES_TO_CLI_UINTS(1280)];
+/* Fixed CLI state and buffers, plus one binding and flag per command including help.
+ * Binding pointers are wider in the host tests than on the MCU. */
+static CLI_UINT storage[BYTES_TO_CLI_UINTS(384U + (COMMAND_COUNT + 1U) * (sizeof(CliCommandBinding) + 1U))];
 static uint8_t input[USB_CDC_PACKET_SIZE];
 static size_t input_pos, input_len;
 static char line[LINE_MAX_BYTES + 1];
@@ -92,6 +99,8 @@ static bool valid_help(const char *text);
 static void command(EmbeddedCli *cli, char *args, void *context);
 static void unknown(EmbeddedCli *cli, CliCommand *cmd);
 static void set_layout(const char *args);
+static bool two_arguments(char *args, const char **first, const char **second);
+static void set_reference(const command_t *cmd, char *args);
 static bool clear_point(char *args);
 static void show_calibration(void);
 static void fast_header(void);
@@ -99,7 +108,11 @@ static void fast_curve(const wm_session_t *s, wm_channel_t channel);
 static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal);
 static void show_storage(const wm_store_t *store);
 static void finish_request(void);
+static void show_sample(const wm_session_t *s, wm_channel_t channel);
+static void show_value(wm_channel_t channel, uint16_t adc_q4, uint32_t value);
+static void show_range(const wm_capture_stats_t *stats);
 static bool positive_decimal(const char *args, uint32_t *value);
+static bool parse_adc(const char *s, uint16_t *q4);
 static void adc_code(uint32_t q4);
 static void number(uint32_t n);
 static void text(const char *s);
@@ -436,7 +449,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         return;
     }
     if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR &&
-        cmd->op != START_LOG && cmd->op != SET_PWM)
+        cmd->op != START_LOG && cmd->op != SET_PWM && cmd->op != SET_REFERENCE)
     {
         text("ERR no arguments expected\r\n");
         return;
@@ -482,12 +495,18 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     case VIEW:
         show_calibration();
         return;
+    case SET_REFERENCE:
+        set_reference(cmd, args);
+        return;
     case CLEAR:
         text(clear_point(args) ? "OK\r\n" : "ERR cannot clear point, use volt|curr zero|a|b\r\n");
         return;
     case CANCEL:
         text(runtime_cancel() ? "OK\r\n" : "ERR cannot restore calibration\r\n");
         return;
+    case SLOW_SAMPLE:
+        pending = runtime_slow_sample();
+        break;
     case CAPTURE:
         if (cmd->point == WM_POINT_ZERO ? args != NULL : !positive_decimal(args, &value))
         {
@@ -551,7 +570,7 @@ static void set_layout(const char *args)
     text("\r\n");
 }
 
-static bool clear_point(char *args)
+static bool two_arguments(char *args, const char **first, const char **second)
 {
     if (!args || strpbrk(args, "\\\""))
     {
@@ -562,9 +581,38 @@ static bool clear_point(char *args)
     {
         return false;
     }
-    const char *name = embeddedCliGetToken(args, 1);
-    const char *point = embeddedCliGetToken(args, 2);
-    if (strcmp(name, "volt") && strcmp(name, "curr"))
+    *first = embeddedCliGetToken(args, 1);
+    *second = embeddedCliGetToken(args, 2);
+    return true;
+}
+
+static void set_reference(const command_t *cmd, char *args)
+{
+    const char *value, *adc;
+    wm_reference_t ref;
+    if (!two_arguments(args, &value, &adc) || !positive_decimal(value, &ref.value) ||
+        !parse_adc(adc, &ref.adc_q4))
+    {
+        text("ERR expected positive integer ");
+        text(units[cmd->channel]);
+        text(" and ADC counts below 4095 (up to 4 decimal places)\r\n");
+        return;
+    }
+    if (!runtime_set_reference(cmd->channel, cmd->point, ref))
+    {
+        text("ERR cannot set reference, check zero < A < B and storage\r\n");
+        return;
+    }
+    text(cmd->channel == WM_VOLTAGE ? "OK volt " : "OK curr ");
+    text(points[cmd->point]);
+    show_value(cmd->channel, ref.adc_q4, ref.value);
+    text("\r\n");
+}
+
+static bool clear_point(char *args)
+{
+    const char *name, *point;
+    if (!two_arguments(args, &name, &point) || (strcmp(name, "volt") && strcmp(name, "curr")))
     {
         return false;
     }
@@ -703,7 +751,22 @@ static void finish_request(void)
     }
     wm_session_t s;
     runtime_session(&s);
-    if (event.capture)
+    if (event.capture && s.capture.paired)
+    {
+        if (event.ok)
+        {
+            text("OK scans=");
+            number(s.capture.count);
+            text("\r\n");
+            show_sample(&s, WM_VOLTAGE);
+            show_sample(&s, WM_CURRENT);
+        }
+        else
+        {
+            text("ERR slow_sample interrupted\r\n");
+        }
+    }
+    else if (event.capture)
     {
         const wm_capture_t *cap = &s.capture;
         text(event.ok ? "OK " : "ERR capture failed ");
@@ -711,21 +774,9 @@ static void finish_request(void)
         text(points[cap->point]);
         if (event.ok)
         {
-            const wm_channel_cal_t *cal = &s.working.channel[cap->channel];
-            text(" ADC=");
-            adc_code(cap->point == WM_POINT_ZERO ? cal->zero_q4 :
-                     cap->point == WM_POINT_A ? cal->a.adc_q4 : cal->b.adc_q4);
-            text(" value=");
-            number(cap->value);
-            text(units[cap->channel]);
+            show_value(cap->channel, wm_capture_mean_q4(cap, cap->channel), cap->value);
         }
-        if (cap->minimum != UINT16_MAX)
-        {
-            text(" min=");
-            number(cap->minimum);
-            text(" max=");
-            number(cap->maximum);
-        }
+        show_range(&cap->raw[cap->channel]);
         text("\r\n");
     }
     else
@@ -744,6 +795,37 @@ static void finish_request(void)
     for (unsigned i = 0; i < used; ++i)
     {
         write_char(console, line[i]);
+    }
+}
+
+static void show_sample(const wm_session_t *s, wm_channel_t channel)
+{
+    const wm_capture_t *cap = &s->capture;
+    const wm_capture_stats_t *stats = &cap->raw[channel];
+    text(channel == WM_VOLTAGE ? "volt" : "curr");
+    show_value(channel, wm_capture_mean_q4(cap, channel),
+               wm_convert_mean(&s->curves.channel[channel], stats->sum, cap->count));
+    show_range(stats);
+    text(stats->maximum == WM_ADC_FULL_SCALE ? " clipped\r\n" : "\r\n");
+}
+
+static void show_value(wm_channel_t channel, uint16_t adc_q4, uint32_t value)
+{
+    text(" ADC=");
+    adc_code(adc_q4);
+    text(" value=");
+    number(value);
+    text(units[channel]);
+}
+
+static void show_range(const wm_capture_stats_t *stats)
+{
+    if (stats->minimum != UINT16_MAX)
+    {
+        text(" min=");
+        number(stats->minimum);
+        text(" max=");
+        number(stats->maximum);
     }
 }
 
@@ -769,6 +851,39 @@ static bool positive_decimal(const char *args, uint32_t *value)
     }
     *value = n;
     return n != 0;
+}
+
+/* Parse ordinary ADC counts, rounding once to the stored 1/16-count grid. */
+static bool parse_adc(const char *s, uint16_t *q4)
+{
+    if (*s < '0' || *s > '9')
+    {
+        return false;
+    }
+    uint32_t whole = 0, fraction = 0, scale = 1;
+    while (*s >= '0' && *s <= '9')
+    {
+        whole = whole * 10U + (*s++ - '0');
+        if (whole >= WM_ADC_FULL_SCALE)
+        {
+            return false;
+        }
+    }
+    if (*s == '.')
+    {
+        ++s;
+        while (*s >= '0' && *s <= '9' && scale < 10000U)
+        {
+            fraction = fraction * 10U + (*s++ - '0');
+            scale *= 10U;
+        }
+        if (scale == 1)
+        {
+            return false;
+        }
+    }
+    *q4 = whole * 16U + (fraction * 16U + scale / 2U) / scale;
+    return !*s && *q4 && *q4 < WM_ADC_Q4_MAX;
 }
 
 static void adc_code(uint32_t q4)

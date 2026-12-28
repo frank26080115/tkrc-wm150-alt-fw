@@ -14,6 +14,7 @@
 #include "panel.h"
 #include "ppm/hardware.h"
 #include "runtime.h"
+#include "stream.h"
 #include "sys_utils.h"
 #include "version.h"
 #include "wm_consts.h"
@@ -41,6 +42,7 @@ static void test_commands(void);
 static void test_pwm(void);
 static void test_stalls(void);
 static void test_lifecycle(void);
+static void test_deferred_calibration(void);
 static void test_interruptions(void);
 static void test_save_errors(void);
 static void test_transport_handoff(void);
@@ -89,6 +91,7 @@ int main(void)
     test_stream_switches();
     test_fast_usb();
     test_pwm();
+    test_deferred_calibration();
     puts("WM150 USB CDC, controls, live settings and streaming tests passed");
     return 0;
 }
@@ -112,13 +115,14 @@ static void test_commands(void)
         "start_log", "end_log", "start_adc", "end_adc", "start_fast",
         "calib_volt_zero", "calib_volt_a", "calib_volt_b",
         "calib_curr_zero", "calib_curr_a", "calib_curr_b",
+        "slow_sample", "calib_volt_a_set", "calib_volt_b_set", "calib_curr_a_set", "calib_curr_b_set",
         "calib_cancel", "calib_save", "calib_destroy"
     };
     for (unsigned i = 0; i < sizeof bindings / sizeof bindings[0]; ++i)
     {
         assert(strstr(reply, bindings[i]));
     }
-    assert(strstr(reply, "including layout\r\n> ") && reply_len < 1024);
+    assert(strstr(reply, "including layout\r\n> ") && reply_len <= WM_REPLY_SPACE);
     exchange("help calib_volt_a\r");
     assert(strstr(reply, "<mV>") && !strstr(reply, "calib_curr_a"));
     exchange("reboot --help\r");
@@ -134,6 +138,14 @@ static void test_commands(void)
         "calib_volt_a -200", "calib_volt_b 3.4", "calib_curr_b 400mA",
         "calib_curr_a 4294967296", "calib_curr_a 1 2", "calib_clear curr a b",
         "calib_clear wrong a", "calib_clear volt", "calib_clear volt c",
+        "slow_sample 1", "calib_volt_a_set", "calib_volt_a_set 12000",
+        "calib_curr_b_set 5000 190 1", "calib_curr_b_set 5000.1 190",
+        "calib_curr_b_set 0 190", "calib_curr_b_set 4294967296 190",
+        "calib_curr_b_set 5000 -190", "calib_curr_b_set 5000 190.",
+        "calib_curr_b_set 5000 190.12345", "calib_curr_b_set 5000 190.25x",
+        "calib_curr_b_set 5000 4095", "calib_curr_b_set 5000 4094.99",
+        "calib_curr_b_set 5000 4294967486", "calib_curr_b_set 5000 100",
+        "calib_curr_a_set 5000 150", "calib_volt_a_set 12000 18.375",
         "calib_destroy x", "calib_save x", "calib_cancel x",
         "start_log 20", "start_log 025", "start_log 50 100", "start_adc 25", "start_fast x",
         "start_fast1", "end_fast", "end_adc", "end_log"
@@ -239,7 +251,7 @@ static void test_stalls(void)
     {
         step(false);
     }
-    exchange("");
+    drain();
     const char *p = reply;
     for (unsigned i = 0; i < 4; ++i)
     {
@@ -375,6 +387,75 @@ static void test_lifecycle(void)
     assert(strstr(reply, "ERR") && writes == 8);
     boot();
     assert(!snapshot().large && !settings().store.has_record && writes == 8);
+}
+
+static void test_deferred_calibration(void)
+{
+    preset(NULL);
+    set_scan(2000, 1000);
+    boot();
+    unsigned before = writes;
+    send_line("slow_sample\r");
+    drain();
+    assert(snapshot().busy && !strcmp(reply, "slow_sample\r\n"));
+    assert(!runtime_set_reference(WM_CURRENT, WM_POINT_A, (wm_reference_t){900, 1800}));
+    assert(!runtime_start_stream(WM_LOG_CSV));
+
+    /* Change both inputs halfway through, crossing the current zero.
+     * Averaging calibrated readings or using the LPF would give different values. */
+    unsigned rows = panel_rows;
+    set_scan(900, 90);
+    for (unsigned i = 0; i < 9523; ++i)
+    {
+        if (i == 4762)
+        {
+            set_scan(901, 145);
+        }
+        step(false);
+    }
+    assert(settings().capture.state == WM_CAPTURE_RUNNING && settings().capture.count == 9523);
+    step(false);
+    assert(panel_rows > rows && snapshot().pwm.active);
+    set_scan(1500, 300);
+    exchange("");
+    assert(!strcmp(reply, "OK scans=9524\r\n"
+                          "volt ADC=900.5 value=11534mV min=900 max=901\r\n"
+                          "curr ADC=117.5 value=993mA min=90 max=145\r\n> "));
+    assert(!snapshot().busy && !snapshot().meter.revision && writes == before);
+
+    exchange("calib_volt_a_set 12000 900.5\r");
+    assert(strstr(reply, "OK volt a ADC=900.5 value=12000mV") && !snapshot().busy);
+    exchange("calib_volt_b_set 24182 1867.8125\r");
+    exchange("calib_curr_a_set 1000 117.5\r");
+    exchange("calib_curr_b_set 5000 190.1\r");
+    assert(strstr(reply, "OK curr b ADC=190.125 value=5000mA"));
+    assert(snapshot().meter.revision == 4 && writes == before);
+    exchange("calib_view\r");
+    assert(strstr(reply, "calibration=unsaved"));
+    assert(strstr(reply, "A=900.5/12000mV B=1867.8125/24182mV"));
+    assert(strstr(reply, "A=117.5/1000mA B=190.125/5000mA"));
+    exchange("calib_cancel\r");
+    assert(!settings().working.channel[WM_VOLTAGE].b.value && writes == before);
+    exchange("calib_curr_b_set 5000 190\rcalib_save\r");
+    settle();
+    boot();
+    assert(settings().working.channel[WM_CURRENT].b.adc_q4 == 190 * 16 && writes == before + 2);
+
+    set_scan(4095, 190);
+    exchange("slow_sample\r");
+    settle();
+    assert(strstr(reply, "min=4095 max=4095 clipped\r\ncurr ADC=190 value=5000mA"));
+
+    exchange("slow_sample\r");
+    open_port(false);
+    exchange("");
+    assert(!snapshot().busy && !*reply);
+    open_port(true);
+    exchange("");
+    exchange("slow_sample\r");
+    runtime_adc_fault_isr();
+    settle();
+    assert(strstr(reply, "ERR slow_sample interrupted\r\n> ") && !snapshot().meter.revision);
 }
 
 // -----------------------------------------------------------------------------
@@ -1106,7 +1187,9 @@ static void send_line(const char *text)
 static void drain(void)
 {
     reply_len = 0;
-    for (unsigned i = 0; i < 128; ++i)
+    /* Four queued help lists, each full packet followed by a ZLP. */
+    unsigned packets = (WM_REPLY_SPACE + USB_CDC_PACKET_SIZE - 1U) / USB_CDC_PACKET_SIZE;
+    for (unsigned i = 0; i < 4 * (2 * packets + 1) + 1; ++i)
     {
         runtime_poll();
         if ((USBD_EPxCS(EP_ID(CDC_IN_EP)) & EPxCS_TX_STA) != EPTX_VALID)
@@ -1145,7 +1228,6 @@ static void exchange(const char *text)
         host_out(CDC_OUT_EP, text, strlen(text), false);
     }
     reply_len = 0;
-    /* Four back-to-back help lists can use 120 IN transactions with ZLPs. */
     for (unsigned i = 0; i < 160; ++i)
     {
         step(true);
@@ -1155,7 +1237,7 @@ static void exchange(const char *text)
 
 static void settle(void)
 {
-    for (unsigned i = 0; i < 1500 && snapshot().busy; ++i)
+    for (unsigned i = 0; i < 10000 && snapshot().busy; ++i)
     {
         step(true);
     }

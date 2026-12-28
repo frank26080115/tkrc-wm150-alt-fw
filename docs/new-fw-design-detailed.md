@@ -476,13 +476,20 @@ Operate on a RAM working copy with a separate last-committed copy. Commands run 
 | `calib_curr_zero` | None | Capture PA6 at zero current. |
 | `calib_curr_a` | mA | Capture PA6 at reference A. |
 | `calib_curr_b` | mA | Capture PA6 at reference B. |
+| `slow_sample` | None | Average PA4 and PA6 over one second without changing calibration. |
+| `calib_volt_a_set`, `calib_volt_b_set` | mV, ADC counts | Set the voltage reference from a previous measurement. |
+| `calib_curr_a_set`, `calib_curr_b_set` | mA, ADC counts | Set the current reference from a previous measurement. |
 | `calib_clear` | `volt` or `curr`, followed by `zero`, `a` or `b` | Clear one point in the RAM working copy and immediately preview the resulting curve. |
 | `calib_view` | None | Show active zeros and pairs, ADC units, physical references, nominal or measured source per channel, unsaved changes and storage health. |
 | `calib_save` | None | Validate and mirror the working calibration, preserving the last committed font policy. Report success only after verification. |
 | `calib_cancel` | None | Restore the most recent committed calibration or the boot defaults when no record exists. Leave the layout preview alone. |
 | `calib_destroy` | None | Erase and verify both application settings pages. This also deletes the layout preference. Rebuild defaults on the next boot. Do not modify application or bootloader pages. |
 
-**Proposed capture procedure**
+**Deferred calibration.** `slow_sample` uses 9,524 consecutive full scans (1,000,020 µs nominal) for both channels. Freeze the raw sums and extrema at that boundary even if the console stalls. Report ADC means rounded to 1/16 count, calibrated mV and mA from the unrounded raw means, and raw minimum and maximum. Flag each channel that reaches 4,095 as clipped. Abort on a scan failure or USB session loss. The command leaves the working points and curve revision unchanged.
+
+The four `_set` commands accept the positive integer reference followed by the absolute ADC count with up to four decimal places. Round once to the nearest 1/16 count and reject codes at either rail. Apply the same ordering and curve validation as a capture. No new sample or flash write occurs.
+
+**Direct capture procedure**
 
 1. The operator establishes a stable known input and submits the command. Capture a fresh 100 ms of raw codes for the requested rank, using a nonblocking request to the acquisition task. Reject changes, saves and stream starts while capture is pending. Abort on scan failure or USB session loss.
 2. Compute `round(16 × sum / count)` in wide arithmetic. Reject missing or faulty scans, saturation at the upper rail, invalid units, overflow and inconsistent points. Code zero is allowed for a zero capture. Report the observed minimum and maximum so the operator can assess stability. Establish an acceptable noise span from bench measurements before adding an automatic rejection threshold.

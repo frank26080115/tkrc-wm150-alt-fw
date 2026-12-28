@@ -50,8 +50,10 @@ bool runtime_history(const wm_history_cursor_t *cursor, unsigned age,
 /* A true request queues one operation. Take its completion exactly once.
  * Capture statistics remain in the session until the next capture. */
 bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value);
+bool runtime_slow_sample(void);
 bool runtime_save(wm_save_action_t action);
 bool runtime_take_completion(wm_completion_t *result);
+bool runtime_set_reference(wm_channel_t channel, wm_point_t point, wm_reference_t reference);
 bool runtime_clear(wm_channel_t channel, wm_point_t point);
 bool runtime_cancel(void);
 bool runtime_layout(wm_font_policy_t policy);

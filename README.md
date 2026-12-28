@@ -110,10 +110,13 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | `layout small` or `layout large` | Preview a size immediately. |
 | `layout random` or `layout knob` | Stage a boot-time choice. Knob codes 2,048 and higher select large text. |
 | `layout_save` | Save just the staged layout policy. |
+| `slow_sample` | Report one second of paired voltage and current averages, raw ADC ranges and calibrated readings. |
 | `calib_view` | Show working points, sources, unsaved edits and settings page health. |
 | `calib_volt_zero` or `calib_curr_zero` | Capture zero on the selected input. |
 | `calib_volt_a <mV>` or `calib_volt_b <mV>` | Capture a voltage reference in integer millivolts. |
 | `calib_curr_a <mA>` or `calib_curr_b <mA>` | Capture a current reference in integer milliamps. |
+| `calib_volt_a_set <mV> <ADC>` or `calib_volt_b_set <mV> <ADC>` | Enter a recorded voltage reference and ADC average. |
+| `calib_curr_a_set <mA> <ADC>` or `calib_curr_b_set <mA> <ADC>` | Enter a recorded current reference and ADC average. |
 | `calib_clear <channel> <point>` | Remove `zero`, `a` or `b` from the working `volt` or `curr` calibration. |
 | `calib_cancel` or `calib_save` | Discard or save just the calibration edits. |
 | `calib_destroy` | Erase both settings pages, including the layout. Reboot to use defaults. |
@@ -124,9 +127,11 @@ The next pulse can jump to the current filtered position. Stop CSV before
 sending `pwm`. Both forms are blocked while `PWM OFF` is visible. Fast mode
 holds the last command until reboot, including an output that is still off.
 
-Wait for completion after a capture or save. A capture uses 953 new scans
-and reports the raw range. Accepted calibration changes affect the meter
-immediately. Enter reference values as positive integers without unit suffixes.
+Wait for completion after a capture or save. Direct calibration captures
+use 953 new scans. For [deferred calibration](cli-guide.md#record-a-sample-and-enter-the-reference-later),
+`slow_sample` averages 9,524 scans without editing any points. Enter the
+external reading in whole mV or mA followed by the corresponding ADC count.
+Accepted edits apply immediately. Use `calib_save` to keep them after reboot.
 
 The application uses the GigaDevice CDC example ID `28E9:018A` and product
 string `GD32-CDC_ACM` for development. The device descriptor uses class

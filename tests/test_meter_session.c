@@ -68,7 +68,7 @@ static void test_lifecycle(void)
     scan[WM_RANK_CURRENT] = 3000;
     wm_capture_sample(&s, scan);
     assert(wm_capture_finish(&s));
-    assert(s.capture.minimum == 100 && s.capture.maximum == 101);
+    assert(s.capture.raw[WM_CURRENT].minimum == 100 && s.capture.raw[WM_CURRENT].maximum == 101);
     assert(s.working.channel[WM_CURRENT].zero_q4 == 1608);
     assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_A, 5000, 1100));

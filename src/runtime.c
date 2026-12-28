@@ -503,6 +503,22 @@ bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value)
     return ok;
 }
 
+bool runtime_slow_sample(void)
+{
+    if (app.phase != METER || app.stream != WM_INTERACTIVE || app.job != IDLE)
+    {
+        return false;
+    }
+    uint32_t mask = lock();
+    bool ok = app.adc == RUNNING && wm_slow_sample_start(&session);
+    __set_PRIMASK(mask);
+    if (ok)
+    {
+        app.job = CAPTURE;
+    }
+    return ok;
+}
+
 static void finish_capture(void)
 {
     /* The DMA writer freezes the completed sample set. Validate a private
@@ -520,7 +536,7 @@ static void finish_capture(void)
     mask = lock();
     /* A USB reset or close can arrive during foreground curve validation. */
     valid = valid && session.capture.state == WM_CAPTURE_READY && !cli_session_changed();
-    if (valid)
+    if (valid && !candidate.capture.paired)
     {
         session.working = candidate.working;
         session.curves = candidate.curves;
@@ -584,6 +600,16 @@ bool runtime_take_completion(wm_completion_t *result)
     }
     *result = app.result;
     app.job = IDLE;
+    return true;
+}
+
+bool runtime_set_reference(wm_channel_t channel, wm_point_t point, wm_reference_t reference)
+{
+    if (!editable() || !wm_session_set_reference(&session, channel, point, reference))
+    {
+        return false;
+    }
+    publish_curves();
     return true;
 }
 

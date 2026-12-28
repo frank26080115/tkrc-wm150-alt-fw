@@ -5,7 +5,7 @@
  * transmit queue. Reset its contents only on boot or a USB session change. */
 #include "runtime.h"
 
-#define WM_REPLY_SPACE 1024U /* Largest interactive response, including help */
+#define WM_REPLY_SPACE 1344U /* Largest interactive response, including help */
 
 void stream_reset(void);
 unsigned stream_space(void);

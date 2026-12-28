@@ -30,12 +30,19 @@ typedef enum
 
 typedef struct
 {
+    uint32_t sum;
+    uint16_t minimum, maximum;
+} wm_capture_stats_t;
+
+typedef struct
+{
     wm_capture_state_t state;
+    bool paired;  /* One-second read-only capture. Otherwise edit one point. */
     wm_channel_t channel;
     wm_point_t point;
     uint32_t value; /* mA or mV, zero only for a zero point */
-    uint32_t sum;
-    uint16_t count, minimum, maximum;
+    uint16_t count;
+    wm_capture_stats_t raw[WM_CHANNEL_COUNT];
 } wm_capture_t;
 
 typedef struct
@@ -54,13 +61,17 @@ wm_store_result_t wm_session_boot(wm_session_t *session);
  * Feed each complete normal scan once. Abort on a gap or session loss. */
 bool wm_capture_start(wm_session_t *session, wm_channel_t channel, wm_point_t point,
                       uint32_t value);
+bool wm_slow_sample_start(wm_session_t *session);
 void wm_capture_sample(wm_session_t *session, const uint16_t scan[WM_RANK_COUNT]);
 void wm_capture_abort(wm_session_t *session);
+uint16_t wm_capture_mean_q4(const wm_capture_t *capture, wm_channel_t channel);
 
 /* Foreground only. Finish once READY or FAILED. The observed span remains
- * in capture until the next request. On successful finish, clear or cancel,
- * publish session.curves with wm_model_apply between scans before replying. */
+ * in capture until the next request. Publish curve edits with wm_model_apply
+ * between scans before replying. A paired capture never edits the curves. */
 bool wm_capture_finish(wm_session_t *session);
+bool wm_session_set_reference(wm_session_t *session, wm_channel_t channel, wm_point_t point,
+                              wm_reference_t reference);
 bool wm_session_clear(wm_session_t *session, wm_channel_t channel, wm_point_t point);
 bool wm_session_cancel(wm_session_t *session);
 bool wm_session_calibration_dirty(const wm_session_t *session);
