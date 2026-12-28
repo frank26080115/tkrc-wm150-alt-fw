@@ -115,7 +115,7 @@ static void test_boot(void)
                      (policy == WM_FONT_KNOB && !(bits & 1U)) ||
                      (policy == WM_FONT_RANDOM && (bits & 1U));
         assert(snapshot().large == large && snapshot().pwm.active);
-        assert(panel_pixels[0][large ? 200 : 56] == 0xFFFF);
+        assert(panel_pixels[0][large ? 200 : 56] == 0xAD55);
         assert(snapshot().elapsed_ms == 2069U && snapshot().meter.history.writes == 82);
         scan[WM_RANK_KNOB] = large ? 0 : 4095;
         advance(100);
@@ -402,7 +402,7 @@ static void test_faults(void)
     {
         runtime_poll();
     }
-    assert(panel_pixels[0][200] == 0xFFFF);
+    assert(panel_pixels[0][200] == 0xAD55);
     panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
     assert(runtime_start_stream(WM_FAST));
     runtime_poll();

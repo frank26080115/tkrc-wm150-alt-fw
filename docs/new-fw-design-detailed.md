@@ -243,7 +243,7 @@ Publish the fault independently of ADC snapshots so the display can show it even
 
 ### Pixel contract
 
-Coordinates are zero-based and inclusive. The origin is at the top left. X runs from 0 through 319, Y from 0 through 239. Common background is black. Rules and default text are white. Draw numeric voltage and its trace in yellow, numeric current and its trace in cyan `#40DFFF`, and power text and fill in magenta. RGB565 values using truncation are `0x0000`, `0xFFFF`, `0xFFE0`, `0x46FF` and `0xF81F` respectively.
+Coordinates are zero-based and inclusive. The origin is at the top left. X runs from 0 through 319, Y from 0 through 239. Common background is black. Use gray #AAAAAA (RGB565 0xAD55) for solid dividers and white for default text. Draw numeric voltage and its trace in yellow, numeric current and its trace in cyan `#40DFFF`, and power text and fill in magenta. RGB565 values using truncation are `0x0000`, `0xFFFF`, `0xFFE0`, `0x46FF` and `0xF81F` respectively.
 
 ```text
             x=0              x=D                              x=319
@@ -261,7 +261,7 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | Element | Required region | Proposed placement |
 | --- | --- | --- |
 | Two plot bands | Y = 0–99 and 101–200, each 100 px high | Voltage above current. Use the same divider X = D in both. |
-| Horizontal rules | Y = 100, 201 and 225 | White from X = 0 to 319. |
+| Horizontal rules | Y = 100, 201 and 225 | Gray from X = 0 to 319. |
 | Power text | X = 0–119, Y = 202–224 | Center Roboto 16 at X = 60 with baseline Y = 220. Always append `W`. |
 | Power divider and fill | X = 120 rule, X = 121–319 fill, Y = 203–223 | Keep rows 202 and 224 black over the fill area. Restore the unused portion to black when the bar shrinks. |
 | Bottom bar | Y = 226–239, 14 px high | UNSCII 8 at Y = 229–236. Capacity starts at X = 2, elapsed time centers at X = 160 and the pulse field ends at X = 317. Use white except on pulse faults. |
@@ -296,7 +296,7 @@ Leave four pixels of padding on each side of the small field and seven around th
 
 **Other fields.** Use tenths through `99.9W`, whole watts from `100W` through `9999W` and `OVRW` above that range. Round before choosing the format. In both layouts show whole `mAh` for the first two seconds of the meter view, then `Wh` for two seconds and repeat. Show completed hundredths of a Wh while they fit in 13 characters, then whole Wh. Keep `HH:MM:SS` since boot and the commanded pulse in microseconds (for example `1500us`) visible throughout. Clear unused pixels on shorter replacements.
 
-**D7 — Power bar.** For nonnegative power in watts, the requested width in pixels is `200 × sqrt(P / 8000)`. There are **199** drawable pixels to the right of the divider. Use `w = min(199, floor(sqrt(P_mW / 200)))`, implementable with integer square root. Draw no pixels at zero and otherwise fill X = 121 through `120 + w`. At 500, 2,000 and 8,000 W, widths are 50, 100 and 199. This reaches the physical limit at 7,920.2 W. Keep X = 120 white at every power level.
+**D7 — Power bar.** For nonnegative power in watts, the requested width in pixels is `200 × sqrt(P / 8000)`. There are **199** drawable pixels to the right of the divider. Use `w = min(199, floor(sqrt(P_mW / 200)))`, implementable with integer square root. Draw no pixels at zero and otherwise fill X = 121 through `120 + w`. At 500, 2,000 and 8,000 W, widths are 50, 100 and 199. This reaches the physical limit at 7,920.2 W. Keep X = 120 gray at every power level.
 
 ### Time and amplitude mapping
 

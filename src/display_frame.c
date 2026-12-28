@@ -12,6 +12,7 @@
 #include <string.h>
 
 #define WHITE    0xFFFFU
+#define DIVIDER  0xAD55U  /* #AAAAAA in RGB565 */
 #define YELLOW   0xFFE0U
 #define CYAN     0x46FFU
 #define MAGENTA  0xF81FU
@@ -127,7 +128,10 @@ void display_meter_row(const display_frame_t *frame, const display_rect_t *rect,
     memset(pixels + rect->x, 0, rect->width * sizeof(*pixels));
     if (y == 100 || y == 201 || y == 225)
     {
-        memset(pixels, 0xFF, DISPLAY_WIDTH * sizeof(*pixels));
+        for (unsigned x = 0; x < DISPLAY_WIDTH; ++x)
+        {
+            pixels[x] = DIVIDER;
+        }
     }
     else if (y < 201)
     {
@@ -135,7 +139,7 @@ void display_meter_row(const display_frame_t *frame, const display_rect_t *rect,
     }
     else if (y < 225)
     {
-        pixels[120] = WHITE;
+        pixels[120] = DIVIDER;
         if (rect->x < 120 && y >= POWER_TEXT_TOP && y < POWER_TEXT_TOP + POWER_TEXT_HEIGHT)
         {
             int baseline = POWER_TEXT_TOP + POWER_TEXT_HEIGHT;
@@ -289,7 +293,7 @@ static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
     unsigned row = y < 100 ? y : y - 101U;
     unsigned d = display_divider(f->large);
     uint16_t color = ch == WM_VOLTAGE ? YELLOW : CYAN;
-    pixels[d] = WHITE;
+    pixels[d] = DIVIDER;
     if (rect->x < d)
     {
         draw_reading(f, ch == WM_CURRENT, row, pixels);

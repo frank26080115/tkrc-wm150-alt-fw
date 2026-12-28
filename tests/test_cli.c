@@ -220,7 +220,7 @@ static void test_stalls(void)
     }
     assert(panel_rows > rows && snapshot().meter.history.writes >= before.meter.history.writes + 10);
     assert(snapshot().meter.charge_ma_us > before.meter.charge_ma_us);
-    assert(panel_pixels[0][200] == 0xFFFF);
+    assert(panel_pixels[0][200] == 0xAD55);
     exchange("");
     assert(strstr(reply, "including layout\r\n> layout large\r\nOK active=large"));
     assert(usb_cdc_tx_ready());

@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define WHITE    0xFFFFU
+#define DIVIDER  0xAD55U
 #define VOLTS    0xFFE0U
 #define AMPS     0x46FFU
 #define POWER    0xF81FU
@@ -578,16 +579,16 @@ static void rules(unsigned divider)
 {
     for (unsigned x = 0; x < 320; ++x)
     {
-        assert(panel_pixels[100][x] == WHITE && panel_pixels[201][x] == WHITE);
-        assert(panel_pixels[225][x] == WHITE);
+        assert(panel_pixels[100][x] == DIVIDER && panel_pixels[201][x] == DIVIDER);
+        assert(panel_pixels[225][x] == DIVIDER);
     }
     for (unsigned y = 0; y <= 200; ++y)
     {
-        assert(panel_pixels[y][divider] == WHITE);
+        assert(panel_pixels[y][divider] == DIVIDER);
     }
     for (unsigned y = 202; y <= 224; ++y)
     {
-        assert(panel_pixels[y][120] == WHITE);
+        assert(panel_pixels[y][120] == DIVIDER);
     }
 }
 
@@ -595,7 +596,7 @@ static void bar(unsigned width)
 {
     for (unsigned y = 202; y <= 224; ++y)
     {
-        assert(panel_pixels[y][120] == WHITE);
+        assert(panel_pixels[y][120] == DIVIDER);
         for (unsigned i = 1; i <= 199; ++i)
         {
             bool filled = y >= 203 && y <= 223 && i <= width;
