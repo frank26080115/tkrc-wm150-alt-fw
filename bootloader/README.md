@@ -12,6 +12,11 @@ release checks are offline. The update procedure below programs hardware.
 
 ## Change log
 
+### 2026-12-27 · Automatic entry from the Python updater
+
+- Detect the running application or accept `--port COM21`, verify the CLI
+  command and request HID entry. Use `--hid-only` for manual recovery.
+
 ### 2026-12-27 · CLI entry
 
 - Added a one-shot SRAM request for the application command `bootloader`.
@@ -140,18 +145,36 @@ commit and a low PB11 at application handoff after an enumeration timeout.
 ## Updating the application
 
 From the **repository root**, build the application and install the updater
-dependency once per Python environment.
+dependencies once per Python environment.
 
 ```powershell
 .\build.bat
-python -m pip install hidapi
+python -m pip install hidapi pyserial
 ```
 
-Enter the loader as described below and release PA8. Then run the updater
-with the single application BIN.
+Disconnect the load and battery, release PA8 and close any serial terminal.
+With the meter connected by USB, run the updater with the application BIN.
 
 ```powershell
 python bootloader\py_tool\fw_update.py build\wm150.bin
+```
+
+After validating the BIN, the updater looks for a single application CDC
+port (`28E9:018A`). It checks `help bootloader`, sends `bootloader` and waits
+up to 10 seconds for HID. Stop CSV first. PC STREAM MODE requires a reset.
+Select a port explicitly if more than one matches.
+
+```powershell
+python bootloader\py_tool\fw_update.py build\wm150.bin --port COM21
+```
+
+If the meter is already in HID mode, omit the port. If both a loader and
+an application are present, automatic selection stops because the loader
+has no serial number. For [manual entry](#entering-the-loader) or recovery
+without pyserial, skip CDC entirely with the following command.
+
+```powershell
+python bootloader\py_tool\fw_update.py build\wm150.bin --hid-only
 ```
 
 The tool looks for one `WM150 HID Bootloader v4` with USB ID `1209:BEBA`

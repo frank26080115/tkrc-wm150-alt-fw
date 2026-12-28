@@ -11,6 +11,7 @@ import zlib
 
 
 VID, PID = 0x1209, 0xBEBA
+CDC_ID = (0x28E9, 0x018A)
 PRODUCT = "WM150 HID Bootloader v4"
 VERSION = 4
 APP_BASE, APP_END = 0x08009000, 0x0801F800
@@ -77,7 +78,47 @@ def load_image(path):
     return image
 
 
-def open_bootloader():
+def find_console(ports):
+    matches = [p.device for p in ports if (p.vid, p.pid) == CDC_ID]
+    if len(matches) > 1:
+        raise RuntimeError("Multiple WM150 CDC candidates. Select --port from " + ", ".join(matches))
+    return matches[0] if matches else None
+
+
+def check_console(port):
+    # The GD32 example VID/PID is shared. Check for our command before reset.
+    # Windows can discard the opening prompt, and the splash lasts two seconds.
+    for _ in range(3):
+        port.write(b"help bootloader\r")
+        reply = port.read_until(b"> ", 256)
+        if reply == b"> ":
+            reply = port.read_until(b"> ", 256)
+        if b" * bootloader\r\n" in reply and b"USB HID loader" in reply:
+            return
+        if reply:
+            break
+    raise RuntimeError(
+        f"No WM150 bootloader command on {port.port}. Check the port, stop CSV or "
+        "reset PC STREAM MODE. For older firmware use manual entry with --hid-only"
+    )
+
+
+def request_bootloader(name):
+    import serial
+
+    print(f"Checking WM150 console on {name}...", flush=True)
+    with serial.Serial(name, 115200, timeout=1, write_timeout=1) as port:
+        check_console(port)
+        print(f"Sending bootloader on {name}...", flush=True)
+        # Reset disconnects CDC without a reply. HID enumeration confirms entry.
+        command = b"bootloader\r"
+        if port.write(command) != len(command):
+            raise OSError(f"Incomplete bootloader command on {name}")
+        # Closing CDC drops DTR and can discard a command still in the RX queue.
+        time.sleep(0.1)
+
+
+def open_bootloader(port=None, hid_only=False):
     try:
         import hid
     except ImportError as exc:
@@ -85,9 +126,20 @@ def open_bootloader():
     if not hasattr(hid, "device") or not hasattr(hid, "enumerate"):
         raise RuntimeError("Expected the 'hidapi' Python package providing hid.device()")
 
+    # Keep direct HID recovery available without pyserial.
+    if not hid_only:
+        try:
+            from serial.tools import list_ports
+        except ImportError as exc:
+            hint = "Install CLI support with 'python -m pip install pyserial'"
+            if port:
+                raise RuntimeError(hint) from exc
+            print(f"{hint}. Waiting for manual HID entry.", file=sys.stderr)
+            hid_only = True
+
     # The upstream STM32 bootloader shares this VID/PID but writes a different area.
     deadline = time.monotonic() + DISCOVERY_SECONDS
-    print(f"Waiting up to {DISCOVERY_SECONDS} seconds for {PRODUCT} (1209:BEBA)...", flush=True)
+    print("Looking for WM150...", flush=True)
     while True:
         matches = [
             info for info in hid.enumerate(VID, PID)
@@ -95,6 +147,17 @@ def open_bootloader():
         ]
         if len(matches) > 1:
             raise RuntimeError("Multiple WM150 bootloaders found. Connect only the target unit")
+        if not hid_only:
+            name = port or find_console(list_ports.comports())
+            if name:
+                # HID v4 has no serial number to correlate with the requested CDC port.
+                if matches:
+                    raise RuntimeError("WM150 HID already present alongside a CDC target. "
+                                       "Disconnect other units or use --hid-only for the active loader")
+                request_bootloader(name)
+                hid_only = True
+                deadline = time.monotonic() + DISCOVERY_SECONDS
+                print(f"Waiting up to {DISCOVERY_SECONDS} seconds for {PRODUCT}...", flush=True)
         if matches:
             device = hid.device()
             device.open_path(matches[0]["path"])
@@ -170,14 +233,17 @@ def upload(device, image):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="Requires hidapi. Enter bootloader mode, then release PA8 before the device resets.",
+        epilog="Requires hidapi and, for automatic CLI entry, pyserial.",
     )
     parser.add_argument("firmware", type=Path, help="Stamped WM150 application linked at 0x08009000")
+    entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("-p", "--port", help="WM150 CLI port, e.g. COM21 (default: detect 28E9:018A)")
+    entry.add_argument("--hid-only", action="store_true", help="Skip the CLI and wait for manual HID entry")
     args = parser.parse_args()
     try:
         image = load_image(args.firmware)
         print(f"{args.firmware} ({len(image):,} bytes)")
-        with closing(open_bootloader()) as device:
+        with closing(open_bootloader(args.port, args.hid_only)) as device:
             upload(device, image)
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

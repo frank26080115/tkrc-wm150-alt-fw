@@ -47,12 +47,19 @@ images available before starting.
 ## Later updates and recovery
 
 Use the matching [90 KiB HID v4 loader and Python updater](bootloader/README.md#updating-the-application).
-Install `hidapi` in the updater's Python environment. HID writes only the
-stamped application. It preserves both settings pages. Replacing a loader,
+Run `python -m pip install hidapi pyserial` in the updater's Python environment.
+HID writes only the stamped application. It preserves both settings pages.
+Replacing a loader,
 including an earlier 57 KiB variant, is a separate SWD operation.
 
-Disconnect the load and battery before updating. Choose either way to
-[enter the loader](bootloader/README.md#entering-the-loader).
+Disconnect the load and battery before updating. Close serial terminals
+and leave PA8 released. With the interactive application running,
+`.\flash.bat` automatically finds the CDC port and requests HID entry.
+To select a port for an existing build, run
+`python bootloader\py_tool\fw_update.py build\wm150.bin --port COM21`.
+Stop CSV first. Reset the meter to exit PC STREAM MODE.
+
+You can also [enter the loader](bootloader/README.md#entering-the-loader) yourself.
 
 - **USB console** — At the interactive prompt, send `bootloader` and press
   Enter. The COM port disappears as the meter resets into USB HID. Leave
@@ -66,8 +73,8 @@ meter to start with PA8 held high. With an older loader, `bootloader` acts
 like a normal reboot. `flash.bat` updates only the application.
 
 The host has 10 seconds to configure HID before the meter resumes. Once
-configured, the loader waits for an upload indefinitely. With one
-`1209:BEBA` v4 loader present, run this from the repository root.
+configured, the loader waits for an upload indefinitely. With one meter
+connected in either interactive or HID mode, run this from the repository root.
 
 ```powershell
 .\flash.bat
@@ -76,7 +83,7 @@ configured, the loader waits for an upload indefinitely. With one
 This runs `build.bat all` and uploads `build\wm150.bin` only if the build
 succeeds. To flash a specific existing image without rebuilding, use
 `.\flash.bat build\compact\wm150.bin`. Both paths use the Python HID updater
-and require `hidapi`.
+and require `hidapi`. Automatic console entry also requires `pyserial`.
 
 A missing or invalid application selects HID recovery without the entry
 checks or timeout. Retry a failed transfer from the beginning. There is

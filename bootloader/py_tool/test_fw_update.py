@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 import zlib
 
 if __package__:
@@ -51,6 +51,72 @@ class ImageTests(unittest.TestCase):
                 open_device.assert_not_called()
 
 
+class EntryTests(unittest.TestCase):
+    def setUp(self):
+        self.hid = Mock()
+        self.loader = dict(product_string=fw.PRODUCT, release_number=0x0400, path=b"loader")
+        self.hid.enumerate.side_effect = [[], [self.loader]]
+        self.serial = MagicMock()
+        self.port = self.serial.Serial.return_value.__enter__.return_value
+        self.port.read_until.side_effect = [
+            b"> ", b"help bootloader\r\n * bootloader\r\n\tRestart in USB HID loader\r\n> "
+        ]
+        self.port.write.side_effect = len
+        self.ports = self.serial.tools.list_ports.comports
+        self.ports.return_value = [Mock(device="COM11", vid=0x1D50, pid=0x6018),
+                                   Mock(device="COM21", vid=0x28E9, pid=0x018A)]
+        for p in (patch.dict(sys.modules, {"hid": self.hid, "serial": self.serial,
+                                           "serial.tools": self.serial.tools}),
+                  patch.object(fw.time, "sleep"), patch.object(sys, "stdout", io.StringIO())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_auto_entry(self):
+        fw.open_bootloader()
+        self.serial.Serial.assert_called_once_with("COM21", 115200, timeout=1, write_timeout=1)
+        self.assertEqual(self.port.write.call_args_list, [call(b"help bootloader\r"), call(b"bootloader\r")])
+        self.serial.Serial.return_value.__exit__.assert_called_once()
+        self.ports.assert_called_once()
+        self.hid.device.return_value.open_path.assert_called_once_with(b"loader")
+
+    def test_explicit_port_without_opening_prompt(self):
+        self.port.read_until.side_effect = [b" * bootloader\r\n\tRestart in USB HID loader\r\n> "]
+        fw.open_bootloader("COM7")
+        self.ports.assert_not_called()
+        self.assertEqual(self.serial.Serial.call_args.args[0], "COM7")
+        self.port.write.assert_called_with(b"bootloader\r")
+
+    def test_ambiguous_ports(self):
+        self.ports.return_value.append(Mock(device="COM7", vid=0x28E9, pid=0x018A))
+        with self.assertRaisesRegex(RuntimeError, "--port"):
+            fw.open_bootloader()
+        self.serial.Serial.assert_not_called()
+
+    def test_wrong_console_never_resets(self):
+        self.port.read_until.side_effect = [b"Unknown command\r\n> "]
+        with self.assertRaisesRegex(RuntimeError, "No WM150"):
+            fw.open_bootloader()
+        self.port.write.assert_called_once_with(b"help bootloader\r")
+        self.hid.device.assert_not_called()
+
+    def test_existing_loader_and_console(self):
+        self.hid.enumerate.side_effect = [[self.loader]] * 3
+        for port in (None, "COM21"):
+            with self.assertRaisesRegex(RuntimeError, "HID already present"):
+                fw.open_bootloader(port)
+        self.hid.device.assert_not_called()
+        fw.open_bootloader(hid_only=True)
+        self.serial.Serial.assert_not_called()
+        self.hid.device.assert_called_once()
+
+    def test_already_in_recovery(self):
+        self.ports.return_value = []
+        self.hid.enumerate.side_effect = [[self.loader]]
+        fw.open_bootloader()
+        self.serial.Serial.assert_not_called()
+        self.hid.device.assert_called_once()
+
+
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
         self.device = Mock()
@@ -69,12 +135,12 @@ class ProtocolTests(unittest.TestCase):
         other = dict(match, product_string="STM32", path=b"other")
         with patch.dict(sys.modules, hid=hid):
             hid.enumerate.return_value = [old, other, match]
-            fw.open_bootloader()
+            fw.open_bootloader(hid_only=True)
             hid.enumerate.assert_called_once_with(0x1209, 0xBEBA)
             hid.device.return_value.open_path.assert_called_once_with(b"v4")
             hid.enumerate.return_value = [match, match]
             with self.assertRaises(RuntimeError):
-                fw.open_bootloader()
+                fw.open_bootloader(hid_only=True)
             self.assertEqual(hid.device.call_count, 1)
 
     def test_exact_reports_across_page_boundary(self):
