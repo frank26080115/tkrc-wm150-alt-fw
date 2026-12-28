@@ -9,6 +9,7 @@
 #define WM_HISTORY_PERIOD_MS    25U
 #define WM_HISTORY_GAP         UINT16_MAX
 #define WM_MA_US_PER_MAH       UINT64_C(3600000000)
+#define WM_UW_US_PER_WH        UINT64_C(3600000000000000)
 
 typedef struct
 {
@@ -21,6 +22,8 @@ typedef struct
 typedef struct
 {
     uint64_t charge_ma_us;
+    uint64_t energy_remainder_uw_us;  /* Fraction of the next whole Wh. */
+    uint32_t energy_wh;
     uint32_t sequence;
     uint32_t sample_ms;
     uint32_t revision;
@@ -48,6 +51,8 @@ typedef struct
 typedef struct
 {
     uint64_t charge_ma_us;
+    uint64_t energy_remainder_uw_us;
+    uint32_t energy_wh;
     uint32_t millis;
     uint16_t pwm_us;  /* Command at window close, zero when disabled. */
     uint32_t revision;

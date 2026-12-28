@@ -11,6 +11,10 @@ ADC failure or a failed PWM start drives PA8 low until reboot and shows
 `PWM OFF` in red. **Keep the driven load disconnected for installation
 and first waveform checks.** The meter is silent, including at low voltage.
 
+The bottom left alternates every two seconds between charge in mAh and
+energy in Wh, starting with mAh. Both totals accumulate from the first
+complete scan, including during the splash, and reset on reboot.
+
 ## First installation
 
 First installation assumes a complete chip erase to restore SWD access.
@@ -135,7 +139,8 @@ the open window. Each CSV start waits a full interval for its first row.
 | `end_log` or `end_adc` | Stop the corresponding CSV and return `OK` and the prompt |
 | `start_fast` | Hold the last PWM command and send raw pairs until MCU reset |
 
-Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh,pwm_us`.
+Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh,energy_Wh,pwm_us`.
+Charge and energy are cumulative totals rounded to three decimal places.
 The final field is the commanded servo pulse width in microseconds at the end of the window, or 0 when PWM is disabled.
 The meter averages raw codes before calibration and integrates current
 separately on every scan. ADC rows contain `millis,PA3,PA4,PA6,PA7,PB0`.

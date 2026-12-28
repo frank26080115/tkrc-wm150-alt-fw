@@ -16,6 +16,7 @@ static const wm_settings_t measured = {
 
 static void test_filter_response(void);
 static void test_charge_and_cadence(void);
+static void test_energy(void);
 static void test_log_boundary(void);
 static void test_history(void);
 static void test_slow_reader(void);
@@ -31,6 +32,7 @@ int main(void)
 {
     test_filter_response();
     test_charge_and_cadence();
+    test_energy();
     test_log_boundary();
     test_history();
     test_slow_reader();
@@ -124,12 +126,54 @@ static void test_charge_and_cadence(void)
         }
         assert(m.latest.sequence == 100000 && m.latest.sample_ms - start == 10500);
         assert(m.latest.charge_ma_us == 35 * WM_MA_US_PER_MAH);
+        assert(m.latest.energy_wh == 0);
+        assert(m.latest.energy_remainder_uw_us == 84 * (WM_UW_US_PER_WH / 100));
         assert(m.latest.history.writes == 420 && m.latest.history.count == 328);
         assert(m.latest.history.next == 92 && m.latest.history.peak[WM_CURRENT] == 12000);
         assert(m.latest.history.peak[WM_VOLTAGE] == 24000);
         assert(wm_live_values(&m.latest).power_mw == 288000);
         assert(periods[i] ? rows == 10500 / periods[i] : m.raw[WM_CURRENT].count == 100000);
     }
+}
+
+static void test_energy(void)
+{
+    wm_model_t m;
+    initialize(&m, &measured, 0);
+    /* Neither scan delivers power, though both filtered channels become
+     * positive. A gap must not contribute any estimated energy either. */
+    uint16_t scan[] = {0, 2000, 100, 0, 0};
+    assert(wm_model_scan(&m, scan, 0));
+    scan[WM_RANK_VOLTAGE] = 0;
+    scan[WM_RANK_CURRENT] = 1800;
+    assert(wm_model_scan(&m, scan, 1));
+    wm_model_gap(&m, 2000);
+    assert(!m.latest.energy_wh && !m.latest.energy_remainder_uw_us);
+
+    /* Cross a whole Wh at 48 V and 120 A. The product exceeds 32 bits. */
+    wm_settings_t high = measured;
+    high.channel[WM_CURRENT].b.value = 120000;
+    initialize(&m, &high, 2000);
+    scan[WM_RANK_VOLTAGE] = 4000;
+    scan[WM_RANK_CURRENT] = 1600;
+    m.latest.energy_remainder_uw_us = WM_UW_US_PER_WH - 1;
+    assert(wm_model_scan(&m, scan, 2001));
+    uint64_t remaining = UINT64_C(48000) * 120000 * 105 - 1;
+    assert(m.latest.energy_wh == 1 && m.latest.energy_remainder_uw_us == remaining);
+
+    /* Preserve the previous total and include even a 60 uW sample. */
+    wm_curves_t curves;
+    assert(wm_curves_prepare(&curves, &measured));
+    wm_model_apply(&m, &curves);
+    scan[WM_RANK_VOLTAGE] = 1;
+    scan[WM_RANK_CURRENT] = 101;
+    assert(wm_model_scan(&m, scan, 2002));
+    assert(m.latest.energy_wh == 1 && m.latest.energy_remainder_uw_us == remaining + 60 * 105);
+
+    m.latest.energy_wh = UINT32_MAX;
+    m.latest.energy_remainder_uw_us = WM_UW_US_PER_WH - 1;
+    assert(wm_model_scan(&m, scan, 2003));
+    assert(m.latest.energy_wh == UINT32_MAX && m.latest.energy_remainder_uw_us == WM_UW_US_PER_WH - 1);
 }
 
 // -----------------------------------------------------------------------------
@@ -313,4 +357,5 @@ static void initialize(wm_model_t *model, const wm_settings_t *settings, uint32_
     assert(wm_curves_prepare(&curves, settings));
     wm_model_init(model, &curves, tick);
     assert(!model->latest.fresh && !model->latest.charge_ma_us);
+    assert(!model->latest.energy_wh && !model->latest.energy_remainder_uw_us);
 }

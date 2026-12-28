@@ -66,6 +66,7 @@ void screen_meter(bool first)
         schedule = (schedule_t){.animation_ms = snapshot.now_ms, .pending = true, .full = true};
         tx = (transfer_t){0};
         frame.limit[WM_VOLTAGE] = frame.limit[WM_CURRENT] = 0;
+        frame.totals_cycle_ms = snapshot.now_ms;
     }
     check_deadline(snapshot.now_ms);
 

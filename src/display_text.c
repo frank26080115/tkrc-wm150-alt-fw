@@ -203,6 +203,18 @@ void display_capacity(char out[16], uint64_t ma_us)
     memcpy(end, "mAh", 4);
 }
 
+void display_energy(char out[16], uint32_t wh, uint64_t remainder_uw_us)
+{
+    char *end = digits(out, wh, 1);
+    /* The footer has 13 cells. Show completed hundredths while they fit. */
+    if (wh < 100000000U)
+    {
+        *end++ = '.';
+        end = digits(end, remainder_uw_us / (WM_UW_US_PER_WH / 100U), 2);
+    }
+    memcpy(end, "Wh", 3);
+}
+
 void display_time(char out[12], uint32_t elapsed_ms)
 {
     uint32_t seconds = elapsed_ms / 1000U;

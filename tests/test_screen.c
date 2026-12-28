@@ -25,6 +25,7 @@ static void test_text_replacements(void);
 static void test_history_and_gaps(void);
 static void test_scale_and_revision(void);
 static void test_cadence(void);
+static void test_footer_cycle(void);
 static void test_pwm_fault_refresh(void);
 static void test_slow_display(void);
 static void test_invalidated_frame(void);
@@ -50,6 +51,7 @@ int main(void)
     test_history_and_gaps();
     test_scale_and_revision();
     test_cadence();
+    test_footer_cycle();
     test_pwm_fault_refresh();
     test_slow_display();
     test_invalidated_frame();
@@ -341,6 +343,32 @@ static void test_cadence(void)
     state.now_ms += 100;
     render(false);
     assert(panel_words == words + 263 * 100);
+}
+
+static void test_footer_cycle(void)
+{
+    for (unsigned large = 0; large < 2; ++large)
+    {
+        setup(large);
+        uint32_t start = UINT32_MAX - 1500;
+        state.now_ms = start;
+        state.meter.energy_remainder_uw_us = 84 * (WM_UW_US_PER_WH / 100);
+        render(true);
+        unsigned words = panel_words;
+        for (unsigned ms = 100; ms <= 4000; ms += 100)
+        {
+            state.now_ms = start + ms;
+            render(false);
+            const char *text = ms >= 2000 && ms < 4000 ? "0.84Wh" : "35mAh ";
+            panel_expect_text(2, 229, text, &wm_unscii_8, 1, WHITE);
+            assert(panel_words == words + (ms / 2000) * 104 * 8);
+        }
+        /* A stall and a layout change must not restart the cycle. */
+        state.large = !state.large;
+        state.now_ms = start + 14500;
+        render(false);
+        panel_expect_text(2, 229, "0.84Wh", &wm_unscii_8, 1, WHITE);
+    }
 }
 
 static void test_pwm_fault_refresh(void)

@@ -2,7 +2,7 @@
 
 **Status — Implementation baseline, 26 December 2026.** Target the ToolkitRC WM150 with a GD32F103CBT6, a 320 × 240 LCD, one rotary potentiometer, a servo signal output and USB device support. This plan supersedes the short design brief. It describes the target behavior and the changes needed from the current v2.0 application.
 
-The meter measures battery voltage and load current, calculates power and accumulated charge, plots recent measurements, generates a servo pulse from the knob, and streams measurements to a PC over USB. `start_fast` dedicates the unit to raw two-channel acquisition in **PC STREAM MODE until the MCU reboots**. A slow LCD or disconnected PC must never set the measurement rate.
+The meter measures battery voltage and load current, calculates power, accumulates charge and energy, plots recent measurements, generates a servo pulse from the knob, and streams measurements to a PC over USB. `start_fast` dedicates the unit to raw two-channel acquisition in **PC STREAM MODE until the MCU reboots**. A slow LCD or disconnected PC must never set the measurement rate.
 
 **First installation assumes a complete chip erase to regain SWD access.** Plan for loss of the original loader, application, calibration and settings. There is no pre-erase test or data recovery step. Until the new loader and application are installed, only host tests, builds and static checks are possible. All board timings and analog performance figures below are estimates.
 
@@ -196,11 +196,12 @@ For a segment with endpoints `(x0, y0)` and `(x1, y1)`, use `y = y0 + (x − x0)
 
 For example, take zero at 100 counts, A at 1,100 counts and 5,000 mA, and B at 1,600 counts and 10,000 mA. At 600, 1,350 and 2,100 counts the results are 2,500, 7,500 and 15,000 mA respectively.
 
-### Power and accumulated charge
+### Power, charge and energy
 
 - Compute live power from calibrated filtered voltage and current. `P_mW = (uint64_t)V_mV × I_mA / 1,000`. At 50 V and 160 A the intermediate is 8,000,000,000. A 32-bit multiply would overflow. Keep full precision for the bar and round separately for text.
 - In meter mode charge must accumulate in the DMA completion path. **Proposed** input is the calibrated, unsmoothed current for each completed scan. Accumulate `I_mA × 105` in a 64-bit mA·µs total at the nominal scan rate. Divide by 3,600,000,000 for mAh only when reporting. Use the measured scan interval if the actual ADC timing differs. Do not truncate each increment to mAh.
-- Start at zero on boot. Stopping and starting either CSV stream leaves the total intact. Entering PC STREAM MODE ends metering for that boot. Charge accumulation stops and the next boot starts from zero. Apply changes to calibration prospectively. A cancel restores coefficients but cannot undo charge already integrated under the preview. When acquisition is paused, flag the gap and never backfill it with the last current.
+- For energy, multiply the calibrated, unfiltered voltage and current from each complete scan. Accumulate `V_mV × I_mA × 105` in a 64-bit µW·µs remainder. Carry each 3,600,000,000,000,000 µW·µs into the whole Wh counter. This preserves small contributions and avoids division in the interrupt.
+- Start both totals at zero on boot. Stopping and starting either CSV stream leaves them intact. Entering PC STREAM MODE ends metering for that boot. Apply changes to calibration prospectively. A cancel restores coefficients without undoing charge or energy already accumulated under the preview. When acquisition is paused, flag the gap and never backfill missing samples.
 - Verify zero-load drift. Clamping each noisy raw sample to zero can bias the integral upward. If significant, decide whether to integrate filtered current or compensate offset before clamping. Record the chosen behavior in the accuracy tests.
 
 ## 5. Servo pulse generation
@@ -252,7 +253,7 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
  y=201       ------------------------------------------------------
  y=202..224  power W    | continuous power bar
  y=225       ------------------------------------------------------
- y=226..239  capacity mAh          elapsed time        pulse width us
+ y=226..239  mAh / Wh              elapsed time        pulse width us
                         ^
                 power divider x=120
 ```
@@ -293,7 +294,7 @@ Leave four pixels of padding on each side of the small field and seven around th
 
 **Reading precision.** Show one decimal for voltage. Round current to tenths first. Use one decimal through `99.9A`, then round the original mA value to whole amps. For example, 99,949 mA displays as `99.9A`, 99,950 mA as `100A` and 100,500 mA as `101A`. Missing samples show `--.-` with the unit and `--W` for power. For extreme calibration gains, keep the number visible by using metric prefixes and putting the unit below an oversized small reading. These rules apply only to the display. CSV precision is unchanged.
 
-**Other fields.** Use tenths through `99.9W`, whole watts from `100W` through `9999W` and `OVRW` above that range. Round before choosing the format. Show whole `mAh`, `HH:MM:SS` since boot and the commanded pulse in microseconds (for example `1500us`). Clear unused pixels on shorter replacements.
+**Other fields.** Use tenths through `99.9W`, whole watts from `100W` through `9999W` and `OVRW` above that range. Round before choosing the format. In both layouts show whole `mAh` for the first two seconds of the meter view, then `Wh` for two seconds and repeat. Show completed hundredths of a Wh while they fit in 13 characters, then whole Wh. Keep `HH:MM:SS` since boot and the commanded pulse in microseconds (for example `1500us`) visible throughout. Clear unused pixels on shorter replacements.
 
 **D7 — Power bar.** For nonnegative power in watts, the requested width in pixels is `200 × sqrt(P / 8000)`. There are **199** drawable pixels to the right of the divider. Use `w = min(199, floor(sqrt(P_mW / 200)))`, implementable with integer square root. Draw no pixels at zero and otherwise fill X = 121 through `120 + w`. At 500, 2,000 and 8,000 W, widths are 50, 100 and 199. This reaches the physical limit at 7,920.2 W. Keep X = 120 white at every power level.
 
@@ -413,13 +414,14 @@ If the ring fills, discard incoming batches whole and keep sampling. Never overw
 | 5 | `max_V` | Voltage at maximum raw voltage code, V, two decimals |
 | 6 | `min_A` | Current at minimum raw current code, A, two decimals |
 | 7 | `max_A` | Current at maximum raw current code, A, two decimals |
-| 8 | `charge_mAh` | Cumulative charge at the same boundary, proposed three decimals |
-| 9 | `pwm_us` | Commanded servo pulse width at window close in whole microseconds, 0 when disabled |
+| 8 | `charge_mAh` | Cumulative charge at the same boundary, rounded to three decimals |
+| 9 | `energy_Wh` | Cumulative energy at the same boundary, rounded to three decimals |
+| 10 | `pwm_us` | Commanded servo pulse width at window close in whole microseconds, 0 when disabled |
 
 Example row
 
 ```csv
-12300,24.08,5.03,24.00,24.15,4.91,5.18,17.125,1500
+12300,24.08,5.03,24.00,24.15,4.91,5.18,17.125,0.412,1500
 ```
 
 Maintain the following independent state **for each** of PA4 voltage and PA6 current. Update from the unfiltered 12-bit code for every completed scan. Keep both channels in the same window.
@@ -438,7 +440,7 @@ Use the device's `millis()` when it begins emitting the row. Take the timestamp 
 **Proposed implementation**
 
 1. Start fresh statistics when measurement logging starts. At the selected interval, check that the previous line has cleared and the CDC transmitter can accept a new line. Keep servicing input while waiting.
-2. At the start of the emit operation, briefly exclude the DMA writer, read the millisecond tick, swap the active statistics with a reset pair, and snapshot the corresponding charge and calibration revision. Restore interrupts immediately. Each scan processed before the swap belongs to the closing window and each one processed afterward to the new window, even within the same tick.
+2. At the start of the emit operation, briefly exclude the DMA writer, read the millisecond tick, swap the active statistics with a reset pair, and snapshot the corresponding charge, energy, servo pulse width and calibration revision. Restore interrupts immediately. Each scan processed before the swap belongs to the closing window and each one processed afterward to the new window, even within the same tick.
 3. Format the captured values in the foreground and submit the first packet immediately. Keep the byte offset for any remainder. Never wait for the host in a critical section or queue a backlog of previously closed windows. Schedule the next emission relative to this actual tick using unsigned elapsed time.
 4. If a 100 ms window starts at 12,200 ms and CDC becomes writable at 12,307 ms, print `12307` and include all scans accumulated over those 107 ms. The next row is due at 12,407 ms. Do not fabricate rows for missed periods. Use timestamp gaps on the host to detect late or missing rows.
 
@@ -627,7 +629,7 @@ For this repository, run `build.bat all test` on Windows or `make all test` with
 | Host test | Expected result |
 | --- | --- |
 | Erased flash, first save and reboot | Boot with no factory data or settings. Codes 0, 819 and 4,095 yield 0, 32 and 160 A. Power, charge, calibration and CSV work. First save produces matching pages. |
-| Constant 12,000 mA for 100,000 full scans at 105 µs | 10.5 s and 35 mAh. Changing the CSV period or blocking USB leaves the result unchanged. |
+| Constant 24 V and 12 A for 100,000 full scans at 105 µs | 10.5 s, 35 mAh and 0.84 Wh. Changing the CSV period or blocking USB leaves both totals unchanged. |
 | Independent step and impulse on each full-table rank | Only the corresponding filter responds. Measurement CSV preserves unfiltered extrema. Diagnostic CSV remains in rank order. |
 | 10 s of on-time normal operation | 400 paired history writes and 100, 200 or 400 measurement rows at 100, 50 or 25 ms. ADC CSV yields 100 rows in a separate run. Exercise tick wrap. |
 | Delayed emission and nonlinear calibration | A 107 ms first window ending at 12,307 ms prints `12307`. Each sample counts exactly once. The two-slope example yields 5.00 A. Check resets of both extrema, sums and counts. |

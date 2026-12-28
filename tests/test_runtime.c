@@ -326,6 +326,8 @@ static wm_completion_t save(wm_save_action_t action)
     wm_runtime_snapshot_t armed = snapshot();
     assert(!armed.meter.fresh && armed.pwm.width_us == prior.pwm.width_us);
     assert(armed.meter.charge_ma_us == prior.meter.charge_ma_us);
+    assert(armed.meter.energy_wh == prior.meter.energy_wh);
+    assert(armed.meter.energy_remainder_uw_us == prior.meter.energy_remainder_uw_us);
     assert(armed.elapsed_ms - prior.elapsed_ms == 26U + 37U * (writes - before));
     /* One noisy restart sample must not relearn the low endpoint. */
     uint16_t knob = scan[WM_RANK_KNOB];
@@ -530,6 +532,8 @@ static void test_fast_entry(void)
         assert(result.fresh_mask == 6 && !result.meter.fresh && result.adc_faults == 3);
         assert(result.meter.sequence == prior.meter.sequence);
         assert(result.meter.charge_ma_us == prior.meter.charge_ma_us);
+        assert(result.meter.energy_wh == prior.meter.energy_wh);
+        assert(result.meter.energy_remainder_uw_us == prior.meter.energy_remainder_uw_us);
         assert(result.meter.history.writes == prior.meter.history.writes);
         assert(result.pwm.active && result.pwm.width_us == 1740);
         assert(result.pwm.low_q4 == prior.pwm.low_q4 && result.pwm.high_q4 == prior.pwm.high_q4);

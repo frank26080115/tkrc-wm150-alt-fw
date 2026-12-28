@@ -81,6 +81,14 @@ static void test_footer(void)
     assert(!strcmp(capacity, "35mAh"));
     display_capacity(capacity, UINT64_MAX);
     assert(!strcmp(capacity, "5124095576mAh"));
+    display_energy(capacity, 0, WM_UW_US_PER_WH / 100 - 1);
+    assert(!strcmp(capacity, "0.00Wh"));
+    display_energy(capacity, 12, WM_UW_US_PER_WH / 100);
+    assert(!strcmp(capacity, "12.01Wh"));
+    display_energy(capacity, 99999999, WM_UW_US_PER_WH - 1);
+    assert(!strcmp(capacity, "99999999.99Wh"));
+    display_energy(capacity, UINT32_MAX, 0);
+    assert(!strcmp(capacity, "4294967295Wh"));
 
     display_time(time, 999U);
     assert(!strcmp(time, "00:00:00"));

@@ -18,6 +18,7 @@
 #define RED      0xF800U
 #define GRID_GREY 0x2104U  /* #222222 in RGB565 */
 #define GRID_STEP 40U      /* One second at 25 ms per history column. */
+#define TOTAL_DWELL_MS 2000U
 
 #if WM_COMPACT_FONTS
 #define RAMP(c) { 0, (c) }
@@ -93,7 +94,19 @@ bool display_prepare(display_frame_t *frame, const wm_runtime_snapshot_t *snapsh
             memcpy(f->power, "--W", sizeof "--W");
         }
         f->power_x = 60U - display_mask_width(&wm_roboto_16, f->power, strlen(f->power)) / 2U;
-        display_capacity(f->capacity, snapshot->meter.charge_ma_us);
+        /* Anchor to the first meter frame. Skip missed cycles after a stall. */
+        uint32_t elapsed = snapshot->now_ms - frame->totals_cycle_ms;
+        uint32_t phase = elapsed % (2U * TOTAL_DWELL_MS);
+        frame->totals_cycle_ms += elapsed - phase;
+        if (phase < TOTAL_DWELL_MS)
+        {
+            display_capacity(f->capacity, snapshot->meter.charge_ma_us);
+        }
+        else
+        {
+            display_energy(f->capacity, snapshot->meter.energy_wh,
+                           snapshot->meter.energy_remainder_uw_us);
+        }
         display_time(f->elapsed, snapshot->elapsed_ms);
         f->fault = snapshot->pwm.fault;
         display_pulse(f->pulse, snapshot->pwm.width_us, f->fault);

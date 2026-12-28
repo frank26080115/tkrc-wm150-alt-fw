@@ -43,6 +43,7 @@ typedef struct
     display_fields_t fields;
     display_column_t trace[WM_CHANNEL_COUNT][DISPLAY_COLUMNS];
     uint32_t limit[WM_CHANNEL_COUNT];
+    uint32_t totals_cycle_ms;
 } display_frame_t;
 
 typedef struct

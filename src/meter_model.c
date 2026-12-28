@@ -25,7 +25,7 @@ static const uint32_t alpha[WM_RANK_COUNT] = {
 // -----------------------------------------------------------------------------
 
 static void filter_scan(wm_model_t *m, const uint16_t *scan);
-static void integrate(wm_snapshot_t *s, uint16_t raw_current);
+static void integrate(wm_snapshot_t *s, const uint16_t *scan);
 static void update_history(wm_model_t *m, uint32_t now_ms, bool valid);
 static void mark_gaps(wm_model_t *m, uint32_t count);
 static void reset_window(wm_model_t *m);
@@ -56,7 +56,7 @@ bool wm_model_scan(wm_model_t *m, const uint16_t scan[WM_RANK_COUNT], uint32_t n
     wm_snapshot_t *s = &m->latest;
     filter_scan(m, scan);
     m->filters_seeded = true;
-    integrate(s, scan[WM_RANK_CURRENT]);
+    integrate(s, scan);
     if (m->logging && !m->invalid_window)
     {
         if (!add_sample(&m->raw[WM_CURRENT], scan[WM_RANK_CURRENT]) ||
@@ -82,7 +82,7 @@ void wm_model_gap(wm_model_t *m, uint32_t now_ms)
 
 void wm_model_apply(wm_model_t *m, const wm_curves_t *curves)
 {
-    /* Keep charge and filtered codes. Never convert a single logging
+    /* Keep both totals and filtered codes. Never convert a single logging
      * window with coefficients from two different revisions. */
     if (m->logging && m->raw[WM_CURRENT].count)
     {
@@ -126,6 +126,8 @@ bool wm_log_close(wm_model_t *m, uint32_t now_ms, uint16_t pwm_us, wm_log_window
         window->millis = now_ms;
         window->pwm_us = pwm_us;
         window->charge_ma_us = m->latest.charge_ma_us;
+        window->energy_wh = m->latest.energy_wh;
+        window->energy_remainder_uw_us = m->latest.energy_remainder_uw_us;
         window->revision = m->latest.revision;
         window->curves = m->latest.curves;
         memcpy(window->raw, m->raw, sizeof(window->raw));
@@ -211,19 +213,39 @@ static void filter_scan(wm_model_t *m, const uint16_t *scan)
     }
 }
 
-static void integrate(wm_snapshot_t *s, uint16_t raw_current)
+static void integrate(wm_snapshot_t *s, const uint16_t *scan)
 {
     /* Raw calibrated current includes noise above a clamped zero. Measure
      * the resulting no-load drift before choosing any compensation. */
-    uint32_t ma = wm_convert_q4(&s->curves.channel[WM_CURRENT], raw_current * 16U);
+    uint32_t ma = wm_convert_q4(&s->curves.channel[WM_CURRENT], scan[WM_RANK_CURRENT] * 16U);
+    uint32_t mv = wm_convert_q4(&s->curves.channel[WM_VOLTAGE], scan[WM_RANK_VOLTAGE] * 16U);
     uint64_t increment = (uint64_t)ma * WM_FULL_SCAN_US;
     if (UINT64_MAX - s->charge_ma_us < increment)
     {
         s->charge_ma_us = UINT64_MAX;
         s->charge_overflow = true;
-        return;
     }
-    s->charge_ma_us += increment;
+    else
+    {
+        s->charge_ma_us += increment;
+    }
+
+    /* Multiply the paired readings before averaging. Curve validation limits
+     * power to UINT32_MAX mW, so even a maximum scan adds less than one Wh.
+     * Carry whole Wh without division or loss of sub-mW power in the ISR. */
+    s->energy_remainder_uw_us += increment * mv;
+    if (s->energy_remainder_uw_us >= WM_UW_US_PER_WH)
+    {
+        if (s->energy_wh == UINT32_MAX)
+        {
+            s->energy_remainder_uw_us = WM_UW_US_PER_WH - 1U;
+        }
+        else
+        {
+            ++s->energy_wh;
+            s->energy_remainder_uw_us -= WM_UW_US_PER_WH;
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
