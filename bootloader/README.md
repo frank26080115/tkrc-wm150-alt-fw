@@ -12,6 +12,12 @@ release checks are offline. The update procedure below programs hardware.
 
 ## Change log
 
+### 2026-12-27 · CLI entry
+
+- Added a one-shot SRAM request for the application command `bootloader`.
+  Existing HID v4 uploads and manual entry still work. Install this loader
+  separately over SWD to enable the command.
+
 ### 2026-12-27 · Optional HID screen
 
 - Show [boot.png](../art/boot.png) on entry to HID mode and in recovery.
@@ -156,6 +162,24 @@ slot. After the first page is erased, recovery requires a complete upload.
 
 ## Entering the loader
 
+### From the USB console
+
+With the updated application and loader installed, disconnect the load and
+battery and type `bootloader` at the interactive CDC prompt. Stop CSV first.
+Fast mode ignores commands until reset. The COM port closes on reset and
+the loader starts HID without testing PA8, PB0 or PA4. The same 10-second
+enumeration timeout applies as for manual entry. Once configured, the
+loader waits for the updater until upload completion or reset.
+
+Both linker scripts reserve `0x20000000`–`0x20000007` outside initialized
+data and BSS. The application writes `HID4` and its bitwise complement
+to these SRAM words before `NVIC_SystemReset()`. The loader accepts the
+pair only on a software reset and clears the words and reset flags on
+every boot. A timeout or post-upload reset cannot replay the request.
+No flash erase or write is needed for entry.
+
+### Manual entry
+
 1. Disconnect the battery under test and connect the WM150 to a USB data
    host. The loader samples **PA8** as an input with a weak pull-down.
    Hold it high externally at reset.
@@ -172,7 +196,7 @@ voltage scale independently of the saved application calibration.
 **Below 2.000 V** it assumes USB power. At 2.000 V or above,
 or if ADC sampling fails, it skips the USB wait.
 
-When all three checks pass, the host has **10 seconds** to complete
+When all three checks pass or the CLI requests entry, the host has **10 seconds** to complete
 `SET_CONFIGURATION(1)`. USB resets and descriptor requests alone do not
 extend this deadline. Once configured, the loader waits for an upload
 without a time limit. Missing or invalid vectors, an invalid header or a

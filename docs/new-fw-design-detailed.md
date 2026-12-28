@@ -337,6 +337,7 @@ Use the existing USB CDC ACM virtual COM port and Embedded CLI. The current deve
 
 | Input | State transition and result |
 | --- | --- |
+| `bootloader` | Interactive only, no arguments. Request HID entry for one software reset, bypassing PA8, PB0 and PA4. Keep the 10-second HID enumeration timeout for a valid image. |
 | `pwm <us>` | Interactive only. Set the servo width in microseconds or use a negative value to resume knob control. |
 | `start_log` or `start_log 25`, `start_log 50`, `start_log 100` | Select measurement CSV and start a fresh window. Default 100 ms. Reject other periods. |
 | `end_log` | Stop measurement CSV and discard its unfinished window. |

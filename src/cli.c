@@ -21,7 +21,7 @@
 
 typedef enum
 {
-    VERSION, REBOOT, SET_PWM, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
+    VERSION, REBOOT, BOOTLOADER, SET_PWM, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
     START_LOG, END_LOG, START_ADC, END_ADC, START_FAST
 } operation_t;
 
@@ -37,6 +37,7 @@ typedef struct
 static const command_t commands[] = {
     {"version", "Show firmware version", VERSION, 0, 0},
     {"reboot", "Restart the meter", REBOOT, 0, 0},
+    {"bootloader", "Restart in USB HID loader", BOOTLOADER, 0, 0},
     {"pwm", "<us> 900-2100, negative for knob", SET_PWM, 0, 0},
     {"start_log", "[25|50|100] Measurement CSV, ms", START_LOG, 0, 0},
     {"end_log", "Stop measurement CSV", END_LOG, 0, 0},
@@ -460,7 +461,8 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         text("\r\n");
         return;
     case REBOOT:
-        system_reset();
+    case BOOTLOADER:
+        system_reset(cmd->op == BOOTLOADER);
         return;
     case SET_PWM:
     {

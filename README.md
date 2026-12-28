@@ -50,13 +50,23 @@ Install `hidapi` in the updater's Python environment. HID writes only the
 stamped application. It preserves both settings pages. Replacing a loader,
 including an earlier 57 KiB variant, is a separate SWD operation.
 
-With the load and battery disconnected, follow the [loader entry procedure](bootloader/README.md#entering-the-loader).
-At reset it requires PA8 externally high, PB0 at the low ADC end (mean
-≤ 410) and PA4 below 2 V on the nominal scale. The host has 10 seconds
-to configure HID. Release PA8 before handoff and return the knob to the
-desired position before the reset at upload completion. Once the single
-`1209:BEBA` v4 loader is present, the **hardware update** command from
-the repository root is
+Disconnect the load and battery before updating. Choose either way to
+[enter the loader](bootloader/README.md#entering-the-loader).
+
+- **USB console** — At the interactive prompt, send `bootloader` and press
+  Enter. The COM port disappears as the meter resets into USB HID. Leave
+  PA8 released. The knob can stay at the desired running position.
+- **Manual entry** — At reset hold PA8 high externally with PB0 at the low
+  ADC end (mean ≤ 410) and PA4 below 2 V on the nominal scale. Release
+  PA8 and return the knob to the desired position before upload completion.
+
+**Earlier loaders need a separate SWD update** for CLI entry and for the
+meter to start with PA8 held high. With an older loader, `bootloader` acts
+like a normal reboot. `flash.bat` updates only the application.
+
+The host has 10 seconds to configure HID before the meter resumes. Once
+configured, the loader waits for an upload indefinitely. With one
+`1209:BEBA` v4 loader present, run this from the repository root.
 
 ```powershell
 .\flash.bat
@@ -84,6 +94,7 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | --- | --- |
 | `version` | Prints the same [version string](src/version.c) as the LCD splash screen. |
 | `reboot` | Calls `NVIC_SystemReset()`. Reopen the port after the normal boot sequence. |
+| `bootloader` | Reset into the HID updater once. Requires the matching loader. No flash writes. |
 | `pwm 1500` | Override the knob with a pulse width in whole microseconds, from 900 through 2100. |
 | `pwm -1` | Any negative integer returns control to the knob. |
 | `help` or `help <command>` | List commands or show usage. |

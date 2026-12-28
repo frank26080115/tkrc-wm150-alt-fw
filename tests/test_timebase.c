@@ -1,5 +1,6 @@
 /* Run board startup and the real timekeeping/PRNG on host timer registers. */
 
+#include "boot_request.h"
 #include "init.h"
 #include "middle/spi.h"
 #include "runtime.h"
@@ -15,7 +16,9 @@
 // -----------------------------------------------------------------------------
 
 volatile uint32_t registers[0x800U / 4U];
+volatile uint32_t wm_boot_request[2];
 uint32_t irq_mask;
+static unsigned resets;
 static uint64_t elapsed_ticks;
 static unsigned callbacks;
 static bool pb11_low, pb11_output, pulse_setup, display_setup, timer_clock;
@@ -24,6 +27,7 @@ static bool tick_configured, tick_ready;
 void SysTick_Handler(void);
 static void test_elapsed_time(void);
 static void test_ui_choices(void);
+static void test_boot_request(void);
 static void advance_counter(uint16_t ticks);
 static void unexpected_tone_event(uint32_t peripheral, uint32_t event);
 
@@ -38,8 +42,9 @@ int main(void)
     assert(get_tick_ms() == 0U);
     test_elapsed_time();
     test_ui_choices();
+    test_boot_request();
     assert(pb11_low && TIMER_CTL0(TIMER2) == 0U && TIMER_DMAINTEN(TIMER2) == 0U);
-    puts("WM150 silent startup, timebase and UI seed tests passed");
+    puts("WM150 silent startup, timebase, UI seed and HID reset tests passed");
     return 0;
 }
 
@@ -92,6 +97,25 @@ static void test_ui_choices(void)
         assert(ui_random() == first && ui_random() == second);
     }
     assert(choices == 0x3FFU);  /* Each of five images with both font sizes. */
+}
+
+static void test_boot_request(void)
+{
+    /* Exercise the actual application reset path and loader consumption. */
+    system_reset(true);
+    assert(resets == 1 && wm_take_boot_request(true));
+    assert(!wm_take_boot_request(true)); /* Post-upload reset. */
+
+    system_reset(true);
+    assert(!wm_take_boot_request(false)); /* External or power reset. */
+    assert(!wm_boot_request[0] && !wm_boot_request[1]);
+
+    system_reset(true);
+    wm_boot_request[1] ^= 1U;
+    assert(!wm_take_boot_request(true)); /* Mismatched words. */
+    system_reset(true);
+    system_reset(false); /* Ordinary reboot clears any stale request. */
+    assert(resets == 5 && !wm_take_boot_request(true));
 }
 
 // -----------------------------------------------------------------------------
@@ -175,7 +199,12 @@ void gpio_pin_remap_config(uint32_t remap, ControlStatus state)
 }
 
 void NVIC_SetPriorityGrouping(unsigned group) { assert(group == 3U); }
-void NVIC_SystemReset(void) { assert(false); }
+void NVIC_SystemReset(void)
+{
+    assert(irq_mask == 1);
+    irq_mask = 0;
+    ++resets;
+}
 void setup_pulse_timer0(void) { pulse_setup = true; }
 void setup_display_spi1(void) { display_setup = true; }
 

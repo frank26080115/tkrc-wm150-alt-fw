@@ -34,6 +34,7 @@
 #include "config.h"
 #include "flash.h"
 #include "gd32f10x.h"
+#include "boot_request.h"
 #include "usb.h"
 
 // -----------------------------------------------------------------------------
@@ -53,9 +54,13 @@ static void start_application(void) __attribute__((noreturn));
 
 int main(void)
 {
+    /* Reset causes are sticky. Consume the SRAM request exactly once,
+     * before any clock failure, USB timeout or post-upload reset. */
+    bool requested = wm_take_boot_request(rcu_flag_get(RCU_FLAG_SWRST) == SET);
+    rcu_all_reset_flag_clear();
     int ready = board_clock_init();
     int valid = flash_app_valid();
-    if (ready && (!valid || board_entry_requested()))
+    if (ready && (!valid || requested || board_entry_requested()))
     {
         SysTick_Config(WM_BOOT_CORE_CLOCK_HZ / 1000U);
         run_bootloader(!valid);
@@ -81,9 +86,8 @@ static void run_bootloader(int recovery)
     beep_init();
     USB_Init();
 
-    /* A low battery input suggests USB power, even on a charge-only cable.
-     * Wait for enumeration before committing to HID mode. Recovery has no
-     * application to return to, so it always waits for an upload. */
+    /* Manual and CLI entry both time out if the host never configures HID.
+     * Recovery has no application to return to, so it waits indefinitely. */
     uint32_t start = milliseconds;
     /* Keep the USB IRQ live during panel startup and count that time
      * against the original enumeration window. */

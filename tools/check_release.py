@@ -69,7 +69,12 @@ def check_image(path, base, limit):
     require(symbols["__stack_top" if app else "_estack"] == fw.RAM_END, f"{path} stack")
     data, data_size = regions[".data"]
     bss, bss_size = regions[".bss"]
-    require(data == fw.RAM_BASE and data + data_size <= bss, f"{path} RAM sections")
+    require(regions[".boot_request"] == (fw.RAM_BASE, 8) and symbols["wm_boot_request"] == fw.RAM_BASE,
+            f"{path} HID request must occupy the first two SRAM words")
+    require(data == fw.RAM_BASE + 8 and data + data_size <= bss, f"{path} RAM sections")
+    require(symbols["__data_start" if app else "_sdata"] == data and
+            symbols["__bss_start" if app else "_sbss"] == bss,
+            f"{path} startup must leave the HID request untouched")
     require(symbols["__data_load" if app else "_sidata"] + data_size == base + len(image),
             f"{path} initial data missing from image")
     require(symbols["__bss_end" if app else "_ebss"] == bss + bss_size, f"{path} BSS end")
@@ -78,7 +83,7 @@ def check_image(path, base, limit):
     check_vectors(image, symbols, regions[".text"], app)
 
     print(f"{binary.name} at 0x{base:08X}, {len(image)} bytes, {limit-base-len(image)} free")
-    print(f"  RAM {data_size} data + {bss_size} BSS + {bss-data-data_size} alignment, "
+    print(f"  RAM 8 boot request + {data_size} data + {bss_size} BSS + {bss-data-data_size} alignment, "
           f"{margin} free after {STACK_RESERVE} stack reserve")
     print(f"  SHA256 {sha256(image).hexdigest()}")
     if app:

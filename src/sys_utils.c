@@ -6,6 +6,7 @@
 
 #include "sys_utils.h"
 
+#include "boot_request.h"
 #include "runtime.h"
 #include "wm_hardware.h"
 
@@ -78,8 +79,11 @@ void sync_tick_ms(void)
 // System services
 // -----------------------------------------------------------------------------
 
-void system_reset(void)
+void system_reset(bool enter_bootloader)
 {
+    __disable_irq();
+    wm_set_boot_request(enter_bootloader);
+    /* CMSIS executes a DSB before requesting reset, completing both stores. */
     NVIC_SystemReset();
 }
 

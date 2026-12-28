@@ -26,6 +26,13 @@ SECTIONS
     .ARM.extab : { *(.ARM.extab .ARM.extab.*) } > FLASH
     .ARM.exidx : { *(.ARM.exidx .ARM.exidx.*) } > FLASH
 
+    /* Shared with the application. Preserve across NVIC_SystemReset(). */
+    .boot_request ORIGIN(RAM) (NOLOAD) :
+    {
+        wm_boot_request = .;
+        . += 8;
+    } > RAM
+
     .data : ALIGN(4)
     {
         _sdata = .;

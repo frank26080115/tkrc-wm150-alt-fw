@@ -27,6 +27,7 @@
 
 uint32_t usb_registers[32], packet_ram[256], uid[3] = {1, 2, 3};
 static unsigned resets, writes, now_us, origin_ms;
+static bool reset_to_loader;
 static char reply[50000];
 static size_t reply_len;
 static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
@@ -107,7 +108,7 @@ static void test_commands(void)
 
     exchange("help\r");
     const char *bindings[] = {
-        "version", "reboot", "pwm", "layout", "layout_save", "calib_view", "calib_clear",
+        "version", "reboot", "bootloader", "pwm", "layout", "layout_save", "calib_view", "calib_clear",
         "start_log", "end_log", "start_adc", "end_adc", "start_fast",
         "calib_volt_zero", "calib_volt_a", "calib_volt_b",
         "calib_curr_zero", "calib_curr_a", "calib_curr_b",
@@ -122,9 +123,12 @@ static void test_commands(void)
     assert(strstr(reply, "<mV>") && !strstr(reply, "calib_curr_a"));
     exchange("reboot --help\r");
     assert(!resets && strstr(reply, "Restart the meter"));
+    exchange("help bootloader\r");
+    assert(!resets && strstr(reply, "USB HID loader"));
 
     const char *bad[] = {
         "help bad", "help version x", "r", "reboot extra", "version1", "version 1",
+        "bootloader extra", "bootloader1",
         "layout huge", "layout small large", "layout_save extra", "calib_view extra",
         "calib_curr_zero 0", "calib_volt_zero 1000", "calib_curr_a", "calib_curr_b 0",
         "calib_volt_a -200", "calib_volt_b 3.4", "calib_curr_b 400mA",
@@ -149,8 +153,12 @@ static void test_commands(void)
     host_out(CDC_OUT_EP, malformed, sizeof malformed - 1, false);
     exchange("");
     assert(strstr(reply, "ERR ") && !resets);
+    exchange("bootload");
+    assert(!resets);
+    exchange("er\r\n");
+    assert(resets == 1 && reset_to_loader && !writes);
     exchange("reboot\r\n");
-    assert(resets == 1);
+    assert(resets == 2 && !reset_to_loader && !writes);
 }
 
 static void test_pwm(void)
@@ -371,12 +379,13 @@ static void test_lifecycle(void)
 static void test_interruptions(void)
 {
     /* Forget the partial line, unread OUT packet and stalled IN packet. */
+    unsigned before = resets;
     exchange("reb");
     host_out(CDC_OUT_EP, "reboot\r", 7, false);
     open_port(false);
     open_port(true);
     exchange("oot\r");
-    assert(resets == 1);
+    assert(resets == before);
     host_out(CDC_OUT_EP, "help\r", 5, false);
     step(false);
     open_port(false);
@@ -452,6 +461,7 @@ static void test_save_errors(void)
 
 static void test_transport_handoff(void)
 {
+    unsigned before = resets;
     /* The driver owns the IN packet until completion, independently of OUT. */
     const uint8_t sample[] = {3, 1, 2};
     assert(usb_cdc_write(sample, 3) == 3 && !usb_cdc_tx_ready());
@@ -476,7 +486,7 @@ static void test_transport_handoff(void)
     open_port(true);
     assert(usb_cdc_session_changed());
     send_line("reboot\r");
-    assert(!usb_cdc_session_changed() && usb_cdc_tx_ready() && resets == 1);
+    assert(!usb_cdc_session_changed() && usb_cdc_tx_ready() && resets == before);
 }
 
 // -----------------------------------------------------------------------------
@@ -635,6 +645,7 @@ static void test_stream_switches(void)
     exchange("start_log 25\r\nstart_adc\nend_log\r");
     assert(!strcmp(reply, "start_log 25\r\nOK\r\nOK\r\n") && snapshot().stream == WM_ADC_CSV);
     unsigned prior_resets = resets, prior_writes = writes;
+    send_line("bootloader\r");
     exchange("help\rcalib_destroy\rreboot\rstart_log 026\rend_adc x\rstart_fastX\r");
     assert(!reply_len && snapshot().stream == WM_ADC_CSV);
     const char bad[] = "start_fast\0\rstart_fast                                         ";
@@ -779,7 +790,7 @@ static void test_fast_usb(void)
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
         unsigned calls = resets, saved = writes;
         wm_runtime_snapshot_t prior = snapshot();
-        send_line("start_fast\r\nreboot\rstart_adc\rcalib_destroy\r");
+        send_line("start_fast\r\nbootloader\rreboot\rstart_adc\rcalib_destroy\r");
         assert(snapshot().stream == WM_FAST && !fast_table);
         scan[WM_RANK_KNOB] = 4095;
         send_line(ignored);
@@ -792,6 +803,7 @@ static void test_fast_usb(void)
         unsigned rows = panel_rows;
         drain();
         assert(!strcmp(reply, expected));
+        send_line("bootloader\r");
         send_line(ignored);
         expect_fresh_batch();
 
@@ -1294,9 +1306,10 @@ void delay_ms(uint32_t milliseconds)
     (void)milliseconds;
 }
 
-void system_reset(void)
+void system_reset(bool enter_bootloader)
 {
     ++resets;
+    reset_to_loader = enter_bootloader;
 }
 
 // -----------------------------------------------------------------------------

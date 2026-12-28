@@ -2,9 +2,11 @@
 #define WM150_SYS_UTILS_H
 
 /* System reset, millisecond timebase and UI helpers. */
+#include <stdbool.h>
 #include <stdint.h>
 
-void system_reset(void);
+/* Request HID entry once, or use normal bootloader entry checks. */
+void system_reset(bool enter_bootloader);
 uint32_t get_tick_ms(void);
 /* Reconcile elapsed time after a flash stall without replaying callbacks.
  * Read TIMER1 at least once per 32.768 s, normally on every SysTick. */

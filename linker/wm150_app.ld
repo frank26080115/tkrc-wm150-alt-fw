@@ -50,6 +50,13 @@ SECTIONS
         __exidx_end = .;
     } > FLASH
 
+    /* Shared with the HID loader. Preserve across NVIC_SystemReset(). */
+    .boot_request ORIGIN(RAM) (NOLOAD) :
+    {
+        wm_boot_request = .;
+        . += 8;
+    } > RAM
+
     .data : ALIGN(4)
     {
         __data_start = .;
