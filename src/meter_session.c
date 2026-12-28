@@ -21,6 +21,7 @@ static bool editable(const wm_session_t *s);
 static bool valid_point(wm_channel_t channel, wm_point_t point);
 static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
                       uint32_t value, uint16_t adc_q4, bool present);
+static bool shift_reference(wm_reference_t *ref, int32_t delta_q4);
 static bool preview(wm_session_t *s, const wm_settings_t *candidate);
 
 // -----------------------------------------------------------------------------
@@ -74,7 +75,8 @@ wm_store_result_t wm_session_write(wm_session_t *s, wm_save_action_t action)
 
 bool wm_capture_start(wm_session_t *s, wm_channel_t channel, wm_point_t point, uint32_t value)
 {
-    if (!editable(s) || !valid_point(channel, point) || (point == WM_POINT_ZERO) != (value == 0))
+    wm_point_t target = point == WM_POINT_ZERO_SHIFT ? WM_POINT_ZERO : point;
+    if (!editable(s) || !valid_point(channel, target) || (target == WM_POINT_ZERO) != (value == 0))
     {
         return false;
     }
@@ -247,8 +249,18 @@ static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
 {
     wm_settings_t candidate = s->working;
     wm_channel_cal_t *cal = &candidate.channel[channel];
-    if (point == WM_POINT_ZERO)
+    if (point == WM_POINT_ZERO || point == WM_POINT_ZERO_SHIFT)
     {
+        if (point == WM_POINT_ZERO_SHIFT)
+        {
+            /* Shift the working curve as a unit. A cleared zero has code 0.
+             * Clamping either reference would silently change the gain. */
+            int32_t delta = (int32_t)adc_q4 - cal->zero_q4;
+            if (!shift_reference(&cal->a, delta) || !shift_reference(&cal->b, delta))
+            {
+                return false;
+            }
+        }
         cal->has_zero = present;
         cal->zero_q4 = adc_q4;
     }
@@ -258,6 +270,21 @@ static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
         *ref = (wm_reference_t){value, adc_q4};
     }
     return preview(s, &candidate);
+}
+
+static bool shift_reference(wm_reference_t *ref, int32_t delta_q4)
+{
+    if (!ref->value)
+    {
+        return true;
+    }
+    int32_t code = (int32_t)ref->adc_q4 + delta_q4;
+    if (code <= 0 || code > (int32_t)WM_ADC_Q4_MAX)
+    {
+        return false;
+    }
+    ref->adc_q4 = (uint16_t)code;
+    return true;
 }
 
 static bool preview(wm_session_t *s, const wm_settings_t *candidate)

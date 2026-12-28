@@ -112,7 +112,8 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 | `layout_save` | Save just the staged layout policy. |
 | `slow_sample` | Report one second of paired voltage and current averages, raw ADC ranges and calibrated readings. |
 | `calib_view` | Show working points, sources, unsaved edits and settings page health. |
-| `calib_volt_zero` or `calib_curr_zero` | Capture zero on the selected input. |
+| `calib_volt_zero` or `calib_curr_zero` | Capture zero while leaving A and B fixed. |
+| `calib_volt_zero_shift` or `calib_curr_zero_shift` | Capture zero and shift existing A and B by the same ADC offset to preserve calibrated slopes. |
 | `calib_volt_a <mV>` or `calib_volt_b <mV>` | Capture a voltage reference in integer millivolts. |
 | `calib_curr_a <mA>` or `calib_curr_b <mA>` | Capture a current reference in integer milliamps. |
 | `calib_volt_a_set <mV> <ADC>` or `calib_volt_b_set <mV> <ADC>` | Enter a recorded voltage reference and ADC average. |

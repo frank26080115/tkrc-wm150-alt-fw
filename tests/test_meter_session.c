@@ -13,6 +13,7 @@ static uint32_t fail_write;
 static unsigned erases;
 
 static void test_lifecycle(void);
+static void test_zero_shift(void);
 static void test_clear_and_save(void);
 static void test_capture_rejection(void);
 static void test_preview_charge(void);
@@ -29,6 +30,7 @@ static uint8_t *lookup(uint32_t address);
 int main(void)
 {
     test_lifecycle();
+    test_zero_shift();
     test_clear_and_save();
     test_capture_rejection();
     test_preview_charge();
@@ -113,6 +115,53 @@ static void test_lifecycle(void)
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_DESTROYED);
     assert(wm_session_boot(&s) == WM_STORE_OK && s.working.font_policy == WM_FONT_SMALL);
     assert(wm_convert_q4(current, 2449) == 2998 && erases == 8);
+}
+
+static void test_zero_shift(void)
+{
+    wm_session_t s;
+    blank_boot(&s);
+    const wm_channel_cal_t *cal = &s.working.channel[WM_CURRENT];
+    const wm_curve_t *curve = &s.curves.channel[WM_CURRENT];
+    wm_curve_t initial = *curve;
+    assert(!wm_capture_start(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 1));
+    assert(!wm_session_clear(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT));
+
+    /* The new zero can exceed the old A. Both spans move together even
+     * across repeated shifts of the working copy before a save. */
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 120));
+    assert(cal->zero_q4 == 120 * 16 && cal->a.adc_q4 == 120 * 16 + 285);
+    assert(cal->b.adc_q4 == 120 * 16 + 1420);
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 0));
+    assert(cal->has_zero && !cal->zero_q4);
+    assert(cal->a.adc_q4 == 285 && cal->b.adc_q4 == 1420);
+    assert(curve->slope_q32[0] == initial.slope_q32[0]);
+    assert(curve->slope_q32[1] == initial.slope_q32[1]);
+    assert(wm_convert_q4(curve, 852) == wm_convert_q4(&initial, 2449));
+    assert(s.working.channel[WM_VOLTAGE].zero_q4 == 294 && !erases);
+    assert(wm_session_cancel(&s) && !wm_session_calibration_dirty(&s));
+
+    /* A fits but B would wrap if narrowed before checking. Reject the
+     * complete edit, including the new zero. */
+    assert(!capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 4050));
+    assert(!wm_session_calibration_dirty(&s) && curve->zero_q4 == initial.zero_q4);
+    assert(!capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 4095));
+    assert(!wm_session_calibration_dirty(&s));
+
+    /* Preserve a B-only calibration and use the effective zero when cleared. */
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_A));
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_ZERO));
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 20));
+    assert(!cal->a.value && !cal->a.adc_q4 && cal->b.adc_q4 == 3017 + 20 * 16);
+    assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_OK);
+    assert(wm_session_boot(&s) == WM_STORE_OK);
+    assert(cal->zero_q4 == 320 && cal->b.adc_q4 == 3337 && cal->b.value == 5000);
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO, 0, 19));
+    assert(cal->zero_q4 == 304 && cal->b.adc_q4 == 3337);
+    assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
+    assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 21));
+    assert(cal->zero_q4 == 336 && !cal->a.value && !cal->b.value);
+    assert(wm_convert_q4(curve, WM_ADC_Q4_MAX) == 160000);
 }
 
 static void test_clear_and_save(void)

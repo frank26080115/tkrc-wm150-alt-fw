@@ -43,6 +43,7 @@ static void test_pwm(void);
 static void test_stalls(void);
 static void test_lifecycle(void);
 static void test_deferred_calibration(void);
+static void test_zero_shift(void);
 static void test_interruptions(void);
 static void test_save_errors(void);
 static void test_transport_handoff(void);
@@ -92,6 +93,7 @@ int main(void)
     test_fast_usb();
     test_pwm();
     test_deferred_calibration();
+    test_zero_shift();
     puts("WM150 USB CDC, controls, live settings and streaming tests passed");
     return 0;
 }
@@ -115,6 +117,7 @@ static void test_commands(void)
         "start_log", "end_log", "start_adc", "end_adc", "start_fast",
         "calib_volt_zero", "calib_volt_a", "calib_volt_b",
         "calib_curr_zero", "calib_curr_a", "calib_curr_b",
+        "calib_volt_zero_shift", "calib_curr_zero_shift",
         "slow_sample", "calib_volt_a_set", "calib_volt_b_set", "calib_curr_a_set", "calib_curr_b_set",
         "calib_cancel", "calib_save", "calib_destroy"
     };
@@ -135,6 +138,7 @@ static void test_commands(void)
         "bootloader extra", "bootloader1",
         "layout huge", "layout small large", "layout_save extra", "calib_view extra",
         "calib_curr_zero 0", "calib_volt_zero 1000", "calib_curr_a", "calib_curr_b 0",
+        "calib_curr_zero_shift 0", "calib_volt_zero_shift 1", "calib_clear curr zero_shift",
         "calib_volt_a -200", "calib_volt_b 3.4", "calib_curr_b 400mA",
         "calib_curr_a 4294967296", "calib_curr_a 1 2", "calib_clear curr a b",
         "calib_clear wrong a", "calib_clear volt", "calib_clear volt c",
@@ -456,6 +460,30 @@ static void test_deferred_calibration(void)
     runtime_adc_fault_isr();
     settle();
     assert(strstr(reply, "ERR slow_sample interrupted\r\n> ") && !snapshot().meter.revision);
+}
+
+static void test_zero_shift(void)
+{
+    preset(NULL);
+    set_scan(15, 100);
+    boot();
+    unsigned before = writes;
+    alternating = true;
+    exchange("calib_curr_zero_shift\r");
+    assert(snapshot().busy && !snapshot().meter.revision);
+    settle();
+    alternating = false;
+    assert(strstr(reply, "OK curr zero_shift ADC=100.5 value=0mA min=100 max=101"));
+    assert(strstr(reply, "curr measured zero=100.5 A=118.3125/1000mA B=189.25/5000mA"));
+    exchange("calib_volt_zero_shift\r");
+    settle();
+    assert(strstr(reply, "volt measured zero=15 A=1864.4375/24182mV B=-"));
+    wm_runtime_snapshot_t frame = snapshot();
+    assert(frame.meter.revision == 2 && writes == before);
+    assert(wm_convert_q4(&frame.meter.curves.channel[WM_CURRENT], 3028) == 5000);
+    exchange("calib_cancel\r");
+    exchange("calib_view\r");
+    assert(strstr(reply, "calibration=clean") && strstr(reply, "zero=99.8125 A=117.625/1000mA"));
 }
 
 // -----------------------------------------------------------------------------

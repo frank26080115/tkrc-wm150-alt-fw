@@ -10,7 +10,8 @@ typedef enum
 {
     WM_POINT_ZERO,
     WM_POINT_A,
-    WM_POINT_B
+    WM_POINT_B,
+    WM_POINT_ZERO_SHIFT  /* Capture only. Translate existing A and B with zero. */
 } wm_point_t;
 
 typedef enum

@@ -179,7 +179,7 @@ The [compiled defaults](../src/settings_store.c) also use PA4 codes 294 and 2988
 
 The diagnostic PA7 reading also changed with load, roughly 208, 220, 246 and 270 counts at 0, 1, 3 and 5 A. It returned near 208 after unloading. The circuit function remains unknown.
 
-These are starting values for other boards. Above 5 A the firmware extrapolates the A–B slope. Neither high-current accuracy nor fast-mode accuracy was verified by this test. A new zero changes the first segment because the other points are absolute. Clear or replace conflicting references when recalibrating.
+These are starting values for other boards. Above 5 A the firmware extrapolates the A–B slope. Neither high-current accuracy nor fast-mode accuracy was verified by this test. `calib_curr_zero` changes the first segment because the other points are absolute. Use `calib_curr_zero_shift` to correct the offset at a chosen input voltage while retaining both measured slopes.
 
 ## Next measurement to prioritize
 

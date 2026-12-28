@@ -471,9 +471,11 @@ Operate on a RAM working copy with a separate last-committed copy. Commands run 
 | Command | Argument | Action |
 | --- | --- | --- |
 | `calib_volt_zero` | None | Capture PA4 at zero applied voltage. |
+| `calib_volt_zero_shift` | None | Capture PA4 at zero voltage and translate existing voltage references. |
 | `calib_volt_a` | mV | Capture PA4 at reference A. |
 | `calib_volt_b` | mV | Capture PA4 at reference B. |
 | `calib_curr_zero` | None | Capture PA6 at zero current. |
+| `calib_curr_zero_shift` | None | Capture PA6 at zero current and translate existing current references. |
 | `calib_curr_a` | mA | Capture PA6 at reference A. |
 | `calib_curr_b` | mA | Capture PA6 at reference B. |
 | `slow_sample` | None | Average PA4 and PA6 over one second without changing calibration. |
@@ -488,6 +490,8 @@ Operate on a RAM working copy with a separate last-committed copy. Commands run 
 **Deferred calibration.** `slow_sample` uses 9,524 consecutive full scans (1,000,020 µs nominal) for both channels. Freeze the raw sums and extrema at that boundary even if the console stalls. Report ADC means rounded to 1/16 count, calibrated mV and mA from the unrounded raw means, and raw minimum and maximum. Flag each channel that reaches 4,095 as clipped. Abort on a scan failure or USB session loss. The command leaves the working points and curve revision unchanged.
 
 The four `_set` commands accept the positive integer reference followed by the absolute ADC count with up to four decimal places. Round once to the nearest 1/16 count and reject codes at either rail. Apply the same ordering and curve validation as a capture. No new sample or flash write occurs.
+
+**Zero shift.** Use the same 953 scans as a normal zero capture. In signed sixteenths of a count, add the new zero minus the working zero (zero counts if absent) to the ADC coordinate of each populated reference on that channel. Keep physical values and missing references unchanged. Reject the whole change if either coordinate would leave the ADC range or the curve fails validation. With no references, use the normal zero-only rules, including the fixed 160 A full-scale endpoint for current. Report the resulting channel and leave persistence to `calib_save`.
 
 **Direct capture procedure**
 

@@ -63,6 +63,14 @@ Hold the input steady during each capture and wait for the prompt before issuing
 | Lower point A | `calib_volt_a 12000` at 12 V | `calib_curr_a 1000` at 1 A |
 | Higher point B | `calib_volt_b 24000` at 24 V | `calib_curr_b 5000` at 5 A |
 
+### Adjust zero while keeping the calibrated slopes
+
+Use `calib_volt_zero_shift` at verified 0 V or `calib_curr_zero_shift` with the load off. Both take no arguments. For current, keep the input near the normal operating voltage because the offset varies with input voltage.
+
+If zero increases by 2.5 ADC counts, each existing reference also moves up by 2.5 counts. The mV or mA values stay fixed. The command reports the updated points. Use `calib_save` to keep them.
+
+The ordinary `_zero` commands leave A and B fixed. If neither point exists, both methods use the nominal conversion.
+
 ### Record a sample and enter the reference later
 
 `slow_sample` averages voltage and current over the same second without changing calibration. Record the external instrument readings during that second and keep the corresponding `ADC` numbers. Example output

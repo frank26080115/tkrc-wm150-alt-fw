@@ -48,9 +48,11 @@ static const command_t commands[] = {
     {"layout_save", "Save layout only", SAVE_LAYOUT, 0, 0},
     {"slow_sample", "One-second voltage and current averages", SLOW_SAMPLE, 0, 0},
     {"calib_volt_zero", "Capture zero voltage", CAPTURE, WM_VOLTAGE, WM_POINT_ZERO},
+    {"calib_volt_zero_shift", "Capture zero and shift voltage A/B", CAPTURE, WM_VOLTAGE, WM_POINT_ZERO_SHIFT},
     {"calib_volt_a", "<mV> Capture voltage A", CAPTURE, WM_VOLTAGE, WM_POINT_A},
     {"calib_volt_b", "<mV> Capture voltage B", CAPTURE, WM_VOLTAGE, WM_POINT_B},
     {"calib_curr_zero", "Capture zero current", CAPTURE, WM_CURRENT, WM_POINT_ZERO},
+    {"calib_curr_zero_shift", "Capture zero and shift current A/B", CAPTURE, WM_CURRENT, WM_POINT_ZERO_SHIFT},
     {"calib_curr_a", "<mA> Capture current A", CAPTURE, WM_CURRENT, WM_POINT_A},
     {"calib_curr_b", "<mA> Capture current B", CAPTURE, WM_CURRENT, WM_POINT_B},
     {"calib_volt_a_set", "<mV> <ADC>", SET_REFERENCE, WM_VOLTAGE, WM_POINT_A},
@@ -67,7 +69,7 @@ static const command_t commands[] = {
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])
 
 static const char *const policies[] = {"random", "knob", "small", "large"};
-static const char *const points[] = {"zero", "a", "b"};
+static const char *const points[] = {"zero", "a", "b", "zero_shift"};
 static const char *const units[] = {[WM_VOLTAGE] = "mV", [WM_CURRENT] = "mA"};
 static const char *const pages[] = {"erased", "invalid", "valid", "newer"};
 static const char *const health[] = {
@@ -508,14 +510,16 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         pending = runtime_slow_sample();
         break;
     case CAPTURE:
-        if (cmd->point == WM_POINT_ZERO ? args != NULL : !positive_decimal(args, &value))
+    {
+        bool zero = cmd->point == WM_POINT_ZERO || cmd->point == WM_POINT_ZERO_SHIFT;
+        if (zero ? args != NULL : !positive_decimal(args, &value))
         {
-            text(cmd->point == WM_POINT_ZERO ? "ERR no arguments expected\r\n" :
-                 "ERR expected positive decimal integer\r\n");
+            text(zero ? "ERR no arguments expected\r\n" : "ERR expected positive decimal integer\r\n");
             return;
         }
         pending = runtime_capture(cmd->channel, cmd->point, value);
         break;
+    }
     case SAVE_LAYOUT:
         pending = runtime_save(WM_SAVE_LAYOUT);
         break;
@@ -778,6 +782,10 @@ static void finish_request(void)
         }
         show_range(&cap->raw[cap->channel]);
         text("\r\n");
+        if (event.ok && cap->point == WM_POINT_ZERO_SHIFT)
+        {
+            show_channel(cap->channel, &s.working.channel[cap->channel]);
+        }
     }
     else
     {
