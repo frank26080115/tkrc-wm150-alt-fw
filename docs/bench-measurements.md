@@ -157,6 +157,10 @@ A least-squares fit to all 2,200 readings gave `code(t) ≈ 23.2 + 315.0 × exp(
 
 ## Default calibration
 
+![Measured current response, deviations from the endpoint line and the zero shift with input voltage](bench-calibration.png)
+
+The line through the unrounded 0 and 5 A means has a slope of 17.7425 counts/A. Relative to that line the 1 A mean is high by 5.24 mA and the 3 A mean is high by 1.58 mA. Both deviations fall within the scatter of repeated captures. The firmware uses a separate segment above 1 A, so its 3 A result differs from this straight-line comparison. The two voltage references alone cannot reveal voltage nonlinearity.
+
 For the follow-up measurements the WM150 ran in five-channel meter mode with USB and the probe connected. The Atorch electronic load was on the output. Each CLI capture averages 953 new scans and rounds to 1/16 count. All captures were temporary and were canceled after each block. The firmware stores absolute ADC coordinates in sixteenths of a count.
 
 With the supply removed and the WM150 input shorted, 12 captures averaged 18.391 on PA4 and 95.573 on PA6. The voltage zero rounds to 18.375. With the input powered and the load disabled, the voltmeter at the input read 24.182 V. PA4 averaged 1,867.8125 and PA6 averaged 99.819 over ten captures per channel after discarding two initial captures for settling. Use this powered, unloaded PA6 value as the current zero for the load tests. The two offsets differ by about four counts, so a single fixed current zero cannot match both conditions.
