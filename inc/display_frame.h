@@ -10,6 +10,8 @@
 #define DISPLAY_HEIGHT  240U
 
 /* Shared by the full-frame renderer and partial LCD updates. */
+#define PLOT_TOP_MARGIN       5U
+#define PLOT_HEIGHT          (100U - PLOT_TOP_MARGIN)
 #define POWER_TEXT_TOP      208U
 #define POWER_TEXT_HEIGHT    12U
 #define POWER_BAR_TOP       203U

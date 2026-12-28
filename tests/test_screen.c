@@ -197,10 +197,11 @@ static void test_history_and_gaps(void)
     render(true);
     column(315, 0, 100, 100, VOLTS);
     column(316, 0, 100, 99, VOLTS);
-    column(317, 0, 99, 0, VOLTS);
+    column(317, 0, 99, 5, VOLTS);
+    column(317, 101, 99, 5, AMPS);
     column(318, 0, 100, 100, VOLTS);
-    column(319, 0, 100, 49, VOLTS);
-    column(319, 101, 100, 49, AMPS);
+    column(319, 0, 100, 52, VOLTS);
+    column(319, 101, 100, 52, AMPS);
 
     setup(false);
     for (unsigned i = 0; i < 900; ++i)
@@ -220,7 +221,7 @@ static void test_history_and_gaps(void)
     state.now_ms += 100;
     unsigned words = panel_words;
     render(false);
-    assert(panel_words == words + 2 * 119 * 100);
+    assert(panel_words == words + 2 * 119 * 95);
     check_pattern(904, 200, 10000, 10000);
     state.large = false;
     render(false);
@@ -258,8 +259,8 @@ static void test_scale_and_revision(void)
     put(4095, 4095);
     state.now_ms += 200;
     render(false);
-    column(319, 0, 100, 0, VOLTS);
-    column(319, 101, 100, 0, AMPS);
+    column(319, 0, 100, 5, VOLTS);
+    column(319, 101, 100, 5, AMPS);
     panel_expect_roboto(20, PANEL_LARGE_BASELINE, "102.4", &wm_roboto_large, VOLTS);
     panel_expect_roboto(46, 101 + PANEL_LARGE_BASELINE, "164", &wm_roboto_large, AMPS);
     panel_expect_roboto(38, 220, "OVRW", &wm_roboto_16, POWER);
@@ -271,12 +272,12 @@ static void test_scale_and_revision(void)
     latest(200, 125);
     put(200, 125);
     render(true);
-    column(319, 0, 100, 49, VOLTS);
+    column(319, 0, 100, 52, VOLTS);
     state.meter.curves.channel[WM_VOLTAGE].slope_q32[0] *= 3;
     ++state.meter.revision;
     render(false);
-    column(319, 0, 100, 40, VOLTS);
-    column(319, 101, 100, 49, AMPS);
+    column(319, 0, 100, 43, VOLTS);
+    column(319, 101, 100, 52, AMPS);
     panel_expect_roboto(20, 56, "5.0V", &wm_roboto_16, VOLTS);
     state.now_ms += 200;
     render(false);
@@ -343,7 +344,7 @@ static void test_cadence(void)
     put(400, 100);
     state.now_ms += 100;
     render(false);
-    assert(panel_words == words + 263 * 100);
+    assert(panel_words == words + 263 * 95);
 }
 
 static void test_footer_cycle(void)
@@ -427,7 +428,7 @@ static void test_slow_display(void)
      * immutable until the next animation or an explicit invalidation. */
     render(false);
     bar(50);
-    column(319, 0, 100, 74, VOLTS);
+    column(319, 0, 100, 75, VOLTS);
     state.now_ms += 100;
     screen_meter(false);
     panel_hold = true;
@@ -441,7 +442,7 @@ static void test_slow_display(void)
     panel_hold = false;
     render(false);
     assert(screen_stats().frames == 3 && screen_stats().number_updates == 2);
-    column(319, 0, 20, 10, VOLTS);
+    column(319, 0, 24, 14, VOLTS);
     bar(199);
     unsigned windows = panel_windows;
     render(false);
@@ -483,7 +484,7 @@ static void test_invalidated_frame(void)
     assert(!panel_windows && screen_stats().invalidated == 1);
     render(false);
     assert(screen_stats().frames == 1);
-    column(319, 0, 49, 49, VOLTS);
+    column(319, 0, 52, 52, VOLTS);
 }
 
 static void test_fast_label(void)
@@ -614,7 +615,7 @@ static void column(unsigned x, unsigned top, unsigned previous, unsigned y, uint
     for (unsigned row = 0; row < 100; ++row)
     {
         bool lit = (previous <= row && row <= y) || (y <= row && row <= previous);
-        bool dot = x < 319 && (319 - x) % 40 == 0 && row % 2 == 0;
+        bool dot = x < 319 && (319 - x) % 40 == 0 && row >= 5 && row % 2 == 1;
         uint16_t background = dot ? 0x2104U : 0;
         assert(panel_pixels[top + row][x] == (lit ? color : background));
     }
@@ -629,8 +630,8 @@ static void check_pattern(unsigned count, unsigned divider, unsigned voltage_ran
         unsigned index = count - 320 + x;
         unsigned v = (index * 7 % 401) * 25;
         unsigned a = (index * 5 % 251) * 40;
-        unsigned yv = 99U - (unsigned)(99.0 * v / voltage_range + 0.5);
-        unsigned ya = 99U - (unsigned)(99.0 * a / current_range + 0.5);
+        unsigned yv = 99U - (unsigned)(94.0 * v / voltage_range + 0.5);
+        unsigned ya = 99U - (unsigned)(94.0 * a / current_range + 0.5);
         column(x, 0, prev_v, yv, VOLTS);
         column(x, 101, prev_i, ya, AMPS);
         prev_v = yv;

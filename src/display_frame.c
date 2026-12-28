@@ -244,7 +244,9 @@ static void project(display_column_t *columns, unsigned width, const wm_curve_t 
             continue;
         }
         uint32_t value = wm_convert_q4(curve, col->raw);
-        unsigned y = value >= limit ? 0 : 99U - (99U * value + limit / 2U) / limit;
+        /* The baseline stays at row 99. Even clipped peaks leave the margin black. */
+        unsigned y = value >= limit ? PLOT_TOP_MARGIN
+                                    : 99U - ((PLOT_HEIGHT - 1U) * value + limit / 2U) / limit;
         col->y.top = previous < y ? previous : y;
         col->y.bottom = previous < 100 && previous > y ? previous : y;
         previous = y;
@@ -298,11 +300,11 @@ static void draw_band(const display_frame_t *frame, const display_rect_t *rect,
     {
         draw_reading(f, ch == WM_CURRENT, row, pixels);
     }
-    if (rect->x + rect->width > d + 1U)
+    if (row >= PLOT_TOP_MARGIN && rect->x + rect->width > d + 1U)
     {
         /* Fixed dots behind the trace. Only touch grid columns on alternate
          * rows, counting back from the newest sample at the right edge. */
-        if ((row & 1U) == 0)
+        if (((row - PLOT_TOP_MARGIN) & 1U) == 0)
         {
             unsigned x = DISPLAY_WIDTH - 1U;
             while (x > d + GRID_STEP)

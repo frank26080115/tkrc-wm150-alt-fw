@@ -219,11 +219,11 @@ static void queue_changes(const display_fields_t *previous)
     unsigned plot_bytes = (319U - d) * sizeof(display_column_t);
     if (memcmp(rows[WM_VOLTAGE], frame.trace[WM_VOLTAGE], plot_bytes))
     {
-        queue_rect(d + 1, 0, 319 - d, 100);
+        queue_rect(d + 1, PLOT_TOP_MARGIN, 319 - d, PLOT_HEIGHT);
     }
     if (memcmp(rows[WM_CURRENT], frame.trace[WM_CURRENT], plot_bytes))
     {
-        queue_rect(d + 1, 101, 319 - d, 100);
+        queue_rect(d + 1, 101 + PLOT_TOP_MARGIN, 319 - d, PLOT_HEIGHT);
     }
 }
 

@@ -312,10 +312,10 @@ Leave four pixels of padding on each side of the small field and seven around th
 | Large | 119 | 2.975 s | 2.950 s |
 
 - Given the next write index `next`, draw sample `(next + 327 − k) % 328` at `X = 319 − k` for `0 ≤ k < min(valid_count, W)`. This puts the newest pair at X = 319. Leave any unfilled columns blank on the left. On layout changes crop or reveal older entries from the same ring.
-- Draw fixed vertical guides behind both traces every 40 columns, about one second apart. Count left from X = 319 so both layouts share guides at X = 279 and 239. The wider plot also shows X = 199, 159, 119 and 79. Use grey `#222222` (RGB565 `0x2104`) on alternating rows starting at the top of each band. Draw the trace over the dots in the same row buffer.
+- Leave the first five rows of each plot black, including above the guides. Draw fixed vertical guides behind both traces every 40 columns, about one second apart. Count left from X = 319 so both layouts share guides at X = 279 and 239. The wider plot also shows X = 199, 159, 119 and 79. Use grey `#222222` (RGB565 `0x2104`) on alternating rows starting at relative row 5. Draw the trace over the dots in the same row buffer.
 - Connect consecutive valid Y values with a line or vertical span for continuity. Each column has exactly one measured point per trace. Break the line at gaps. An impulse between 25 ms captures may appear only in the raw USB extrema.
 - Start at 10 A and 10 V. Independently advance to the smallest adequate range whenever a recorded filtered value exceeds the current limit. Current must use 10, 20, 40, 80, 160 A. Voltage must use 10, 25, 50 V. Track peaks at insertion so an intervening peak survives a skipped redraw. Never decrease the range during the session. Omit scale labels. Clip excess values to the top edge at 50 V or 160 A. Keep actual numeric readings visible even when a trace is clipped.
-- Map a physical value to `Y = band_bottom − round(99 × clamp(value / limit, 0, 1))`. Reproject all visible points after a range or calibration change. Keep each frame's settings and range fixed throughout rendering.
+- Map a physical value to `Y = band_bottom − round(94 × clamp(value / limit, 0, 1))`. The drawable rows are Y = 5–99 for voltage and Y = 106–200 for current. Reproject all visible points after a range or calibration change. Keep each frame's settings and range fixed throughout rendering.
 
 ### Rendering schedule and bandwidth
 
@@ -325,7 +325,7 @@ Latch **all numeric text** together at most once per 200 ms, even when repaintin
 
 Stream RGB565 rows with two 320-word buffers, reserving the LCD bus until the final word shifts out. While DMA sends one row, prepare the other. Set the address window once per rectangle. Handle receive-side data or use a verified transmit-only SPI mode. A DMA completion frees the source buffer but does not guarantee the final SPI bit has left the pin. Release chip select only after the peripheral is idle. Validate continuous chip select on the panel.
 
-At 18 MHz the minimum wire time is `pixel_count × 16 / 18,000,000` seconds. Both small-layout plots take **46.76 ms** together, both large-layout plots **21.16 ms**, a full screen **68.27 ms**. These exclude command overhead and CPU work. Repaint only changed rectangles, especially text. If still busy at the next animation deadline, coalesce to the newest frame and count the miss. Never queue an unbounded sequence of redraws.
+At 18 MHz the minimum wire time is `pixel_count × 16 / 18,000,000` seconds. Partial plot updates skip the black margins and send 95 rows per plot. Both small-layout plots take **44.42 ms** together, both large-layout plots **20.10 ms**, a full screen **68.27 ms**. These exclude command overhead and CPU work. Repaint only changed rectangles, especially text. If still busy at the next animation deadline, coalesce to the newest frame and count the miss. Never queue an unbounded sequence of redraws.
 
 ## 7. USB console, logging and calibration
 
