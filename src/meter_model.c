@@ -113,7 +113,7 @@ void wm_log_stop(wm_model_t *m)
     reset_window(m);
 }
 
-bool wm_log_close(wm_model_t *m, uint32_t now_ms, wm_log_window_t *window)
+bool wm_log_close(wm_model_t *m, uint32_t now_ms, uint16_t pwm_us, wm_log_window_t *window)
 {
     if (!m->logging)
     {
@@ -124,6 +124,7 @@ bool wm_log_close(wm_model_t *m, uint32_t now_ms, wm_log_window_t *window)
     if (valid)
     {
         window->millis = now_ms;
+        window->pwm_us = pwm_us;
         window->charge_ma_us = m->latest.charge_ma_us;
         window->revision = m->latest.revision;
         window->curves = m->latest.curves;

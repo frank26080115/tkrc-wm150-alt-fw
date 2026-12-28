@@ -208,7 +208,7 @@ static void test_preview_charge(void)
     wm_log_window_t window;
     wm_log_start(&model);
     assert(wm_model_scan(&model, scan, 0));
-    assert(wm_log_close(&model, 1, &window));
+    assert(wm_log_close(&model, 1, 0, &window));
     assert(wm_log_values(&window, WM_CURRENT).mean == 32000);
     assert(wm_live_values(&model.latest).power_mw == 636000);
     wm_log_stop(&model);

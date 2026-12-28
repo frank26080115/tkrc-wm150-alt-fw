@@ -135,7 +135,8 @@ the open window. Each CSV start waits a full interval for its first row.
 | `end_log` or `end_adc` | Stop the corresponding CSV and return `OK` and the prompt |
 | `start_fast` | Hold the last PWM command and send raw pairs until MCU reset |
 
-Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh`.
+Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh,pwm_us`.
+The final field is the commanded servo pulse width in microseconds at the end of the window, or 0 when PWM is disabled.
 The meter averages raw codes before calibration and integrates current
 separately on every scan. ADC rows contain `millis,PA3,PA4,PA6,PA7,PB0`.
 Both use ASCII with CRLF. The unsigned millisecond tick wraps at 2³².

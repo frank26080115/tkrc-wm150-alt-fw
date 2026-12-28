@@ -38,11 +38,11 @@ static void test_default_current(void)
     assert(wm_curves_prepare(&window.curves, &(wm_settings_t){0}));
     window.raw[WM_VOLTAGE].count = 1;
     window.raw[WM_CURRENT].count = 1;
-    expect_measurement(&window, "0,0.00,0.00,0.00,0.00,0.00,0.00,0.000\r\n");
+    expect_measurement(&window, "0,0.00,0.00,0.00,0.00,0.00,0.00,0.000,0\r\n");
     window.raw[WM_CURRENT] = (wm_raw_stats_t){819, 819, 819, 1};
-    expect_measurement(&window, "0,0.00,32.00,0.00,0.00,32.00,32.00,0.000\r\n");
+    expect_measurement(&window, "0,0.00,32.00,0.00,0.00,32.00,32.00,0.000,0\r\n");
     window.raw[WM_CURRENT] = (wm_raw_stats_t){4095, 4095, 4095, 1};
-    expect_measurement(&window, "0,0.00,160.00,0.00,0.00,160.00,160.00,0.000\r\n");
+    expect_measurement(&window, "0,0.00,160.00,0.00,0.00,160.00,160.00,0.000,0\r\n");
 }
 
 static void test_nonlinear_window(void)
@@ -67,13 +67,13 @@ static void test_nonlinear_window(void)
     {
         assert(wm_model_scan(&model, scans[i % 2], 12200 + (i + 1) * 105U / 1000U));
     }
-    assert(wm_log_close(&model, 12307, &window));
+    assert(wm_log_close(&model, 12307, 1501, &window));
     /* Mean code 1100 is 5 A. Charge instead integrates the two endpoints
      * at 2.5 and 10 A for 510 scans each, or 0.1859375 mAh in all. */
-    expect_measurement(&window, "12307,24.08,5.00,24.00,24.15,2.50,10.00,0.186\r\n");
+    expect_measurement(&window, "12307,24.08,5.00,24.00,24.15,2.50,10.00,0.186,1501\r\n");
     assert(wm_model_scan(&model, scans[0], 12308));
-    assert(wm_log_close(&model, 12308, &window));
-    expect_measurement(&window, "12308,24.00,2.50,24.00,24.00,2.50,2.50,0.186\r\n");
+    assert(wm_log_close(&model, 12308, 0, &window));
+    expect_measurement(&window, "12308,24.00,2.50,24.00,24.00,2.50,2.50,0.186,0\r\n");
 }
 
 static void test_fractional_window(void)
@@ -87,9 +87,9 @@ static void test_fractional_window(void)
     window.raw[WM_VOLTAGE] = (wm_raw_stats_t){49, 50, 99, 2};
     window.raw[WM_CURRENT] = (wm_raw_stats_t){99, 100, 199, 2};
     window.charge_ma_us = 3598199999U;
-    expect_measurement(&window, "7,0.99,4.98,0.98,1.00,4.95,5.00,0.999\r\n");
+    expect_measurement(&window, "7,0.99,4.98,0.98,1.00,4.95,5.00,0.999,0\r\n");
     ++window.charge_ma_us;
-    expect_measurement(&window, "7,0.99,4.98,0.98,1.00,4.95,5.00,1.000\r\n");
+    expect_measurement(&window, "7,0.99,4.98,0.98,1.00,4.95,5.00,1.000,0\r\n");
 }
 
 // -----------------------------------------------------------------------------
@@ -133,13 +133,13 @@ static void test_row_limits(void)
     assert(wm_curves_prepare(&window.curves, &settings));
     window.raw[WM_CURRENT] = window.raw[WM_VOLTAGE] = (wm_raw_stats_t){4095, 4095, 4095, 1};
     expect_measurement(&window, "4294967295,1.00,4294967.30,1.00,1.00,"
-                                "4294967.30,4294967.30,5124095576.030\r\n");
+                                "4294967.30,4294967.30,5124095576.030,0\r\n");
 
     /* Exercise the conservative 93-byte bound even though settings would
      * reject the two maximum slopes together due to the power limit. */
     window.curves.channel[WM_VOLTAGE] = window.curves.channel[WM_CURRENT];
     expect_measurement(&window, "4294967295,4294967.30,4294967.30,4294967.30,"
-                                "4294967.30,4294967.30,4294967.30,5124095576.030\r\n");
+                                "4294967.30,4294967.30,4294967.30,5124095576.030,0\r\n");
 }
 
 static void test_invalid_windows(void)

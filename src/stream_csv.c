@@ -10,7 +10,7 @@
 
 /* Maximum widths at UINT32_MAX ms, UINT32_MAX mV/mA and UINT64_MAX mA.us.
  * Count separators and CRLF as well. USB may split the row across packets. */
-_Static_assert(WM_CSV_CAPACITY >= 10 + 6 * 10 + 14 + 7 + 2, "Measurement row too long");
+_Static_assert(WM_CSV_CAPACITY >= 10 + 6 * 10 + 14 + 5 + 8 + 2, "Measurement row too long");
 _Static_assert(WM_CSV_CAPACITY >= 10 + WM_RANK_COUNT * 5 + 2, "ADC row too long");
 
 // -----------------------------------------------------------------------------
@@ -49,6 +49,8 @@ size_t wm_csv_measurement(uint8_t out[WM_CSV_CAPACITY], const wm_log_window_t *w
     uah += window->charge_ma_us % MA_US_PER_UAH >= MA_US_PER_UAH / 2U;
     *p++ = ',';
     p = decimal(p, uah, 3);
+    *p++ = ',';
+    p = decimal(p, window->pwm_us, 0);
     *p++ = '\r';
     *p++ = '\n';
     return (size_t)(p - out);

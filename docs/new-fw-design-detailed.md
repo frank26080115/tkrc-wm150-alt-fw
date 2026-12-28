@@ -414,11 +414,12 @@ If the ring fills, discard incoming batches whole and keep sampling. Never overw
 | 6 | `min_A` | Current at minimum raw current code, A, two decimals |
 | 7 | `max_A` | Current at maximum raw current code, A, two decimals |
 | 8 | `charge_mAh` | Cumulative charge at the same boundary, proposed three decimals |
+| 9 | `pwm_us` | Commanded servo pulse width at window close in whole microseconds, 0 when disabled |
 
 Example row
 
 ```csv
-12300,24.08,5.03,24.00,24.15,4.91,5.18,17.125
+12300,24.08,5.03,24.00,24.15,4.91,5.18,17.125,1500
 ```
 
 Maintain the following independent state **for each** of PA4 voltage and PA6 current. Update from the unfiltered 12-bit code for every completed scan. Keep both channels in the same window.

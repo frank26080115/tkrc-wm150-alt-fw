@@ -523,8 +523,8 @@ static void test_csv_cadence(void)
                  * scans in cumulative charge. 12 A gives 0.35 uAh per scan. */
                 unsigned count = before.sequence + (ms * 1000U - fraction + 104U) / 105U;
                 unsigned uah = (count * 35U + 50U) / 100U;
-                snprintf(expected, sizeof expected, "%u,24.00,12.00,24.00,24.00,12.00,12.00,%u.%03u\r\n",
-                         start + ms, uah / 1000U, uah % 1000U);
+                snprintf(expected, sizeof expected, "%u,24.00,12.00,24.00,24.00,12.00,12.00,%u.%03u,%u\r\n",
+                         start + ms, uah / 1000U, uah % 1000U, snapshot().pwm.width_us);
             }
             assert(offset + strlen(expected) <= reply_len);
             assert(!memcmp(reply + offset, expected, strlen(expected)));
@@ -557,6 +557,7 @@ static void test_csv_windows(void)
     preset(&calibration);
     set_scan(0, 100);
     boot();
+    assert(runtime_set_pwm(1501));
     while (get_tick_ms() < 12200)
     {
         step(false);
@@ -570,7 +571,7 @@ static void test_csv_windows(void)
     }
     assert(get_tick_ms() == 12307 && !usb_cdc_tx_ready());
     drain();
-    assert(!strcmp(reply, "start_log 100\r\nOK\r\n12307,24.08,5.00,24.00,24.15,2.50,10.00,0.186\r\n"));
+    assert(!strcmp(reply, "start_log 100\r\nOK\r\n12307,24.08,5.00,24.00,24.15,2.50,10.00,0.186,1501\r\n"));
 
     /* All samples after the swap are new, including one voltage impulse. */
     reply_len = 0;
@@ -583,7 +584,7 @@ static void test_csv_windows(void)
         step(true);
     }
     reply[reply_len] = 0;
-    assert(!strcmp(reply, "12407,10.01,0.00,10.00,20.00,0.00,0.00,0.186\r\n"));
+    assert(!strcmp(reply, "12407,10.01,0.00,10.00,20.00,0.00,0.00,0.186,1501\r\n"));
 
     send_line("start_log 25\r");
     for (unsigned i = 0; i < 2500; ++i)
@@ -594,7 +595,7 @@ static void test_csv_windows(void)
     uint32_t delayed = get_tick_ms();
     drain();
     char expected[128];
-    snprintf(expected, sizeof expected, "OK\r\n%u,20.00,5.00,18.00,22.00,5.00,5.00,0.551\r\n", delayed);
+    snprintf(expected, sizeof expected, "OK\r\n%u,20.00,5.00,18.00,22.00,5.00,5.00,0.551,1501\r\n", delayed);
     assert(!strcmp(reply, expected));
     runtime_adc_fault_isr();
     reply_len = 0;
@@ -609,6 +610,7 @@ static void test_csv_windows(void)
     }
     reply[reply_len] = 0;
     assert(strstr(reply, ",22.00,5.00,22.00,22.00,5.00,5.00,"));
+    assert(strstr(reply, ",0\r\n"));
     exchange("end_log\r");
     assert(!strcmp(reply, "OK\r\n> "));
 
@@ -739,8 +741,8 @@ static void test_fast_usb(void)
             assert(!usb_cdc_tx_ready() && btable_ep[EP_ID(CDC_IN_EP)].tx_count == 64);
             uint64_t uah = ((uint64_t)snapshot().meter.sequence * 4000000000U * 105 + 1800000) / 3600000;
             snprintf(expected, sizeof expected,
-                     "%u,1.00,4000000.00,1.00,1.00,4000000.00,4000000.00,%u.%03u\r\nOK\r\n",
-                     start + 25, (unsigned)(uah / 1000), (unsigned)(uah % 1000));
+                     "%u,1.00,4000000.00,1.00,1.00,4000000.00,4000000.00,%u.%03u,%u\r\nOK\r\n",
+                     start + 25, (unsigned)(uah / 1000), (unsigned)(uah % 1000), snapshot().pwm.width_us);
             assert(strlen(expected) > 68);
         }
         else

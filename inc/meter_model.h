@@ -49,6 +49,7 @@ typedef struct
 {
     uint64_t charge_ma_us;
     uint32_t millis;
+    uint16_t pwm_us;  /* Command at window close, zero when disabled. */
     uint32_t revision;
     wm_raw_stats_t raw[WM_CHANNEL_COUNT];
     wm_curves_t curves;
@@ -85,7 +86,7 @@ void wm_model_snapshot(const wm_model_t *model, wm_snapshot_t *snapshot);
 void wm_log_start(wm_model_t *model);
 void wm_log_stop(wm_model_t *model);
 /* Close only when ready to emit. False means no row to send. */
-bool wm_log_close(wm_model_t *model, uint32_t now_ms, wm_log_window_t *window);
+bool wm_log_close(wm_model_t *model, uint32_t now_ms, uint16_t pwm_us, wm_log_window_t *window);
 wm_log_values_t wm_log_values(const wm_log_window_t *window, wm_channel_t channel);
 
 uint16_t wm_filtered_adc(const wm_snapshot_t *snapshot, wm_rank_t rank);

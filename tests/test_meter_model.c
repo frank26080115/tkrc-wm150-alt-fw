@@ -109,7 +109,7 @@ static void test_charge_and_cadence(void)
             if (periods[i] && now - last >= periods[i])
             {
                 wm_log_window_t w;
-                assert(wm_log_close(&m, now, &w));
+                assert(wm_log_close(&m, now, 0, &w));
                 assert(w.millis == now && w.raw[WM_CURRENT].count == n - seen);
                 assert(w.raw[WM_VOLTAGE].count == n - seen);
                 assert(w.charge_ma_us == UINT64_C(12000) * n * 105);
@@ -150,7 +150,7 @@ static void test_log_boundary(void)
         scan[WM_RANK_VOLTAGE] = i % 2 ? 3000 : 1000;
         assert(wm_model_scan(&m, scan, 12200 + (i + 1) * 105 / 1000));
     }
-    assert(wm_log_close(&m, 12307, &w));
+    assert(wm_log_close(&m, 12307, 0, &w));
     assert(w.millis == 12307 && w.revision == 0 && w.raw[WM_CURRENT].count == 1020);
     assert(w.charge_ma_us == (2500 + 510 * (2500 + 10000)) * 105U);
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
@@ -170,11 +170,11 @@ static void test_log_boundary(void)
     wm_log_values_t volts = wm_log_values(&w, WM_VOLTAGE);
     assert(current.mean == 5000 && current.minimum == 2500 && current.maximum == 10000);
     assert(volts.mean == 24000 && volts.minimum == 12000 && volts.maximum == 36000);
-    assert(!wm_log_close(&m, 12407, &w));
+    assert(!wm_log_close(&m, 12407, 0, &w));
     wm_log_start(&m);
     assert(wm_model_scan(&m, scan, 12408));
     wm_log_stop(&m);
-    assert(!wm_log_close(&m, 12408, &w) && m.raw[WM_CURRENT].count == 0);
+    assert(!wm_log_close(&m, 12408, 0, &w) && m.raw[WM_CURRENT].count == 0);
 }
 
 static void test_history(void)
@@ -266,29 +266,29 @@ static void test_faults_and_limits(void)
     uint16_t scan[] = {4095, 4095, 4095, 4095, 4095};
     wm_log_window_t w;
     wm_log_start(&m);
-    assert(!wm_log_close(&m, 0, &w));
+    assert(!wm_log_close(&m, 0, 0, &w));
     assert(wm_model_scan(&m, scan, 1));
     assert(wm_live_values(&m.latest).current_ma == 160000);
     assert(wm_live_values(&m.latest).voltage_mv == 52987);
     m.raw[WM_CURRENT].sum = UINT32_MAX - 4095;
     assert(wm_model_scan(&m, scan, 2) && !m.invalid_window);
     assert(wm_model_scan(&m, scan, 3) && m.invalid_window);
-    assert(!wm_log_close(&m, 3, &w));
+    assert(!wm_log_close(&m, 3, 0, &w));
     m.raw[WM_VOLTAGE].count = UINT32_MAX;
     assert(wm_model_scan(&m, scan, 4));
-    assert(!wm_log_close(&m, 4, &w));
-    assert(wm_model_scan(&m, scan, 5) && wm_log_close(&m, 5, &w));
+    assert(!wm_log_close(&m, 4, 0, &w));
+    assert(wm_model_scan(&m, scan, 5) && wm_log_close(&m, 5, 0, &w));
     assert(w.raw[WM_CURRENT].count == 1 && w.charge_ma_us == 5U * 160000 * 105);
 
     scan[WM_RANK_AUX] = 4096;
     assert(!wm_model_scan(&m, scan, 6));
     assert(m.latest.sequence == 5 && !m.latest.fresh && m.latest.charge_ma_us == w.charge_ma_us);
-    assert(!wm_log_close(&m, 6, &w));
+    assert(!wm_log_close(&m, 6, 0, &w));
     m.latest.charge_ma_us = UINT64_MAX - 1;
     scan[WM_RANK_AUX] = 0;
     assert(wm_model_scan(&m, scan, 7));
     assert(m.latest.charge_overflow && m.latest.charge_ma_us == UINT64_MAX);
-    assert(!wm_log_close(&m, 7, &w));
+    assert(!wm_log_close(&m, 7, 0, &w));
 }
 
 static void test_zero_drift(void)

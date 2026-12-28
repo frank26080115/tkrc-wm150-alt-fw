@@ -455,7 +455,7 @@ void runtime_session_lost(void)
 bool runtime_log_close(wm_log_window_t *window)
 {
     uint32_t mask = lock();
-    bool valid = wm_log_close(&model, get_tick_ms(), window);
+    bool valid = wm_log_close(&model, get_tick_ms(), ppm_status().width_us, window);
     __set_PRIMASK(mask);
     return valid;
 }
