@@ -22,7 +22,7 @@ typedef struct
 {
     display_rect_t rects[9];
     unsigned count, index, row;
-    bool open, retry, fault_patch;
+    bool open, retry, pulse_patch;
 } transfer_t;
 
 typedef struct
@@ -70,24 +70,24 @@ void screen_meter(bool first)
     }
     check_deadline(snapshot.now_ms);
 
-    if (tx.fault_patch)
+    if (tx.pulse_patch)
     {
         /* Finish the footer patch even if a layout or curve changed too. */
         send_next_row();
         return;
     }
 
-    /* A fault is independent of the last valid scan and text deadline.
-     * Stop after the in-flight row and repair this field before other work. */
-    if (schedule.valid && snapshot.pwm.fault && !frame.fields.fault)
+    /* Show release or shutdown without waiting for the next numeric refresh. */
+    bool pwm_off = !snapshot.pwm.active;
+    if (schedule.valid && pwm_off != frame.fields.pwm_off)
     {
         if (!cancel_meter())
         {
             return;
         }
-        frame.fields.fault = true;
-        display_pulse(frame.fields.pulse, 0, true);
-        tx.fault_patch = true;
+        frame.fields.pwm_off = pwm_off;
+        display_pulse(frame.fields.pulse, snapshot.pwm.width_us, pwm_off);
+        tx.pulse_patch = true;
         queue_pulse();
     }
     else if (schedule.valid && (snapshot.large != frame.fields.large ||
@@ -301,12 +301,12 @@ static void send_next_row(void)
         }
         /* A failed panel must not hold the fast ADC transition forever.
          * In meter mode rebuild from live data at the next deadline. */
-        tx.retry = tx.fault_patch = false;
+        tx.retry = tx.pulse_patch = false;
         tx.index = tx.count = 0;
         schedule.full = true;
         return;
     }
-    tx.retry = tx.fault_patch = false;
+    tx.retry = tx.pulse_patch = false;
     if (++tx.index == tx.count)
     {
         tx.index = tx.count = 0;
@@ -334,7 +334,7 @@ static bool cancel_meter(void)
     }
     if (tx.count)
     {
-        tx.open = tx.retry = tx.fault_patch = false;
+        tx.open = tx.retry = tx.pulse_patch = false;
         tx.index = tx.count = 0;
         /* After a storage pause or priority patch, some of the old frame
          * may be visible. The next snapshot restores the whole layout. */

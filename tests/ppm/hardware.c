@@ -13,12 +13,14 @@ volatile uint32_t timer_registers[20];
 uint32_t irq_mask;
 unsigned ppm_mock_starts, ppm_mock_first_compare;
 bool ppm_mock_fail_start;
+bool ppm_mock_external_high;
 static bool gpio_clock, timer_clock, gpio_low;
 static unsigned pin_mode;
 
 void ppm_mock_reset(void)
 {
     gpio_clock = timer_clock = gpio_low = ppm_mock_fail_start = false;
+    ppm_mock_external_high = false;
     ppm_mock_starts = ppm_mock_first_compare = irq_mask = pin_mode = 0;
 }
 
@@ -32,7 +34,16 @@ void ppm_mock_advance(uint32_t us)
 
 bool ppm_mock_low(void)
 {
+    if (ppm_mock_input())
+    {
+        return !ppm_mock_external_high;
+    }
     return gpio_low && pin_mode == GPIO_MODE_OUT_PP;
+}
+
+bool ppm_mock_input(void)
+{
+    return pin_mode == GPIO_MODE_IPD;
 }
 
 // -----------------------------------------------------------------------------
@@ -43,6 +54,7 @@ void gpio_init(uint32_t port, uint32_t mode, uint32_t speed, uint32_t pin)
 {
     assert(gpio_clock && port == GPIOA && pin == GPIO_PIN_8);
     assert(speed == GPIO_OSPEED_50MHZ);
+    assert(mode == GPIO_MODE_IPD || !ppm_mock_external_high);
     pin_mode = mode;
     if (mode == GPIO_MODE_AF_PP)
     {
@@ -57,10 +69,16 @@ void gpio_init(uint32_t port, uint32_t mode, uint32_t speed, uint32_t pin)
             TIMER_CCHP(TIMER0) = 0;
         }
     }
-    else
+    else if (mode != GPIO_MODE_IPD)
     {
         assert(ppm_mock_low());
     }
+}
+
+FlagStatus gpio_input_bit_get(uint32_t port, uint32_t pin)
+{
+    assert(gpio_clock && port == GPIOA && pin == GPIO_PIN_8 && ppm_mock_input());
+    return ppm_mock_external_high ? SET : RESET;
 }
 
 void gpio_bit_reset(uint32_t port, uint32_t pin)

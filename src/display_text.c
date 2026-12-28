@@ -226,9 +226,9 @@ void display_time(char out[12], uint32_t elapsed_ms)
     *end = '\0';
 }
 
-void display_pulse(char out[8], uint16_t us, bool fault)
+void display_pulse(char out[8], uint16_t us, bool disabled)
 {
-    if (fault)
+    if (disabled)
     {
         memcpy(out, "PWM OFF", 8);
         return;

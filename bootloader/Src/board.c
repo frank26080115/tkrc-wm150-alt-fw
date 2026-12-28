@@ -107,7 +107,8 @@ void board_prepare_application(void)
     /* Keep HXTAL, PLL x9, the bus dividers and flash wait states intact.
      * Application SystemInit checks RCU_CTL, RCU_CFG0 and FMC_WS before
      * reusing this 72 MHz clock. Keep both sides in sync if it changes. */
-    gpio_init(GPIOA, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_2MHZ, PWM_PIN);
+    /* Keep the weak PA8 pull-down across handoff until the application
+     * has checked the input and can enable the servo driver. */
     rcu_periph_clock_disable(RCU_GPIOA);
     rcu_periph_clock_disable(RCU_GPIOB);
 }

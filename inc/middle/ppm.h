@@ -11,16 +11,17 @@ typedef struct
     uint16_t width_us;      /* Last command, zero when disabled. */
     uint16_t low_q4;        /* Learned PB0 endpoints in ADC counts x 16. */
     uint16_t high_q4;
-    bool active;
-    bool fault;
+    bool active;           /* Both flags clear while waiting for PA8 to go low. */
+    bool fault;            /* Latched until reboot. */
 } ppm_status_t;
 
-/* Boot only. PA8 stays low until the first complete normal scan. */
+/* Boot only. Sample PA8 as a pulled-down input until released for 20 ms. */
 void setup_pulse_timer0(void);
 
 /* Supply the filtered PB0 position on each normal scan. Omitting calls
  * during a flash pause or in fast mode holds the last pulse and endpoints. */
 void ppm_sample(uint16_t knob_q4);
+void ppm_scan_gap(void);  /* Discard a partial release check across a flash pause. */
 /* Set 900..2100 us or resume the current filtered knob position if negative. */
 bool ppm_override(int32_t width_us, uint16_t knob_q4);
 void ppm_fault(void);      /* Disable output until reboot. */

@@ -24,6 +24,6 @@ void display_power(char out[6], uint32_t mw);
 void display_capacity(char out[16], uint64_t ma_us);
 void display_energy(char out[16], uint32_t wh, uint64_t remainder_uw_us);
 void display_time(char out[12], uint32_t elapsed_ms);
-void display_pulse(char out[8], uint16_t us, bool fault);
+void display_pulse(char out[8], uint16_t us, bool disabled);
 
 #endif /* WM150_DISPLAY_TEXT_H */

@@ -66,7 +66,7 @@ static uint32_t lock(void);
 
 void runtime_boot(void)
 {
-    /* Only called at reset. PA8 is already low and TIMER0 is stopped. */
+    /* Only called at reset. PA8 is an input and TIMER0 is stopped. */
     app = (runtime_state_t){0};
     cli_init();
     wm_session_boot(&session);
@@ -293,6 +293,7 @@ static void start_table(bool fast)
 {
     if (!fast && app.seeded)
     {
+        ppm_scan_gap();
         /* Fill long gaps here while DMA is stopped. The first completion
          * only needs to cover the few milliseconds of ADC setup. */
         wm_model_gap(&model, get_tick_ms());

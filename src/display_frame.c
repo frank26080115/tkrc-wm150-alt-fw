@@ -109,8 +109,8 @@ bool display_prepare(display_frame_t *frame, const wm_runtime_snapshot_t *snapsh
                            snapshot->meter.energy_remainder_uw_us);
         }
         display_time(f->elapsed, snapshot->elapsed_ms);
-        f->fault = snapshot->pwm.fault;
-        display_pulse(f->pulse, snapshot->pwm.width_us, f->fault);
+        f->pwm_off = !snapshot->pwm.active;
+        display_pulse(f->pulse, snapshot->pwm.width_us, f->pwm_off);
     }
     if (latch_numbers || layout_changed)
     {
@@ -347,7 +347,7 @@ static void draw_footer(const display_fields_t *f, unsigned y, uint16_t *pixels)
     display_text_row(pixels + 2, 104, y, f->capacity, &wm_unscii_8, 1, WHITE);
     display_text_row(pixels + time_x, 80, y, f->elapsed, &wm_unscii_8, 1, WHITE);
     display_text_row(pixels + pulse_x, DISPLAY_WIDTH - pulse_x, y, f->pulse,
-                     &wm_unscii_8, 1, f->fault ? RED : WHITE);
+                     &wm_unscii_8, 1, f->pwm_off ? RED : WHITE);
 }
 
 unsigned display_divider(bool large)

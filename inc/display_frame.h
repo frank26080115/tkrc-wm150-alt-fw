@@ -27,7 +27,7 @@ typedef struct
     display_reading_t voltage, current;
     char power[6];
     char capacity[16], elapsed[12], pulse[8];
-    bool large, fault;
+    bool large, pwm_off;
     uint8_t bar, power_x;
     uint32_t revision;
 } display_fields_t;

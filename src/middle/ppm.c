@@ -20,12 +20,19 @@
 #define PULSE_MIN_US        900U
 #define PULSE_MAX_US        2100U
 #define PWM_CONFIG          (TIMER_OC_MODE_PWM0 | TIMER_CHCTL0_CH0COMSEN)
+/* Span one 20 ms frame between the first and last low readings. */
+#define SERVO_FRAME_US      (WM_PULSE_OUTPUT_AUTO_RELOAD + 1U) /* 1 MHz counter */
+#define RELEASE_SCANS       (1U + (SERVO_FRAME_US + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
+
+/* Tell the bootloader this application can start with PA8 still held high. */
+static const char pa8_check[] __attribute__((used, section(".pa8_check"))) = {'P', 'A', '8', '?'};
 
 _Static_assert(KNOB_HIGH_SEED_Q4 > KNOB_LOW_SEED_Q4 && KNOB_HIGH_SEED_Q4 <= WM_ADC_Q4_MAX,
                "Invalid knob endpoint seeds");
 
 static ppm_status_t output;
 static bool manual;
+static unsigned low_scans;
 
 // -----------------------------------------------------------------------------
 // Function prototypes
@@ -43,7 +50,10 @@ static void drive_low(void);
 void setup_pulse_timer0(void)
 {
     rcu_periph_clock_enable(RCU_GPIOA);
-    drive_low();
+    /* PA8 doubles as the bootloader request input. Never force an externally
+     * held pin low in order to test whether it has been released. */
+    gpio_init(WM_PULSE_OUTPUT_PORT, GPIO_MODE_IPD, GPIO_OSPEED_50MHZ, WM_PULSE_OUTPUT_PIN);
+    low_scans = 0;
     rcu_periph_clock_enable(RCU_TIMER0);
     timer_deinit(WM_PULSE_OUTPUT_TIMER);
 
@@ -67,13 +77,35 @@ void ppm_sample(uint16_t knob_q4)
         return;
     }
 
+    if (!output.active)
+    {
+        /* A single low reading could be between two externally driven pulses.
+         * Once the timer owns PA8, its own high pulses must not retrigger this. */
+        if (gpio_input_bit_get(WM_PULSE_OUTPUT_PORT, WM_PULSE_OUTPUT_PIN) != RESET)
+        {
+            low_scans = 0;
+            return;
+        }
+        if (++low_scans < RELEASE_SCANS)
+        {
+            return;
+        }
+    }
+
     output.width_us = map_position(knob_q4);
     TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
     if (!output.active)
     {
-        /* Intentional direct servo output. The first pulse follows the knob,
-         * even at full travel. There is no arming step or startup warning. */
+        /* The first pulse follows the current filtered knob, even at full travel. */
         start_output();
+    }
+}
+
+void ppm_scan_gap(void)
+{
+    if (!output.active && !output.fault)
+    {
+        low_scans = 0;
     }
 }
 
@@ -108,7 +140,11 @@ void ppm_fault(void)
     TIMER_CHCTL2(WM_PULSE_OUTPUT_TIMER) &= ~TIMER_CHCTL2_CH0EN;
     TIMER_CCHP(WM_PULSE_OUTPUT_TIMER) &= ~TIMER_CCHP_POEN;
     TIMER_CTL0(WM_PULSE_OUTPUT_TIMER) &= ~TIMER_CTL0_CEN;
-    drive_low();
+    /* A fault before release must leave PA8 as a pulled-down input. */
+    if (low_scans >= RELEASE_SCANS)
+    {
+        drive_low();
+    }
 }
 
 ppm_status_t ppm_status(void)

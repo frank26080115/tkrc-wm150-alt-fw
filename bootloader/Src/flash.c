@@ -155,6 +155,13 @@ int flash_app_valid(void)
                        REG32(APP_BASE + LENGTH_OFFSET), REG32(APP_BASE + CRC_OFFSET));
 }
 
+int flash_app_checks_pa8(void)
+{
+    /* "PA8?" immediately follows the HID header and is covered by the CRC. */
+    return REG32(APP_BASE + LENGTH_OFFSET) >= CODE_OFFSET + 4U &&
+           REG32(APP_BASE + CODE_OFFSET) == 0x3F384150U;
+}
+
 int flash_header_valid(const uint8_t *header)
 {
     return header && read_word(header) == IMAGE_MAGIC &&

@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 static void test_first_pulse(void);
+static void test_release(void);
 static void test_travel(void);
 static void test_override(void);
 static void test_hold_and_reboot(void);
@@ -27,6 +28,7 @@ static void sweep(uint32_t low, uint32_t high);
 int main(void)
 {
     test_first_pulse();
+    test_release();
     test_travel();
     test_override();
     test_hold_and_reboot();
@@ -55,6 +57,44 @@ static void test_first_pulse(void)
         assert(TIMER_CH0CV(TIMER0) == 2100 && TIMER_CNT(TIMER0) == 1234);
         assert(TIMER_SWEVG(TIMER0) == 0 && ppm_mock_starts == 1);
     }
+}
+
+static void test_release(void)
+{
+    ppm_mock_reset();
+    ppm_mock_external_high = true;
+    setup_pulse_timer0();
+    assert(ppm_mock_input() && !ppm_override(1500, 0));
+    for (unsigned i = 0; i < 1000; ++i)
+    {
+        /* A periodic external pulse must restart the low interval. */
+        ppm_mock_external_high = i < 400 || i % 190 == 0;
+        ppm_sample(0);
+        assert(!ppm_status().active && !ppm_status().fault && ppm_mock_input());
+        assert(!ppm_status().width_us && !TIMER_CTL0(TIMER0));
+    }
+    ppm_mock_external_high = false;
+    ppm_scan_gap();
+    for (unsigned i = 0; i < 191; ++i)
+    {
+        ppm_sample(0);
+    }
+    assert(!ppm_mock_starts && !TIMER_CH0CV(TIMER0));
+    ppm_sample(2048 * 16);
+    assert(ppm_mock_first_compare == 1500 && ppm_status().low_q4 == 410 * 16);
+    assert(ppm_status().active && !ppm_status().fault);
+
+    ppm_mock_reset();
+    ppm_mock_external_high = true;
+    setup_pulse_timer0();
+    ppm_fault();
+    assert(ppm_mock_input() && ppm_status().fault);
+    ppm_mock_external_high = false;
+    for (unsigned i = 0; i < 300; ++i)
+    {
+        ppm_sample(0);
+    }
+    assert(ppm_mock_input() && !ppm_mock_starts && ppm_status().fault);
 }
 
 static void test_travel(void)
@@ -112,7 +152,7 @@ static void test_hold_and_reboot(void)
 static void test_shutdown(void)
 {
     boot();
-    ppm_fault(); /* Startup failed before the first scan. */
+    ppm_fault(); /* Startup failed before PA8 was qualified. */
     check_fault_latched();
     boot();
     ppm_mock_fail_start = true;
@@ -146,6 +186,12 @@ static void boot(void)
     assert(ppm_status().low_q4 == 410 * 16 && irq_mask == 1);
     irq_mask = 0;
     assert(ppm_status().high_q4 == 3686 * 16 && irq_mask == 0);
+    /* The next scan spans 191 intervals of 105 us since the first low. */
+    for (unsigned i = 0; i < 191; ++i)
+    {
+        ppm_sample(2048 * 16);
+    }
+    assert(ppm_mock_input() && !ppm_mock_starts);
 }
 
 static void check_off(bool fault)

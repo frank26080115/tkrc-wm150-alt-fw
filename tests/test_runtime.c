@@ -33,6 +33,7 @@ static uint32_t overlay_ms;
 static unsigned pages_read;
 
 static void test_boot(void);
+static void test_pa8_release(void);
 static void test_meter_and_windows(void);
 static void test_scan_time(void);
 static void test_capture(void);
@@ -61,6 +62,7 @@ static uint8_t *page(uint32_t address);
 int main(void)
 {
     test_boot();
+    test_pa8_release();
     test_meter_and_windows();
     test_scan_time();
     test_capture();
@@ -105,6 +107,8 @@ static void test_boot(void)
             assert(!seeded && ppm_mock_low());
             complete();
         }
+        assert(!ppm_mock_starts && ppm_mock_input());
+        advance(21);
         assert(ppm_mock_starts == 1 && ppm_mock_first_compare == ((bits & 1U) ? 900U : 2100U));
         scan[WM_RANK_KNOB] = (bits & 1U) ? 2047 : 2048;
         scan[0] ^= 1;
@@ -116,12 +120,54 @@ static void test_boot(void)
                      (policy == WM_FONT_RANDOM && (bits & 1U));
         assert(snapshot().large == large && snapshot().pwm.active);
         assert(panel_pixels[0][large ? 200 : 56] == 0xAD55);
-        assert(snapshot().elapsed_ms == 2069U && snapshot().meter.history.writes == 82);
+        assert(snapshot().elapsed_ms == 2090U && snapshot().meter.history.writes == 83);
         scan[WM_RANK_KNOB] = large ? 0 : 4095;
         advance(100);
         runtime_poll();
         assert(snapshot().large == large && settings().working.font_policy == policy);
     }
+}
+
+static void test_pa8_release(void)
+{
+    prepare(true);
+    ppm_mock_external_high = true;
+    runtime_boot();
+    complete();
+    enter_meter();
+    assert(snapshot().meter.fresh && !snapshot().pwm.fault && !snapshot().pwm.active);
+    assert(ppm_mock_input() && !runtime_set_pwm(1500));
+    panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
+    assert(runtime_start_stream(WM_LOG_CSV));
+    advance(25);
+    wm_log_window_t window;
+    assert(runtime_log_close(&window) && !window.pwm_us);
+    ppm_mock_external_high = false;
+    advance(20);
+    assert(!ppm_mock_starts && ppm_mock_input());
+    advance(1);
+    assert(ppm_mock_starts == 1 && snapshot().pwm.active);
+    for (unsigned i = 0; i < 11; ++i)
+    {
+        runtime_poll();
+    }
+    panel_expect_text(270, 229, "1740us", &wm_unscii_8, 1, 0xFFFF);
+
+    /* Fast mode freezes a pending release too, even during LCD handoff. */
+    prepare(true);
+    ppm_mock_external_high = true;
+    runtime_boot();
+    complete();
+    enter_meter();
+    assert(runtime_start_stream(WM_FAST));
+    ppm_mock_external_high = false;
+    advance(25);
+    runtime_poll();
+    finish_fast_image();
+    complete();
+    runtime_poll();
+    complete();
+    assert(ranks == 2 && ppm_mock_input() && !ppm_mock_starts && !snapshot().pwm.active);
 }
 
 static void test_meter_and_windows(void)
@@ -542,7 +588,7 @@ static void test_fast_entry(void)
         prepare(true);
         scan[WM_RANK_KNOB] = 3686;
         runtime_boot();
-        complete();
+        advance(21);
         assert(ranks == 5 && snapshot().pwm.width_us == 900 && !snapshot().pairs);
     }
 }

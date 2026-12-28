@@ -85,6 +85,7 @@ def check_image(path, base, limit):
         require(symbols["__stack_limit"] == fw.RAM_END - STACK_RESERVE, "Unexpected stack limit")
         require(regions[".wm_image"] == (base + 0x104, 16) and image[0x104:0x10C] == b"WMF1W150",
                 "Unexpected HID header")
+        require(image[0x114:0x118] == b"PA8?", "Missing application PA8 release check marker")
         require(symbols["__image_length"] == len(image), "Unexpected application length")
         dormant = {"start_notification_tones", "schedule_alert_tone", "notification_timer_event",
                    "load_meter_calibration", "service_factory_setup", "wm_periodic_tick",

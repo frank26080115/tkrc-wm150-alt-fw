@@ -49,7 +49,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 
 1. Validate the inherited clock configuration or establish it on standalone reset. Start the application millisecond clock and board peripherals. Preserve the USB detach and reattach sequence so a host can switch from HID to CDC.
 2. Read both settings pages. Resolve recovery and select calibration or nominal defaults before sampling. Remove the automatic factory calibration workflow. Restrict runtime settings writes to pages 126 and 127. An erased unit must reach the meter without operator input.
-3. Prepare the display and the stopped servo timer. Calibrate the ADC peripheral, arm circular DMA and start with the full scan table. Seed filters from the first complete scan. Establish the measurement time origin, publish the first snapshot and start the servo as specified in section 5.
+3. Prepare the display and the stopped servo timer. Calibrate the ADC peripheral, arm circular DMA and start with the full scan table. Seed filters from the first complete scan. Establish the measurement time origin, publish the first snapshot and begin checking PA8 as specified in section 5.
 4. Capture the first full scan, including raw PB0, and seed the global random number generator. Select and render the splash. Keep acquisition, servo and USB running during the two-second presentation. Resolve the [font policy](#layout-selection-and-text) once at the end of the splash, allowing the knob voltage to settle before sampling it for the layout. **Proposed** sequencing is to accept commands after the two-second presentation.
 5. In meter mode, service the CLI, calibration requests, display and USB cooperatively. After accepting `start_fast`, transfer control to a dedicated acquisition loop that never invokes the CLI again. Both loops may sleep between interrupts when idle.
 
@@ -208,6 +208,10 @@ For example, take zero at 100 counts, A at 1,100 counts and 5,000 mA, and B at 1
 
 In normal meter operation PA8 must generate a single 50 Hz servo signal with **900–2,100 µs** high time. Retain TIMER0 CH0 in PWM mode, 72 MHz timer input, prescaler 71, reload 19,999, and shadowed compare updates. The counter advances once per microsecond.
 
+**PA8 handoff.** Keep PA8 as an input with a weak pull-down and TIMER0 disabled. The application identifies this behavior to the loader with the CRC-covered ASCII marker `PA8?` at image offset `0x114`. Older loaders wait for PA8 to go low before launching any application. Updated loaders retain that wait only for unmarked images.
+
+Sample the physical pin on each valid full scan. Require 192 consecutive low readings spanning 191 intervals of 105 microseconds (20.055 ms) so a normal servo signal cannot qualify between pulses. Restart the count on any high reading or scan pause. Continue metering, filtering and USB operation while waiting. Report zero pulse width and reject both forms of `pwm`. Once released, start automatically and stop sampling PA8. The timer now drives it.
+
 **Intentional behavior change.** Remove the old 1,100 µs startup guard, arming prompt, knob warning, mandatory endpoint calibration and guard-dependent suspension of metering. Document the consequence next to the enable call. Use a comment like the following.
 
 ```c
@@ -217,23 +221,23 @@ In normal meter operation PA8 must generate a single 50 Hz servo signal with **9
 
 **D4 — Mapping and response**
 
-1. Seed the strong channel filter from the first complete five-channel scan. Before enabling the output, load the initial compare from that value so no previous fixed-width pulse precedes it. Start independently of measurement calibration and USB state.
+1. Seed the strong channel filter from the first complete five-channel scan. When PA8 qualifies, load the initial compare from the latest filtered value so no previous fixed-width pulse precedes it. Start independently of measurement calibration and USB state.
 2. Define two adjustable endpoint constants, initially **10% and 90% of ADC full scale**. With 4,095 as full scale, round half up to **410 and 3,686 counts**. Track the minimum and maximum of the filtered position for this boot. Expand the span when a new extreme is observed. Never write learned endpoints to flash.
 3. Let `u = clamp((filtered − low) / (high − low), 0, 1)`. Require `high > low`. Give each end a 3% deadband. Define `t = clamp((u − 0.03) / 0.94, 0, 1)` and set `pulse_us = round(2100 − 1200 × t)`. The original direction is **low ADC → long pulse**. With the initial endpoints, codes 410, 2,048 and 3,686 give 2,100, 1,500 and 900 µs respectively.
 4. After installation, use a scope with the driven load disconnected to measure first pulse, actual travel, lag and noise. Tune the endpoint constants and filter if needed.
 
 **Manual control.** In interactive mode, `pwm <us>` accepts 900 through 2100 whole microseconds. Freeze endpoint learning and ignore knob movement for pulse generation. Continue sampling and filtering PB0 for diagnostics and handoff. A negative integer restores knob control using the latest filtered position. Both changes use the normal timer rollover. Reject zero, malformed values and out-of-range widths without changing the output. The override survives USB session changes and settings saves, and clears on reboot. Neither command can clear a fault.
 
-**Normal-mode ADC failure — Stop PWM completely.** If ADC startup fails, keep the output disabled. During operation, a DMA error, invalid scan sequence or unexpected loss of complete five-channel scans must disable TIMER0 CH0 and its primary output, stop the pulse timer and drive PA8 low. Prevent further compare updates from restarting pulses. No pulse train may remain, even at 900 µs.
+**Normal-mode ADC failure — Stop PWM completely.** On a failure before PA8 qualifies, keep it as a pulled-down input to avoid driving against an external high level. During operation, a DMA error, invalid scan sequence or unexpected loss of complete five-channel scans must disable TIMER0 CH0 and its primary output, stop the pulse timer and drive PA8 low. Prevent further compare updates from restarting pulses. No pulse train may remain, even at 900 µs.
 
 - Detect a stalled scan counter from an independent timebase such as SysTick. A stalled DMA interrupt cannot detect its own absence. Check sequence progress even when the raw ADC values are constant.
 - Exclude deliberate flash pauses from the stall check. Restart the deadline when acquisition resumes. A failed restart invokes the same shutdown. Fast mode deliberately omits PB0 and follows the separate rule below.
 
-**PWM fault latch.** Use the same shutdown path for a failed PWM start. Set a fault flag before disabling the output. Every enable and compare-update path must respect that flag. **Only an MCU reboot clears it.** ADC recovery, knob movement, settings changes and USB mode changes cannot restart PWM. If startup fails again, leave PA8 low and set the flag again.
+**PWM fault latch.** Use the same shutdown path for a failed PWM start. Set a fault flag before disabling the output. Every enable and compare-update path must respect that flag. **Only an MCU reboot clears it.** ADC recovery, knob movement, settings changes and USB mode changes cannot restart PWM. If startup fails again, keep the output disabled and set the flag again.
 
 Publish the fault independently of ADC snapshots so the display can show it even when scans stop. Check timer configuration when starting PWM. Only ADC progress is monitored periodically. A deliberately held pulse width in fast mode or during a flash save is normal.
 
-**PC STREAM MODE — Hold the last pulse width.** Stop writing the compare register when accepting `start_fast`. For an active output, leave TIMER0 CH0 enabled on PA8 with the same 20 ms period and the last commanded high time. A pending shadow value latches at the next normal rollover. Ignore all subsequent knob movement and freeze the learned endpoints. Even a 2,100 µs command repeats until the MCU resets, including while the host is disconnected if the unit remains powered. The two-channel scan contains no PB0 reading.
+**PC STREAM MODE — Hold the last pulse width.** Stop writing the compare register when accepting `start_fast`. For an active output, leave TIMER0 CH0 enabled on PA8 with the same 20 ms period and the last commanded high time. A pending shadow value latches at the next normal rollover. Ignore all subsequent knob movement and freeze the learned endpoints. Even a 2,100 µs command repeats until the MCU resets, including while the host is disconnected if the unit remains powered. The two-channel scan contains no PB0 reading. Entering fast mode while waiting for PA8 keeps PWM off until reboot.
 
 **Reboot.** A new application boot relearns the knob position from the first full scan and uses the initial endpoint seeds. The first pulse after reboot can therefore differ from the pulse held during fast acquisition.
 
@@ -264,9 +268,9 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | Horizontal rules | Y = 100, 201 and 225 | Gray from X = 0 to 319. |
 | Power text | X = 0–119, Y = 202–224 | Center Roboto 16 at X = 60 with baseline Y = 220. Always append `W`. |
 | Power divider and fill | X = 120 rule, X = 121–319 fill, Y = 203–223 | Keep rows 202 and 224 black over the fill area. Restore the unused portion to black when the bar shrinks. |
-| Bottom bar | Y = 226–239, 14 px high | UNSCII 8 at Y = 229–236. Capacity starts at X = 2, elapsed time centers at X = 160 and the pulse field ends at X = 317. Use white except on pulse faults. |
+| Bottom bar | Y = 226–239, 14 px high | UNSCII 8 at Y = 229–236. Capacity starts at X = 2, elapsed time centers at X = 160 and the pulse field ends at X = 317. Use white except when PWM is off. |
 
-**Servo fault indication.** When PWM is disabled by a fault, clear the entire pulse-width field and show **`PWM OFF` in red** (RGB565 `0xF800`) on black. Reserve X = 262–317 for seven 8-pixel cells. Invalidate this field immediately and repaint it at the next display opportunity, even if no new measurement arrives. Preserve the indication across layout changes and ADC recovery until reboot. Leave all other text colors unchanged. This field appears only on the meter layouts.
+**Servo status.** While waiting for PA8 or after a fault, clear the entire pulse-width field and show **`PWM OFF` in red** (RGB565 `0xF800`) on black. Reserve X = 262–317 for seven 8-pixel cells. Invalidate this field immediately and repaint it at the next display opportunity, even if no new measurement arrives. Restore the white pulse width on successful startup. A fault keeps the indication red across layout changes and ADC recovery until reboot. Leave all other text colors unchanged. This field appears only on the meter layouts.
 
 ### Layout selection and text
 
@@ -279,7 +283,7 @@ Coordinates are zero-based and inclusive. The origin is at the top left. X runs 
 | `2` | Always small | Use the small font regardless of knob position or random draw. |
 | `3` | Always large | Use the large font regardless of knob position or random draw. |
 
-**Selection rules.** For random mode use a separate, equally weighted draw from the seeded global generator after splash selection. For knob mode use raw PB0 from the latest valid full scan at the end of the 2,000 ms splash. This gives the knob voltage time to settle. Codes 0–2,047 select small and 2,048–4,095 select large. Ignore learned endpoints and servo filtering for this decision. Latch the choice before drawing the first meter frame. The delay applies only to font selection. The first valid full scan still sets the first servo pulse.
+**Selection rules.** For random mode use a separate, equally weighted draw from the seeded global generator after splash selection. For knob mode use raw PB0 from the latest valid full scan at the end of the 2,000 ms splash. This gives the knob voltage time to settle. Codes 0–2,047 select small and 2,048–4,095 select large. Ignore learned endpoints and servo filtering for this decision. Latch the choice before drawing the first meter frame. The delay applies only to font selection. The servo starts independently as soon as PA8 qualifies.
 
 **Meter layouts.** Switching layouts redraws the complete screen, retains history and scale, and repositions the latest numeric snapshot. Coordinates for the two readings below are relative to the top of each 100-pixel band.
 
@@ -639,6 +643,7 @@ For this repository, run `build.bat all test` on Windows or `make all test` with
 | Fast mode USB interruptions | Close the port, reset the USB bus and reconnect while the MCU remains powered. Drop queued data and a partially acquired DMA batch. Resume with fresh 60-byte batches. No CLI initialization, greeting, status line, change in PWM or return to the full table. A simulated MCU reboot restores five-channel metering. |
 | Unfiltered fast stream | Feed alternating rail codes and single-scan impulses. Recover all 12,000 pairs from 48,000 bytes with no smoothing or decimation. Check every code, wire examples, fragmented reads, CR and LF in the payload and ring wrap. |
 | Fast stream loss | Remove one byte at each position and recover alignment on the next intact pair. A missing whole pair is invisible to the tags. Stall USB until the ring fills. Verify whole-pair drops internally and no text inserted into the stream. |
+| PA8 release | Hold PA8 high through startup with the knob centered. Verify that metering continues with red `PWM OFF`. Exercise repeated external pulses and a scan pause, then release PA8. Check for a full low frame before the first pulse and a white pulse width afterward. |
 | Normal-mode ADC failure | Test startup failure, a DMA error and an unexpected scan stall with PWM active. Verify PA8 stays low with no subsequent pulses. A constant input with valid scans and a planned flash pause must not trip the fault. Check a failed flash restart separately. |
 | PWM failure and recovery | Simulate a failed PWM start and a stalled ADC. Verify red `PWM OFF` replaces the full white pulse width without needing another ADC scan. Restore ADC updates, move the knob and change layouts. PA8 stays low and the fault stays red. Only a healthy reboot restores pulses and white text. |
 | Knob movement in PC STREAM MODE | Enter with 1,740 µs commanded. Keep that width and learned endpoints unchanged until MCU reset. After reboot, use a fresh knob reading and the initial endpoints. |

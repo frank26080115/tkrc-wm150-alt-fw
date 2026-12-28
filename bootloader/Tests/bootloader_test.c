@@ -624,6 +624,11 @@ static void test_commit(void)
     send_page(1);
     finish();
     assert(erases == before + 2);
+    assert(!flash_app_checks_pa8());
+    memcpy((uint8_t *)flash_bank + HEADER_OFFSET + 16, "PA8?", 4);
+    assert(flash_app_checks_pa8() && !flash_app_valid());
+    memcpy((uint8_t *)flash_bank + HEADER_OFFSET + 16, image + HEADER_OFFSET + 16, 4);
+    assert(flash_app_valid());
     ((uint8_t *)flash_bank)[image_size - 1] ^= 1;
     assert(!flash_app_valid()); /* Boot must recheck even the odd trailing byte. */
 }

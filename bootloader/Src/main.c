@@ -127,13 +127,14 @@ static void run_bootloader(int recovery)
 
 static void start_application(void)
 {
-    /* The application drives PA8 as PWM. Wait for the external high level
-     * to be released before transferring ownership of the pin. */
-    while (board_pwm_pin_high())
+    /* Hand off with PA8 as an input. Older applications drive it immediately,
+     * so keep waiting here unless the application checks release itself. */
+    if (!flash_app_checks_pa8())
     {
-        __NOP();
+        while (board_pwm_pin_high())
+        {
+        }
     }
-
     __disable_irq();
     SysTick->CTRL = 0;
     SysTick->VAL = 0;

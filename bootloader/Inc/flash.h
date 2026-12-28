@@ -29,6 +29,8 @@ int flash_header_valid(const uint8_t *header);
 
 /* Boot only an image with a WMF1 header, valid vectors and matching CRC32. */
 int flash_app_valid(void);
+/* For validated applications only. Legacy firmware drives PA8 immediately. */
+int flash_app_checks_pa8(void);
 
 /* START replaces any pending transfer without touching flash. Supply full
  * pages in order from APP_BASE, padding beyond the exact length with 0xFF.

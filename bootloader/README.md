@@ -175,10 +175,15 @@ or if ADC sampling fails, it skips the USB wait.
 When all three checks pass, the host has **10 seconds** to complete
 `SET_CONFIGURATION(1)`. USB resets and descriptor requests alone do not
 extend this deadline. Once configured, the loader waits for an upload
-without a time limit. On normal boot or timeout it waits for PA8 to go low
-before handing that output to the application. Missing or invalid vectors,
-an invalid header or a CRC mismatch select recovery, which bypasses the
-entry checks and timeout.
+without a time limit. Missing or invalid vectors, an invalid header or a
+CRC mismatch select recovery, which bypasses the entry checks and timeout.
+
+On normal boot or timeout, PA8 remains an input. A validated image with
+the four ASCII bytes `PA8?` at offset `0x114`, immediately after the HID
+header, checks PA8 itself. The marker is covered by the image CRC. This
+lets the meter show red `PWM OFF` until PA8 reads low for one servo frame.
+For images without the marker the loader waits for PA8 to go low before
+handoff, since older firmware can drive the pin immediately.
 
 The clock setup assumes an 8 MHz crystal, a 72 MHz PLL and a 48 MHz USB
 clock. USB uses PA11 (D-) and PA12 (D+). The board must provide the D+

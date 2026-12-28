@@ -34,7 +34,8 @@ and supplies one 60-byte binary write every 300 µs or 150 µs respectively.
 
 | Case | Behavior checked | Production files | Host checks |
 | --- | --- | --- | --- |
-| 12 · D4, D10 | Failed ADC startup or restart, DMA errors, overrun and scan stalls latch PA8 low. Constant samples and planned save gaps keep PWM active | `middle/adc.c`, `runtime.c`, `middle/ppm.c` | `test_calibration_timeout`, `test_bad_completions`, `test_overrun`, `test_faults`, `test_failed_restart`, `test_saves` |
+| 12 · D4, D10 | Failed ADC startup or restart, DMA errors, overrun and scan stalls latch PWM off. Constant samples and planned save gaps keep active pulses running | `middle/adc.c`, `runtime.c`, `middle/ppm.c` | `test_calibration_timeout`, `test_bad_completions`, `test_overrun`, `test_faults`, `test_failed_restart`, `test_saves` |
+| PA8 startup | Held high or pulsing keeps PA8 as an input with red `PWM OFF`. A full frame sampled low starts pulses automatically unless a fault or fast mode intervenes | `middle/ppm.c`, `runtime.c`, `screen.c` | `test_release`, `test_pa8_release` |
 | 13 · D4 | Failed PWM start or stalled ADC replaces white width with red `PWM OFF` without a scan. Recovery and layout changes preserve the fault until reboot | `middle/ppm.c`, `runtime.c`, `screen.c`, `display_frame.c` | `test_shutdown`, `test_pwm_fault_refresh`, `test_faults` |
 | 14 · D4, D5 | Low ADC gives long pulses, 410 / 3686 seeds, learned travel and deadbands. Hold 1,740 µs and endpoints until reset | `middle/ppm.c`, `runtime.c` | `test_first_pulse`, `test_travel`, `test_hold_and_reboot`, `test_fast_entry`, `test_fast_usb` |
 | 15 · D6 | During a 135 ms drawing pause, five or six pairs arrive depending on phase. Resume with the latest frame | `meter_model.c`, `screen.c` | `test_slow_reader`, `test_meter_and_windows`, `test_slow_display`, `test_invalidated_frame` |

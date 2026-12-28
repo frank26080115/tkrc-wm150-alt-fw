@@ -5,10 +5,12 @@ The [v2.0 release record](docs/new-firmware-impl/04-streaming-and-release.md#rel
 lists the two images, hashes and [offline checks](docs/new-firmware-impl/acceptance.md).
 Hardware testing is still pending.
 
-The meter starts on the first complete five-channel ADC scan. PA8 immediately
-follows the knob, including full travel, with no arming step. A normal-mode
-ADC failure or a failed PWM start drives PA8 low until reboot and shows
-`PWM OFF` in red. **Keep the driven load disconnected for installation
+The meter starts on the first complete five-channel ADC scan. PA8 stays
+an input with a weak pull-down until it reads low for one servo frame
+(about 20 ms). While waiting, the meter shows `PWM OFF` in red. Pulses
+start automatically at the current filtered knob position, including full
+travel. A normal-mode ADC failure or failed PWM start keeps PWM off until
+reboot. **Keep the driven load disconnected for installation
 and first waveform checks.** The meter is silent, including at low voltage.
 
 The bottom left alternates every two seconds between charge in mAh and
@@ -100,8 +102,8 @@ and local echo off. Press Enter to see the prompt. CR, LF and CRLF work.
 The override survives USB disconnects and settings saves. Reboot restores
 knob control. **Check the knob position before releasing the override.**
 The next pulse can jump to the current filtered position. Stop CSV before
-sending `pwm`. Fast mode holds the last command until reboot. A latched
-`PWM OFF` fault blocks both forms of the command.
+sending `pwm`. Both forms are blocked while `PWM OFF` is visible. Fast mode
+holds the last command until reboot, including an output that is still off.
 
 Wait for completion after a capture or save. A capture uses 953 new scans
 and reports the raw range. Accepted calibration changes affect the meter
@@ -286,7 +288,9 @@ These steps are pending. Record measurements in order.
 1. Check loader handoff, blank boot, splash timing, CDC enumeration,
    HID update with saved settings and reset recovery. Time a settings
    save and verify the acquisition gap, excluded charge and PWM hold.
-2. Scope PA8 with the load disconnected. Check the first pulse, 20 ms
+2. Scope PA8 with the load disconnected. Hold it high through application
+   startup with the knob centered. Check for red `PWM OFF`, then release
+   PA8 and verify at least 20 ms low before the first pulse. Check 20 ms
    framing, direction, endpoints, response, hold across fast entry and
    USB loss, and reboot. Force a normal ADC interruption. Confirm low
    output and red `PWM OFF` persist through recovery. Measure ADC periods,
