@@ -12,6 +12,26 @@ release checks are offline. The update procedure below programs hardware.
 
 ## Change log
 
+### 2026-12-27 · Optional HID screen
+
+- Show [boot.png](../art/boot.png) on entry to HID mode and in recovery.
+  Normal application boots skip all loader LCD setup. The loader starts
+  USB first and keeps the original enumeration deadline.
+- Added `WM_BOOT_SCREEN` in [Inc/config.h](Inc/config.h). The screen and
+  buzzer are enabled by default and can be disabled independently.
+
+### 2026-12-27 · Optional bootloader beeps
+
+- Added a 200 ms beep on entry to HID mode (including recovery), on each
+  accepted START, and after FINISH successfully verifies the installed image.
+  A normal application boot stays silent. USB bus resets and rejected commands
+  do not trigger tones.
+- The default build enables feedback. Set `WM_BOOT_BEEPS` to `0` in
+  [Inc/config.h](Inc/config.h) to disable it, or build a separate silent image
+  with `./make_all.bat WM_BOOT_BEEPS=0 all test` from this directory.
+  The separate image is `build/silent/hid_bootloader.bin`. Changing the
+  bootloader requires a separate programming step. HID updates only the app.
+
 ### 2026-12-26 · 90 KiB application slot
 
 - Extended the application through page 125 to accommodate the splash
@@ -63,6 +83,53 @@ to run the firmware and updater tests. Override `HOST_CC` or `PYTHON` as
 needed. These tests cover the voltage cutoff, enumeration, sequence errors,
 interrupted writes and CRC checks using simulated peripherals. They do not
 exercise physical USB signalling, clock startup or the analog inputs.
+
+### Boot screen
+
+The 80×80 icon starts at X = 120, Y = 80 on a black 320×240 canvas. The
+loader links the application's [LCD initialization](../src/lcd.c) and
+[row decoder](../src/splash_decoder.c) with just one image. SPI1 sends
+the frame once, then the panel retains it during the upload. USB interrupts
+stay enabled. A stalled SPI transfer abandons the drawing attempt.
+
+To replace the icon, change `art/boot.png`, then run
+`python -B tools/splash_generator.py --boot` from the repository root or
+`./make_all.bat boot-art` from this directory. This requires Pillow and
+regenerates only [Src/boot_art.c](Src/boot_art.c). Normal builds use that
+file directly. The generator shrinks oversized images to fit and centers
+smaller ones without enlarging them. It uses eight RGB565 colors, a minimum
+palette distance of 48 and the same RLE format as the application.
+
+To omit the screen, set `WM_BOOT_SCREEN` to `0` or run
+`./make_all.bat WM_BOOT_SCREEN=0 all test` for a separate build. Add
+`WM_BOOT_BEEPS=0` to disable sound too. The following sizes are for the
+supplied icon and the 13,312-byte loader slot.
+
+| Screen | Beeps | Output directory | Flash used | Flash free |
+| --- | --- | --- | ---: | ---: |
+| On | On | `build/` | 12,028 B | 1,284 B |
+| On | Off | `build/silent/` | 11,532 B | 1,780 B |
+| Off | On | `build/no-screen/` | 7,396 B | 5,916 B |
+| Off | Off | `build/silent/no-screen/` | 6,812 B | 6,500 B |
+
+With sound enabled the screen adds 4,632 bytes of flash. The image record
+uses 3,530 bytes. The descriptor, LCD code, decoder and integration use
+the remaining 1,102 bytes. Static RAM increases by 644 bytes, including
+one 640-byte RGB565 row.
+
+### Checking the buzzer
+
+Check PB11 for a 2 kHz, 50% duty waveform on entering the loader, starting a
+transfer and committing a valid image. TIMER1 channel 3 drives PB11 while
+TIMER2 measures elapsed time. The foreground checks the 200 ms deadline on
+wake-up, so a flash operation spanning that deadline can extend a beep until
+the next poll. A 50 ms gap separates closely spaced tones. Up to two events
+can wait behind the active tone. Further rapid retries share the queued tones.
+
+USB enumeration, page writes and acknowledgements proceed during playback.
+The last tone can overlap the FINISH acknowledgement. Reset waits for both
+the acknowledgement and playback to finish. Check for silence on a failed
+commit and a low PB11 at application handoff after an enumeration timeout.
 
 ## Updating the application
 
@@ -178,7 +245,7 @@ The loader returns 8-byte acknowledgements on interrupt IN endpoint `0x81`.
    byte count and CRC32 using flash readback and the two withheld vectors.
    It programs the reset vector, commits the stack pointer last, verifies
    the installed image, then sends the FINISH ACK. The MCU resets once
-   that interrupt IN transfer completes.
+   that interrupt IN transfer and any queued tones finish.
 
 ---
 

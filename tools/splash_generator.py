@@ -24,8 +24,10 @@ EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, nargs="?", default=ROOT / "art" / "splash",
+    parser.add_argument("directory", type=Path, nargs="?",
                         help="input image directory (default: art/splash)")
+    parser.add_argument("--boot", action="store_true",
+                        help="generate only the centered bootloader icon from art/boot.png")
     parser.add_argument("--size", choices=SCALES,
                         help="override splash.json resolution for every image")
     parser.add_argument("--colors", type=int, choices=PALETTES,
@@ -34,7 +36,12 @@ def main():
                         help="compare record sizes for all four modes without writing files")
     args = parser.parse_args()
     try:
-        modes, distance = read_modes(args.directory, args.size, args.colors)
+        if args.boot:
+            if args.directory or args.size or args.colors or args.report:
+                parser.error("--boot runs separately from the application splash options")
+            generate_boot(ROOT)
+            return
+        modes, distance = read_modes(args.directory or ROOT / "art" / "splash", args.size, args.colors)
         if args.report:
             report(modes, distance)
         else:
@@ -115,11 +122,24 @@ def generate(modes, root, distance):
     print(f"{len(records)} images, {sum(len(data) for _, data in records):,} record bytes")
 
 
-def encode_image(path, scale, colors, distance=0):
+def generate_boot(root):
+    """Keep the icon at native size and preserve the white arrow in the palette."""
+    path = root / "art/boot.png"
+    record = encode_image(path, 1, 8, distance=48, upscale=False)
+    output = root / "bootloader/Src/boot_art.c"
+    content = render_source([(path.name, record)]).encode("ascii")
+    if not output.exists() or output.read_bytes() != content:
+        output.write_bytes(content)
+    print(f"{path.name}: centered on {WIDTH}x{HEIGHT}, 8 colors, {len(record):,} bytes")
+
+
+def encode_image(path, scale, colors, distance=0, *, upscale=True):
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source).convert("RGBA")
     width, height = WIDTH // scale, HEIGHT // scale
     ratio = min(width / image.width, height / image.height)
+    if not upscale:
+        ratio = min(1, ratio)
     size = (max(1, round(image.width * ratio)), max(1, round(image.height * ratio)))
     if size != image.size:
         image = image.resize(size, Image.Resampling.LANCZOS)

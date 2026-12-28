@@ -27,8 +27,10 @@
 
 /* WM150 reset, manual HID entry, recovery and application handoff. */
 
+#include "beep.h"
 #include "board.h"
 #include "boot.h"
+#include "boot_screen.h"
 #include "config.h"
 #include "flash.h"
 #include "gd32f10x.h"
@@ -76,16 +78,21 @@ int main(void)
 
 static void run_bootloader(int recovery)
 {
+    beep_init();
     USB_Init();
 
     /* A low battery input suggests USB power, even on a charge-only cable.
      * Wait for enumeration before committing to HID mode. Recovery has no
      * application to return to, so it always waits for an upload. */
     uint32_t start = milliseconds;
+    /* Keep the USB IRQ live during panel startup and count that time
+     * against the original enumeration window. */
+    boot_screen_show();
     while (!recovery && !USB_Configured())
     {
         if (milliseconds - start < USB_ENUMERATION_MS)
         {
+            beep_poll();
             __WFI();
             continue;
         }
@@ -95,17 +102,26 @@ static void run_bootloader(int recovery)
         if (!USB_Configured())
         {
             USB_Shutdown();
+            beep_shutdown();
             return;
         }
         NVIC_EnableIRQ(USBD_LP_CAN0_RX0_IRQn);
         break;
     }
 
-    while (!USB_UploadFinished())
+    /* FINISH queues the tone before the host sees the ACK. Sample the ACK
+     * first so an intervening USB IRQ cannot skip the last queued tone. */
+    for (;;)
     {
+        int finished = USB_UploadFinished();
+        if (!beep_poll() && finished)
+        {
+            break;
+        }
         __WFI();
     }
     USB_Shutdown();
+    beep_shutdown();
     NVIC_SystemReset();
 }
 
@@ -144,6 +160,7 @@ void boot_delay_ms(uint32_t duration)
     uint32_t start = milliseconds;
     while (milliseconds - start <= duration)
     {
+        beep_poll();
         __WFI();
     }
 }

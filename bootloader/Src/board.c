@@ -5,7 +5,11 @@
 // -----------------------------------------------------------------------------
 
 #include "board.h"
+#include "config.h"
 #include "gd32f10x.h"
+#if WM_BOOT_BEEPS
+#include "gd32f10x_timer.h"
+#endif
 
 // -----------------------------------------------------------------------------
 // Configuration
@@ -154,6 +158,63 @@ static int adc_sample_sum(uint8_t channel, uint32_t *sum)
     }
     return 1;
 }
+
+// -----------------------------------------------------------------------------
+// Nonblocking PB11 tone output
+// -----------------------------------------------------------------------------
+
+#if WM_BOOT_BEEPS
+#define BEEP_PERIOD (WM_BOOT_CORE_CLOCK_HZ / 2000U)
+
+void board_beep_init(void)
+{
+    /* APB1 is divided by two, so both timer clocks are 72 MHz.
+     * TIMER1_CH3 on PB11 uses partial remap 10. Only CH3 drives a pin. */
+    rcu_periph_clock_enable(RCU_AF);
+    rcu_periph_clock_enable(RCU_TIMER1);
+    rcu_periph_clock_enable(RCU_TIMER2);
+    gpio_pin_remap_config(GPIO_TIMER1_PARTIAL_REMAP1, ENABLE);
+    TIMER_CAR(TIMER1) = BEEP_PERIOD - 1U;
+    TIMER_CHCTL1(TIMER1) = TIMER_OC_MODE_PWM0 << 8;
+    TIMER_CH3CV(TIMER1) = 0;
+    TIMER_CHCTL2(TIMER1) = TIMER_CHCTL2_CH3EN;
+    TIMER_SWEVG(TIMER1) = TIMER_SWEVG_UPG;
+    TIMER_CTL0(TIMER1) = TIMER_CTL0_CEN;
+    gpio_init(GPIOB, GPIO_MODE_AF_PP, GPIO_OSPEED_2MHZ, GPIO_PIN_11);
+
+    /* SysTick wakes the foreground but may miss ticks during page erases.
+     * TIMER2 and the PWM waveform continue running in hardware. */
+    TIMER_PSC(TIMER2) = WM_BOOT_CORE_CLOCK_HZ / (1000U * BOOT_TICKS_PER_MS) - 1U;
+    TIMER_CAR(TIMER2) = UINT16_MAX;
+    TIMER_SWEVG(TIMER2) = TIMER_SWEVG_UPG;
+    TIMER_CTL0(TIMER2) = TIMER_CTL0_CEN;
+}
+
+void board_beep_output(int on)
+{
+    TIMER_CH3CV(TIMER1) = on ? BEEP_PERIOD / 2U : 0U;
+}
+
+uint16_t board_beep_ticks(void)
+{
+    return TIMER_CNT(TIMER2);
+}
+
+void board_beep_shutdown(void)
+{
+    /* Leave PB11 low and return both timers to reset state before handoff. */
+    gpio_bit_reset(GPIOB, GPIO_PIN_11);
+    gpio_init(GPIOB, GPIO_MODE_OUT_PP, GPIO_OSPEED_2MHZ, GPIO_PIN_11);
+    gpio_pin_remap_config(GPIO_TIMER1_PARTIAL_REMAP1, DISABLE);
+    rcu_periph_reset_enable(RCU_TIMER1RST);
+    rcu_periph_reset_enable(RCU_TIMER2RST);
+    rcu_periph_reset_disable(RCU_TIMER1RST);
+    rcu_periph_reset_disable(RCU_TIMER2RST);
+    rcu_periph_clock_disable(RCU_TIMER1);
+    rcu_periph_clock_disable(RCU_TIMER2);
+    rcu_periph_clock_disable(RCU_AF);
+}
+#endif
 
 // -----------------------------------------------------------------------------
 // Small helpers

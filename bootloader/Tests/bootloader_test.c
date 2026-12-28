@@ -1,5 +1,6 @@
 /* Exercise HID v4 through the firmware IRQ, parser and flash writer with
  * synthetic images or an offline capture from tools/check_release.py. */
+#include "beep.h"
 #include "board.h"
 #include "boot.h"
 #include "config.h"
@@ -135,6 +136,40 @@ void boot_delay_ms(uint32_t duration)
 {
     (void)duration;
 }
+
+#if WM_BOOT_BEEPS
+static uint16_t ticks;
+static int tone;
+
+void board_beep_init(void)
+{
+    ticks = UINT16_MAX - 100;
+    tone = 0;
+}
+
+void board_beep_output(int on)
+{
+    assert(on != tone);
+    tone = on;
+}
+
+uint16_t board_beep_ticks(void)
+{
+    return ticks;
+}
+
+void board_beep_shutdown(void)
+{
+    tone = 0;
+}
+
+static void advance_beep(unsigned ms, int busy, int audible)
+{
+    ticks += ms * BOOT_TICKS_PER_MS;
+    assert(beep_poll() == busy);
+    assert(tone == audible);
+}
+#endif
 
 // -----------------------------------------------------------------------------
 // Host transactions
@@ -618,6 +653,65 @@ static void test_full_slot(void)
     finish();
 }
 
+static void test_beeps(void)
+{
+    beep_init();
+#if WM_BOOT_BEEPS
+    advance_beep(0, 1, 1);
+    USB_Init();
+    bus_reset();
+    enumerate();
+    make_image(PAGE_SIZE, 0x0FE345AD);
+    image[HEADER_OFFSET + 4] ^= 1;
+    command(START);
+    expect_stall();
+    image[HEADER_OFFSET + 4] ^= 1;
+    advance_beep(199, 1, 1); /* Includes the timer wrap. */
+    advance_beep(1, 0, 0);
+    advance_beep(50, 0, 0);
+
+    start();
+    advance_beep(0, 1, 1);
+    send_page(0);
+    fail_at = APP_BASE;
+    command(FINISH);
+    expect_stall();
+    fail_at = 0;
+    advance_beep(200, 0, 0); /* No success tone for a failed commit. */
+    USB_Shutdown();
+    beep_shutdown();
+
+    /* The host can receive every ACK, including FINISH, during entry.
+     * The queued start and success tones must still be distinct. */
+    beep_init();
+    USB_Init();
+    bus_reset();
+    enumerate();
+    start();
+    send_page(0);
+    finish();
+    assert(USB_UploadFinished());
+    advance_beep(200, 1, 0);
+    advance_beep(49, 1, 0);
+    advance_beep(1, 1, 1);
+    advance_beep(200, 1, 0);
+    advance_beep(50, 1, 1);
+    advance_beep(199, 1, 1);
+    advance_beep(1, 0, 0);
+    USB_Shutdown();
+    beep_shutdown();
+    beep_init();
+    beep_shutdown();
+    assert(!tone);
+    puts("PASS  HID entry, accepted START, verified FINISH and queued 200 ms beeps");
+#else
+    beep_request();
+    assert(!beep_poll());
+    beep_shutdown();
+    puts("PASS  silent bootloader");
+#endif
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 1 || (argc == 2 && strcmp(argv[1], "--replay") == 0));
@@ -651,6 +745,7 @@ int main(int argc, char **argv)
     enumerate();
     test_full_slot();
     USB_Shutdown();
+    test_beeps();
     puts("PASS  2 V cutoff, enumeration, HID v4 restart and sequencing, flash bounds, hardware CRC model and commit");
     return 0;
 }

@@ -14,6 +14,32 @@ from tools import splash_generator as gen
 
 
 class SplashGeneratorTests(unittest.TestCase):
+    def test_boot_art(self):
+        # Regeneration must not write to the application collection.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "art").mkdir()
+            (root / "bootloader/Src").mkdir(parents=True)
+            source = root / "art/boot.png"
+            source.write_bytes((gen.ROOT / "art/boot.png").read_bytes())
+            with contextlib.redirect_stdout(io.StringIO()):
+                gen.generate_boot(root)
+            output = Path("bootloader/Src/boot_art.c")
+            self.assertEqual((root / output).read_text(), (gen.ROOT / output).read_text())
+            self.assertFalse((root / "src").exists())
+
+            # A solid icon makes both edges and the exact margins observable.
+            Image.new("RGB", (80, 80), "white").save(source)
+            record = gen.encode_image(source, 1, 8, distance=48, upscale=False)
+            _, width, height, bits, black, white = struct.unpack_from("<IHBBHH", record)
+            self.assertEqual((width, height, bits, black, white), (320, 240, 3, 0, 0xffff))
+            pixels = []
+            for run in record[24:]:
+                pixels.extend([run & 7] * (1 + (run >> 3)))
+            border = [0] * (320 * 80)
+            row = [0] * 120 + [1] * 80 + [0] * 120
+            self.assertEqual(pixels, border + row * 80 + border)
+
     def test_run_limits(self):
         for colors, limit in ((4, 64), (8, 32)):
             indices = [colors - 1] * (limit + 1) + [0, 0]

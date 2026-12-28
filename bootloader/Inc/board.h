@@ -26,4 +26,11 @@ int board_entry_requested(void);
 int board_pwm_pin_high(void);
 void board_prepare_application(void);
 
+/* Half-millisecond timebase independent of flash stalls. */
+#define BOOT_TICKS_PER_MS 2U
+void board_beep_init(void);
+void board_beep_output(int on);
+uint16_t board_beep_ticks(void);
+void board_beep_shutdown(void);
+
 #endif /* WM150_BOOT_BOARD_H */

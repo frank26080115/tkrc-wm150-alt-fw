@@ -25,6 +25,7 @@
 
 #include "hid.h"
 
+#include "beep.h"
 #include "config.h"
 #include "flash.h"
 #include "usb.h"
@@ -150,11 +151,13 @@ static hid_result_t handle_command(const uint8_t *report)
         session = token;
         image_length = length;
         memcpy(header, metadata, sizeof(header));
+        beep_request();
         return acknowledge(CMD_START, COMMAND_PAGE, report);
     }
     if (report[1] == CMD_FINISH && token == session && received == image_length &&
         !memcmp(header, metadata, sizeof(header)) && flash_finish())
     {
+        beep_request();
         return acknowledge(CMD_FINISH, COMMAND_PAGE, report);
     }
     return HID_REJECT;
