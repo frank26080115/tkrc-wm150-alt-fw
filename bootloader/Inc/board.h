@@ -13,7 +13,10 @@
 #define WM_BOOT_KNOB_MAX_ADC 410U
 #endif
 
-/* Main battery input on PA4. Use the original nominal scale and integer
+/* PA4 only estimates USB-only power. Residual input charge can keep PA4
+ * above the 2 V threshold after unplugging the battery. We also tested PA3
+ * for VBUS detection. It stayed high on 24 V alone (see docs/bench-measurements.md).
+ * Main battery input on PA4. Use the original nominal scale and integer
  * rounding on the sum of 64 conversions, independent of saved calibration. */
 static inline int board_usb_powered(uint32_t voltage_sum)
 {

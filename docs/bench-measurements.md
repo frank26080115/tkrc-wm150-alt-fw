@@ -1,0 +1,184 @@
+# WM150 first-board measurements
+
+Bench session on 27 December 2026, one GD32F103CBT6 WM150. The meter was USB powered with the Black Magic Probe connected, servo unloaded and both settings pages erased. Unless otherwise stated the battery and load terminals were open. Open input is a useful operating condition but does not establish a precision zero at the terminals.
+
+**Result.** Changing the TIMER2 trigger restored fast acquisition. Both 50 and 100 kHz sustained the requested throughput. The main remaining error is analog. Changing the voltage sampled immediately before current changes the current code, even with the output unloaded. A fixed zero cannot correct this across the input range.
+
+**Board left running.** The 50 kHz application (`7BF5D369`, 67,224 bytes) and silent bootloader with screen (11,664 bytes) matched their binaries on final SWD readback. The loader region, intervening flash and both settings pages matched the pre-study backup. The meter restarted in the small layout and answered `version`, `calib_view`, `layout` and `start_log 25` on COM21.
+
+## Normal metering
+
+The initial application was v2.0, CRC32 `6E5DAF74`. Its current scale assumes 160 A at 4,095 counts, and its voltage scale assumes 19.875 V at 1,536 counts. Neither gain was factory calibrated. The knob was at the long-pulse end. No calibration or layout was saved.
+
+| Run | Observation |
+| --- | --- |
+| 30 s at 25 ms with nominal curves | 1,201 rows, 1,200 exact 25 ms timestamp gaps. Mean 0.260 V and 3.762 A. Charge increased by 31.345 mAh and energy by 0.008 Wh. |
+| 50 and 100 ms measurement CSV | 100 and 50 consecutive intervals respectively, all exact by device timestamp. |
+| 100 ms diagnostic CSV | 101 filtered readings. PA3 3,264–3,265, PA4 20, PA6 96, PA7 207, PB0 1. |
+| 30 s at 25 ms after temporary zeros at 20.375 and 96.8125 | 1,199 of 1,201 averages read 0.00 A, two read 0.01 A. Charge rose 0.005 mAh, equivalent to 0.6 mA over that interval. All voltage averages read 0.00 V. |
+
+The meter integrates clamped instantaneous samples. CSV converts the average raw code. A zero-looking CSV row can still add charge. The charge endpoints have 0.001 mAh resolution. Repeat over longer periods before choosing a deadband.
+
+### Repeatability
+
+Six software resets with USB power maintained gave a first prompt 2.360–2.361 s after the reboot command. Each run collected four diagnostic rows, then one current and one voltage zero capture. Each capture averages 953 scans and rounds to 1/16 count. All changes were canceled.
+
+| Boot | PA4 voltage zero | PA6 current zero |
+| ---: | ---: | ---: |
+| 1 | 18.875 | 95.0625 |
+| 2 | 17.8125 | 93.9375 |
+| 3 | 19.5 | 95.6875 |
+| 4 | 17.8125 | 93.9375 |
+| 5 | 17.8125 | 94 |
+| 6 | 19.3125 | 95.5 |
+
+The between-boot spread corresponds to about 22 mV and 68 mA on the nominal scales. PA6 minus PA4 varied only from 76.125 to 76.1875 counts in this series. That suggests a shared shift. It does not identify the cause. Within another single boot, five alternating small/large layout blocks of seven captures each gave block means spanning only 0.027 count on PA4 and 0.045 on PA6. There is little evidence that font choice accounts for the boot variation.
+
+### Runtime checks
+
+For controlled snapshots, scan SWD first, attach and detach, issue a CLI reboot, then acquire without halting. Reattach to the known target once at the end, read the counters and reset. Scanning an already running board during a measurement can interrupt DMA and trip the PWM fault latch.
+
+| Layout | Full scans / elapsed since first scan | Frames queued / numeric updates | Missed deadlines / LCD errors / ADC faults |
+| --- | ---: | ---: | ---: |
+| Small, 30 s of 25 ms CSV | 315,015 / 33.076 s | 309 / 155 | 0 / 0 / 0 |
+| Large, 15 s of 25 ms CSV | 172,183 / 18.079 s | 160 / 80 | 0 / 0 / 0 |
+
+The scan counters include the splash. They agree with 9,524 five-channel scans/s within millisecond tick resolution. The display schedules about 10 frames and five numeric updates per second after the splash. This is a mostly static load. It does not measure worst-case drawing time. TIMER0 prescaler 71, reload 19,999 and compare 2,100 agree with the reported 2,100 µs command. No waveform was scoped.
+
+## PC STREAM MODE
+
+### Why the original build sent only a header
+
+On CRC32 `6E5DAF74`, two independent `start_fast` attempts produced a valid acknowledgement and JSON, followed by zero payload bytes. In the longer attempt the debugger found 197 ADC faults after roughly three seconds. The configured sequence length was two, the DMA counter still held 60 halfwords, and the timer reload was 1,439.
+
+With the core halted and the peripherals running, the TIMER2 counter advanced but update TRGO left the ADC status clear and DMA at 60. Selecting the internal CH0 PWM1 compare reference at count 720 produced alternating PA4 and PA6 samples and both DMA completion flags with CH0 pin output still disabled. This isolates the failing trigger path. It does not establish the electrical reason the update event was missed.
+
+The fix selects `TIMER_TRI_OUT_SRC_O0CPRE` and a half-period compare. Both rate variants use the same code. No GPIO, host protocol or persistent format changes. Application updates used the `bootloader` command and HID v4 updater, which confirmed CRC and commit. The bootloader itself was left in place.
+
+### Delivery
+
+Read the header separately, time the binary payload with Python's monotonic performance counter on Windows, and check the top two bits of every payload byte against repeating 0, 1, 2, 3. Read the firmware's DMA producer and loss counters at the terminal halt. These counters are independent of PC reads but cannot count conversions that never reached DMA.
+
+| Firmware | Host duration | Pairs saved | DMA pairs | Firmware drops / discards | Host rate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 50 kHz, `7BF5D369` | 121.001 s | 6,050,265 | 6,050,820 | 0 / 0 | 50,001.56/s |
+| 50 kHz, same build | 16.009 s | 800,475 | 800,475 | 0 / 0 | 50,001.72/s |
+| 100 kHz, `8B53A5FE` | 45.009 s | 4,501,095 | 4,501,095 | 0 / 0 | 100,003.16/s |
+
+All three runs had zero tag errors and zero reported ADC faults. In the first run the host ended on a 3,000-byte read boundary. The 555-pair difference fits inside one such read. Its exact location is unknown. For the repeats the reader switched to 60-byte reads for the last half second and the debugger held the CPU stopped for 250 ms before reset to let Windows drain completed data. Both repeats matched exactly. Rates use bytes and elapsed time **after** the first 60 bytes, excluding mode entry. The roughly 31 ppm difference from nominal is relative to this PC clock.
+
+The experimental build is a transport test. The default 50 kHz application was reinstalled and used for the following two tests.
+
+| Disturbance at 50 kHz | DMA pairs | Host pairs | Dropped | Discarded | Invalid tags |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pause PC reads for one second | 300,525 | 254,070 | 46,455 | 0 | 0 |
+| Send `reboot` and `start_adc`, close port for 0.5 s, reopen | 300,465 | 274,620 | 24,600 | 705 | 0 |
+
+In the first case all losses were accounted for by firmware drops. After reconnect another 540 pairs were absent beyond the two counters, consistent with discarding in-flight or buffered data. Streaming resumed without another header and the MCU remained in fast mode. Valid tags do not prove continuous acquisition. If the receiver needs to identify and locate time gaps, add a sequence counter to the wire format.
+
+### Analog baseline changes on mode switch
+
+Each of these runs captured both zeros in meter mode immediately before `start_fast`. The JSON header contained the captured points. The table uses the mean of the entire raw payload and applies the advertised piecewise conversion to each sample before averaging.
+
+| Pair rate | Header zero V / I (codes) | Mean raw V / I (codes) | Raw standard deviation V / I (codes) | Mean decoded V / I |
+| --- | --- | --- | --- | --- |
+| 50 kHz | 19.375 / 96.0625 | 10.300 / 101.840 | 0.493 / 0.445 | 0 V / 0.231 A |
+| 100 kHz | 19.5625 / 96.25 | 23.941 / 110.058 | 0.430 / 0.411 | 0.057 V / 0.552 A |
+
+At 50 kHz the voltage zero looks perfect only because conversion clips below zero. The raw voltage actually moved down by nine counts. The first pair was 2 / 93 in both runs. Allow for a startup transient when characterizing the steady state. Preserve the raw data for analysis.
+
+Changing modes changes the preceding channel, sampling time, scan rate, ADC calibration and display/USB workload together. These measurements do not distinguish ADC loading, analog settling and reference changes. Measure several voltages and known currents in each mode before reusing meter calibration in the receiver. Avoid hard-coding any one board's offsets.
+
+## Known DC voltage, no external load
+
+The supply was connected at the WM150 input. The operator's voltmeter reading was **24.183 V**. It was a spot reading, not a synchronized reference trace.
+
+| Acquisition | PA4 | PA6 | Nominal V | Nominal A |
+| --- | ---: | ---: | ---: | ---: |
+| First meter run, 81 rows at 25 ms | 1,869 | 100 | 24.175 | 3.872 |
+| Meter immediately before fast run, 81 rows | 1,867 | 98 | 24.164 | 3.838 |
+| 50 kHz fast stream, 500,505 pairs | 1,820.23 | 123.64 | 23.553 | 4.831 |
+
+Meter ADC columns are rounded, filtered diagnostic readings taken just after each CSV run. The fast ADC columns are raw means. This fast capture had valid tags, but the debugger transcript failed to save, so only the host count is available for this trial.
+
+The uncorrected meter was within 20 mV of the reference at this one voltage. Subtracting the open-terminal voltage as a fixed offset while retaining the nominal slope would have made that result worse. The fast-mode discrepancy was about −0.63 V (−2.6%). At 50 kHz, PA6 increased by about 22 counts from the open-terminal stream, equivalent to roughly 0.86 A on the nominal slope. There was no external load change to explain that as load current. A separate fast zero alone would leave this error.
+
+The first 50 kHz pair at the applied voltage was 1,857 / 94. PA4 approached 1,820 in a few pairs while PA6 took many more samples to approach 124. A receiver should keep the raw startup samples identifiable. The steady bias persists long after the transition.
+
+**USB VBUS test.** With 24 V connected and USB unplugged, the debug probe read about 3,269 counts on PA3, close to the USB-only reading of 3,262. PA3 stays high without USB and cannot reliably indicate VBUS presence.
+
+PA3 moved from about 3,262 to 3,300 with the DC source connected. The [factory formula](../reverse-engineering/mfg-provided-fw-update-decompiled.c#L5976) converts those readings to roughly 4.78 and 4.83 V. This is compatible with a supply rail and inconsistent with directly tracking the 24 V input. It does not prove which rail. PA7 stayed near 204–209. Its function remains unresolved.
+
+### Separating trigger rate from sample time
+
+After starting the 50 kHz application, halt the CPU with ADC0, DMA0 and TIMER2 still clocked. Stop TIMER2, change the period, midpoint compare and sampling time, restart, wait at least 100 ms and stop it again. Read the last 30 pairs in the circular DMA buffer. Repeat in one boot without recalibrating the ADC between settings. These short snapshots isolate configuration effects. They are not USB throughput tests.
+
+| Pairs/s | Acquisition cycles per input | PA4 mean | PA6 mean |
+| ---: | ---: | ---: | ---: |
+| 2,000 | 71.5 | 1,839.87 | 94.70 |
+| 5,000 | 71.5 | 1,839.77 | 96.10 |
+| 10,000 | 71.5 | 1,839.70 | 99.67 |
+| 20,000 | 71.5 | 1,836.80 | 105.93 |
+| 50,000 | 71.5 | 1,820.27 | 123.57 |
+| 20,000 | 239.5 | 1,847.50 | 105.87 |
+| 50,000 | 41.5 | 1,817.83 | 124.07 |
+| 100,000 | 41.5 | 1,776.73 | 151.57 |
+
+At 20 kHz, extending acquisition from 71.5 to 239.5 cycles recovered about 11 voltage counts while the current moved less than 0.1 count. At fixed 71.5 cycles, increasing from 2 to 50 kHz moved current by about 29 counts. Thus increasing acquisition time alone does not address both channels.
+
+### Changing the preceding channel
+
+With the supply and load unchanged, keep the second rank on PA6 and vary only the first channel. The timer, sampling time (71.5 cycles), second channel, and ADC calibration stay fixed within each comparison.
+
+| First channel at 50 kHz | First rank mean | Second rank PA6 mean |
+| --- | ---: | ---: |
+| PB0, knob at low end | 0.03 | 102.20 |
+| PA6, current repeated | 114.90 | 115.00 |
+| PA4, normal fast voltage input | 1,820.53 | 124.00 |
+| PA3, high auxiliary input | 2,849.53 | 139.27 |
+
+Switching the preceding channel from PB0 to PA3 shifted current by 37 counts (about 1.45 A nominal). Returning to PA4 restored approximately 124. At 20 kHz, preceding PA4 with PA3 instead of PB0 changed the PA4 result from 1,831.57 to 1,875.23.
+
+**Control after disconnecting the supply.** With PA4 still decaying, repeating the 50 kHz test gave 102.03 on PA6 after PA4, 102.20 after PB0, and 138.10 after PA3. The PB0-first reading was identical with and without 24 V. Only the PA4-first reading shifted by about 22 counts when the supply was removed. This isolates a dependence on which channel was sampled first. ADC input loading and charge transfer through the multiplexer are plausible mechanisms. These measurements do not establish the circuit impedances.
+
+The [ADC sweep CSV](bench-adc.csv) includes all 72 snapshots in acquisition order within each run. Channels 3, 4, 6 and 8 are PA3, PA4, PA6 and PB0. Each mean and population standard deviation is in raw counts. Each run starts after a reboot. The disconnected runs have residual voltage and are not zero references.
+
+## After removing the supply
+
+The operator confirmed that the voltmeter and screen both decayed slowly. The supply was physically disconnected, USB power remained on and there was no external load. The 10 ms PA4 filter cannot explain this timescale. It is consistent with stored input charge, but the data cannot identify a capacitance or resistance independently.
+
+![WM150 discharge trace](bench-discharge.svg)
+
+The first diagnostic sample in the plot was already down to 335 counts (4.335 V nominal). The first sample at or below 154 counts was 68.92 s later. This is **additional time** after the 4.335 V reading. At 239.42 s the reading was still 39 counts (0.505 V). The 19.72 s interval between the two captures is left blank. The plot uses every fifth 100 ms reading. The voltmeter was not logged and its loading may have influenced the curve.
+
+A least-squares fit to all 2,200 readings gave `code(t) ≈ 23.2 + 315.0 × exp(−t / 79.0 s)` with residual standard deviation 0.56 count. Treat 79 s as an empirical time constant for the observed low-voltage tail. Do not extrapolate it back to the instant of disconnection or treat the fitted floor as a calibration.
+
+[Manual entry](../bootloader/README.md#manual-entry) tests the mean of 64 PA4 readings at reset. The nominal 2 V boundary is about 154.6 counts. Residual input voltage can therefore block manual entry after the battery or supply has been removed. The exact crossing may differ in the loader, which samples differently. Use the interactive `bootloader` command when available.
+
+## Default calibration
+
+For the follow-up measurements the WM150 ran in five-channel meter mode with USB and the probe connected. The Atorch electronic load was on the output. Each CLI capture averages 953 new scans and rounds to 1/16 count. All captures were temporary and were canceled after each block. The firmware stores absolute ADC coordinates in sixteenths of a count.
+
+With the supply removed and the WM150 input shorted, 12 captures averaged 18.391 on PA4 and 95.573 on PA6. The voltage zero rounds to 18.375. With the input powered and the load disabled, the voltmeter at the input read 24.182 V. PA4 averaged 1,867.8125 and PA6 averaged 99.819 over ten captures per channel after discarding two initial captures for settling. Use this powered, unloaded PA6 value as the current zero for the load tests. The two offsets differ by about four counts, so a single fixed current zero cannot match both conditions.
+
+The operator reported approximately ±3 mA fluctuation on the Atorch at each constant-current setting. This describes readout stability only. There was no independent current reference. Each powered block below excludes the first two captures per channel. Average the retained PA6 captures at each level, then round to the nearest sixteenth, with ties rounded up.
+
+| Atorch current | Retained captures | Mean PA6 | Stored ADC × 16 | Use |
+| --- | ---: | ---: | ---: | --- |
+| Off, before | 10 | 99.81875 | 1597 | Zero |
+| 1 A | 30 | 117.65417 | 1882 | A |
+| 3 A | 32 | 153.07422 | — | Check only |
+| 5 A | 20 | 188.53125 | 3017 | B |
+| Off, after | 12 | 99.73958 | — | Check only |
+
+The [compiled defaults](../src/settings_store.c) also use PA4 codes 294 and 29885 in Q12.4 for 0 and 24,182 mV. Voltage B is empty. The current segments give 17.8125 and 17.734375 counts/A. The separate 3 A measurement rounds to Q12.4 code 2449 and converts to **2,998 mA**. The final no-load mean lies just below the initial zero and converts to 0 mA. Individual noisy samples can still accumulate charge.
+
+The diagnostic PA7 reading also changed with load, roughly 208, 220, 246 and 270 counts at 0, 1, 3 and 5 A. It returned near 208 after unloading. The circuit function remains unknown.
+
+These are starting values for other boards. Above 5 A the firmware extrapolates the A–B slope. Neither high-current accuracy nor fast-mode accuracy was verified by this test. A new zero changes the first segment because the other points are absolute. Clear or replace conflicting references when recalibrating.
+
+## Next measurement to prioritize
+
+1. Keep raw fast logging. Before fitting new current curves, test separating PA4 and PA6 across the two ADCs if the board and DMA routing allow it. First repeat the rate and preceding-channel checks. Any simultaneous conversion design also needs an updated header delay.
+2. Repeat no-load measurements at several stable input voltages and compare loaded readings to an independent current reference. The present tests cannot establish absolute current accuracy, polarity range or the physical amplifier gain.
+3. For precision logging, measure the initial transient and long-duration drift at each rate. Do not assume calibration captured in five-channel mode transfers to either two-channel mode.

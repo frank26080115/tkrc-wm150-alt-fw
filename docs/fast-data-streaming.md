@@ -2,7 +2,7 @@
 
 ## Performance specifications
 
-The WM150 alternative firmware samples **50,000 voltage/current pairs per second** by default. The experimental build doubles that rate. These are exact timer divisors at the nominal clock frequency. Sustained delivery, clock accuracy and analog settling still require board tests.
+The WM150 alternative firmware samples **50,000 voltage/current pairs per second** by default. The experimental build doubles that rate. [First-board tests](bench-measurements.md#delivery) measured 50,001.6 and 100,003.2 pairs/s relative to a Windows PC. Both rates require a build with the TIMER2 CH0 trigger fix. Earlier v2.0 builds can send the header and then stall.
 
 | Parameter | Default | Experimental |
 | --- | ---: | ---: |
@@ -281,6 +281,8 @@ if __name__ == "__main__":
 The five-second timeouts are receiver policy. Silence never signals a clean end. For offline decoding, create one `Decoder` per capture segment and iterate over `decoder.feed(chunk)` for each successive block of file bytes.
 
 ## Optional conversion to engineering units
+
+**Check the baseline at the selected rate.** The header carries meter-mode calibration. On the [first board](bench-measurements.md#analog-baseline-changes-on-mode-switch), a freshly zeroed meter with open terminals still streamed an apparent 0.23 A at 50 kHz and 0.55 A at 100 kHz. Keep raw codes and verify calibration in the acquisition mode used for the measurement.
 
 Each `points` array contains two or three ordered `[ADC counts, physical value]` coordinates. Voltage uses mV and current uses mA. The first point gives the zero offset. Preserve fractional counts. A `source` of `measured` indicates one or two calibration references. A `nominal` slope can still include a measured zero offset. Its slope anchor may extend beyond 4095 counts.
 

@@ -39,10 +39,14 @@
 #define WM_FAST_TIMER_RELOAD              (72U * WM_FAST_PAIR_US - 1U)
 #define WM_FAST_SAMPLE_TIME               (WM_FAST_100KHZ ? ADC_SAMPLETIME_41POINT5 : ADC_SAMPLETIME_71POINT5)
 
+/* PA3 failed the USB VBUS presence test. Raw ADC counts were about 3262
+ * on USB alone, 3300 with USB and 24 V, and 3269 on 24 V alone. */
 #define WM_AUX_SENSE_PIN                  GPIO_PIN_3
 #define WM_AUX_SENSE_ADC_CHANNEL          ADC_CHANNEL_3
 #define WM_AUX_SENSE_ADC_RANK             1U
 
+/* PA7 rose from about 208 to 270 counts as the Atorch load went from
+ * off to 5 A at 24 V. Its source is unconfirmed. Keep it diagnostic. */
 #define WM_UNKNOWN_SENSE_PIN              GPIO_PIN_7
 #define WM_UNKNOWN_SENSE_ADC_CHANNEL      ADC_CHANNEL_7
 #define WM_UNKNOWN_SENSE_ADC_RANK         4U

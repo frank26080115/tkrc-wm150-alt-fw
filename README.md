@@ -3,7 +3,7 @@
 Application firmware for the ToolkitRC WM150 with a GD32F103CBT6.
 The [v2.0 release record](docs/new-firmware-impl/04-streaming-and-release.md#release-record)
 lists the two images, hashes and [offline checks](docs/new-firmware-impl/acceptance.md).
-Hardware testing is still pending.
+See the [first-board measurements](docs/bench-measurements.md) for hardware results and remaining calibration questions.
 
 The meter starts on the first complete five-channel ADC scan. PA8 stays
 an input with a weak pull-down until it reads low for one servo frame
@@ -294,7 +294,7 @@ valid, so check the active generation and mirrors after reboot.
 
 ## First-board checks
 
-These steps are pending. Record measurements in order.
+The [bench record](docs/bench-measurements.md) covers the completed checks. Use the list below for the remaining work and repeat tests.
 
 1. Check loader handoff, blank boot, splash timing, CDC enumeration,
    HID update with saved settings and reset recovery. Time a settings
