@@ -2,6 +2,7 @@
 
 import csv
 import io
+from itertools import chain, repeat
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,22 @@ except ImportError as exc:
 from tools import usb_stream_rx as rx
 
 
+def calibrated_header(rate=50000):
+    # Simulate independently edited slow points, a B-only voltage reference
+    # and two current references whose gains also change with frequency.
+    return dict(rx.DEMO, rate_hz=rate, current_delay_ns=0,
+                current_mA={"source": "measured", "points": [[4, 0], [204, 4000]]},
+                calibration={
+                    "rates_hz": [10000, 100000], "dual": True, "fast_dual": True,
+                    "voltage_mV": {"slow": [None, None, None],
+                                   "low": [[0, 0], None, [1496, 20000]],
+                                   "high": [[9, 0], None, [1586, 20000]]},
+                    "current_mA": {"slow": [[4, 0], [204, 4000], None],
+                                   "low": [[10.5, 0], [110.5, 1000], [210.5, 3000]],
+                                   "high": [[28.5, 0], [173.5, 1000], [318.5, 3000]]},
+                })
+
+
 class ReceiverTests(unittest.TestCase):
     def test_stream_handshake(self):
         payload = b"\n\x40\x80\xc0"
@@ -30,7 +47,7 @@ class ReceiverTests(unittest.TestCase):
         port = SimpleNamespace(read=wire.read, write=commands.append)
         stop = Event()
         # The first prompt times out. Toggling DTR obtains a fresh one.
-        with patch.object(rx.time, "monotonic", side_effect=iter([0, 6] + [7] * 600)):
+        with patch.object(rx.time, "monotonic", side_effect=chain([0, 6], repeat(7))):
             self.assertEqual(rx.start_stream(port, stop), rx.DEMO)
         self.assertTrue(port.dtr)
         self.assertEqual(commands, [b"start_fast\r"])
@@ -39,6 +56,31 @@ class ReceiverTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             rx.start_stream(port, stop)
         self.assertEqual(len(commands), 1)
+
+    def test_extended_header_boundary(self):
+        header = dict(calibrated_header(), extra="x" * 8192)
+        payload = b"\n\x40\x80\xc0"
+        wire = io.BytesIO(b"> start_fast\r\nOK\r\n" + json.dumps(header).encode() + b"\n" + payload)
+        port = SimpleNamespace(read=wire.read, write=lambda data: None)
+        self.assertEqual(rx.start_stream(port, Event()), header)
+        self.assertEqual(wire.read(), payload)
+
+    def test_legacy_header_rejected_on_start_and_attach(self):
+        old = dict(rx.DEMO, firmware="v2.0")
+        del old["calibration"]
+        wire = io.BytesIO(b"> start_fast\r\nOK\r\n" + json.dumps(old).encode() + b"\n")
+        port = SimpleNamespace(read=wire.read, write=lambda data: None)
+        with self.assertRaisesRegex(ValueError, "v2.1"):
+            rx.start_stream(port, Event())
+        with self.assertRaisesRegex(ValueError, "v2.1"):
+            rx.History(old)
+
+    def test_unterminated_header_times_out(self):
+        wire = io.BytesIO(b"> start_fast\r\nOK\r\n{")
+        port = SimpleNamespace(read=wire.read, write=lambda data: None)
+        with patch.object(rx.time, "monotonic", side_effect=lambda: 6 if wire.tell() == len(wire.getvalue()) else 0):
+            with self.assertRaises(TimeoutError):
+                rx.start_stream(port, Event())
 
     def test_invalid_sample_rate(self):
         for options in (["125000"], ["200000"], ["50000", "--attach", "log.json"], ["50000", "--fake"]):
@@ -82,6 +124,59 @@ class ReceiverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rx.calibration(dict(rx.DEMO, current_mA={"points": [[2, 0], [2, 1]]}))
 
+    def test_fast_calibration(self):
+        for rate in rx.SAMPLE_RATES:
+            with self.subTest(rate=rate):
+                header = calibrated_header(rate)
+                tables, sources = rx.calibration_with_sources(header)
+                self.assertEqual(sources, ["fast", "fast"])
+                # Voltage B moves one ADC count per kHz.
+                self.assertEqual(tables[0, 1486 + rate // 1000], 20)
+                fraction = (rate - 10000) / 90000
+                zero, span = 10.5 + 18 * fraction, 100 + 45 * fraction
+                self.assertEqual(tables[1, int(zero)], 0)
+                self.assertAlmostEqual(tables[1, 81], (81 - zero) / span)
+                self.assertAlmostEqual(tables[1, 200], 1 + 2 * (200 - zero - span) / span)
+        header = calibrated_header()
+        header["current_delay_ns"] = 7000
+        header["calibration"].update(dual=False, fast_dual=False)
+        for key in ("low", "high"):
+            header["calibration"]["current_mA"][key][2] = None
+        self.assertAlmostEqual(rx.calibration(header)[1, 200], (200 - 18.5) / 120)
+
+    def test_first_board_dual_calibration(self):
+        fixture = Path(__file__).resolve().parents[1] / "docs/bench-dual-adc-50khz.json"
+        header = json.loads(fixture.read_text(encoding="utf-8"))
+        tables, sources = rx.calibration_with_sources(header)
+        self.assertEqual(sources, ["fast", "fast"])
+        self.assertAlmostEqual(tables[0, 1859], 24.205184, places=6)
+        self.assertAlmostEqual(tables[1, 104], 0.027537, places=6)
+
+        # The 3 A check was left out of the fit. Both means fall on A–B.
+        for rate, mean, expected_ma in [(10000, 148.4653, 2998), (100000, 166.0764, 3001)]:
+            amps = rx.calibration(dict(header, rate_hz=rate))[1]
+            measured = np.interp(mean, np.arange(4096), amps)
+            self.assertEqual(round(measured * 1000), expected_ma)
+
+    def test_fast_calibration_fallback(self):
+        for change in ({"dual": False}, {"fast_dual": None}, {"rates_hz": [10000, 50000]}):
+            header = calibrated_header()
+            header["calibration"].update(change)
+            self.assertEqual(rx.calibration_with_sources(header)[1], ["nominal", "meter"])
+        self.assertEqual(rx.calibration_with_sources(calibrated_header(200000))[1], ["nominal", "meter"])
+
+        for replacement in (None, [], [None, [110, 1000], [200, 3000]], [[10, 0], None, None],
+                            [[10, 0], [110, 1000], None], [[10, 0], [110, 900], [200, 3000]],
+                            [[10, 0], [8, 1000], [200, 3000]], [[10, 0], [110, 1000], [4095, 3000]],
+                            [[10, 0], ["bad", 1000], [200, 3000]]):
+            with self.subTest(replacement=replacement):
+                header = calibrated_header()
+                header["calibration"]["current_mA"]["high"] = replacement
+                tables, sources = rx.calibration_with_sources(header)
+                self.assertEqual(sources, ["fast", "meter"])
+                self.assertEqual(tables[0, 1536], 20)
+                self.assertEqual(tables[1, 204], 4)
+
     def test_envelope_and_ring(self):
         values = np.full(10001, 789, dtype=np.uint16)
         values[124:126] = [4095, 0]
@@ -111,8 +206,11 @@ class ReceiverTests(unittest.TestCase):
             with self.subTest(rate=rate):
                 self.check_serial_and_logs(rate, 0, sample_rate=rate)
 
-    def check_serial_and_logs(self, rate, delay, sample_rate=None):
-        header = dict(rx.DEMO, rate_hz=rate, current_delay_ns=delay)
+    def test_calibrated_logs(self):
+        self.check_serial_and_logs(50000, 0, calibrated=True)
+
+    def check_serial_and_logs(self, rate, delay, sample_rate=None, calibrated=False):
+        header = calibrated_header(rate) if calibrated else dict(rx.DEMO, rate_hz=rate, current_delay_ns=delay)
         payload = bytes.fromhex("0a 40 80 c0 00 58 bf ff")
         command = b"start_fast\r" if sample_rate is None else f"start_fast {sample_rate}\r".encode()
         wire = command + b"\nOK\r\n" + json.dumps(header).encode() + b"\n" + payload
@@ -163,8 +261,8 @@ class ReceiverTests(unittest.TestCase):
                         rows = list(csv.DictReader(f))
                     self.assertEqual(len(rows), 2)
                     self.assertEqual(rows[0]["voltage_raw"], "10")
-                    self.assertEqual(rows[1]["voltage_V"], "19.875000")
-                    self.assertEqual(rows[1]["current_A"], "160.000000")
+                    self.assertEqual(rows[1]["voltage_V"], "20.000000" if calibrated else "19.875000")
+                    self.assertEqual(rows[1]["current_A"], "66.941667" if calibrated else "160.000000")
                     self.assertEqual(rows[1]["voltage_time_s"], f"{1 / rate:.9f}")
                     self.assertEqual(rows[1]["current_time_s"], f"{1 / rate + delay * 1e-9:.9f}")
                 capture.run()

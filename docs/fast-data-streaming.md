@@ -50,9 +50,11 @@ Run [usb_stream_rx.py](../tools/usb_stream_rx.py) from the repository root. Inst
 | `python tools/usb_stream_rx.py --log run.bin` | Autodetect and save the original binary payload. |
 | `python tools/usb_stream_rx.py COM5 --attach run.bin.json` | Join an active stream with its saved header. Use only metadata from the same run. |
 
-Use a fresh interactive console for a new capture. Omit `--sample-rate` to send the bare command, including with older firmware. An explicit request must match `rate_hz` in the reply. The option is unavailable with `--attach` or `--fake`. Stop any CSV stream first and close other terminals. If several ports match, specify the one to use. The receiver does not probe unrelated ports. The **Stop** button closes the PC reader and finishes the log. It leaves the meter in fast mode with PWM held.
+Use the **v2.1 tools and firmware together**. Both PC tools require the calibration block in the new header. Earlier tools can fail after the meter has entered fast mode. Reset the meter before restarting a failed handshake.
 
-The plot shows voltage on the left in yellow and current on the right in blue. Both Y axes autoscale independently. The default window follows the last ten seconds. The receiver keeps up to 60 seconds of full-rate data in RAM. For wide views it draws the minimum and maximum in each horizontal group of samples in time order. Move the pointer over a trace to inspect the original sample pair.
+Use a fresh interactive console for a new capture. Omit `--sample-rate` to send the bare command. An explicit request must match `rate_hz` in the reply. The option is unavailable with `--attach` or `--fake`. Stop any CSV stream first and close other terminals. If several ports match, specify the one to use. The receiver does not probe unrelated ports. The **Stop** button closes the PC reader and finishes the log. It leaves the meter in fast mode with PWM held.
+
+The plot shows voltage on the left in yellow and current on the right in blue. Each label identifies the [calibration source](#optional-conversion-to-engineering-units) used for both the plot and the CSV log (`fast`, `meter` or `nominal`). Both Y axes autoscale independently. The default window follows the last ten seconds. The receiver keeps up to 60 seconds of full-rate data in RAM. For wide views it draws the minimum and maximum in each horizontal group of samples in time order. Move the pointer over a trace to inspect the original sample pair.
 
 | Control | Action |
 | --- | --- |
@@ -101,16 +103,21 @@ Send the same command after consuming the previous stream's start acknowledgemen
 
 ### Stream header
 
-Read one ASCII JSON line, at most 512 bytes including the LF. This is the final text before binary data. The example below uses explicitly cleared calibration points. A blank device supplies the [first-board defaults](bench-measurements.md#default-calibration) instead. Always parse the actual header. The five-channel reference points can have systematic errors in fast mode.
+Read one ASCII JSON line through **exactly one LF**. Both tools allow five seconds to receive this line with no fixed byte limit. The next byte belongs to the binary stream. This example has a fast current calibration and explicitly cleared voltage points. For a complete example see the [50 kHz header captured on the first board](bench-dual-adc-50khz.json).
 
 ```json
-{"format":"wm150-v1","firmware":"v2.0","rate_hz":50000,"current_delay_ns":7000,"adc_bits":12,"bytes_per_pair":4,"tags":["V_lo6","V_hi6","I_lo6","I_hi6"],"voltage_mV":{"source":"nominal","points":[[0,0],[1536,19875]]},"current_mA":{"source":"nominal","points":[[0,0],[4095,160000]]}}
+{"format":"wm150-v1","firmware":"v2.1","rate_hz":50000,"current_delay_ns":0,"adc_bits":12,"bytes_per_pair":4,"tags":["V_lo6","V_hi6","I_lo6","I_hi6"],"voltage_mV":{"source":"nominal","points":[[0,0],[1536,19875]]},"current_mA":{"source":"measured","points":[[4,0],[104,4000]]},"calibration":{"rates_hz":[10000,100000],"slow_scan_us":105,"unsaved":false,"dual":true,"fast_dual":true,"voltage_mV":{"slow":[null,null,null],"low":[null,null,null],"high":[null,null,null]},"current_mA":{"slow":[[4,0],[104,4000],null],"low":[[8.5,0],[107.5,4000],null],"high":[[17.5,0],[125.5,4000],null]}}}
 ```
 
 - Check `format` for `wm150-v1`, allow unknown fields and parse by key. `firmware` identifies the application version.
 - `rate_hz` is the nominal number of **pairs** per second. Multiply by `bytes_per_pair` for payload bytes/s. `current_delay_ns` gives the current sample offset from voltage in nanoseconds. A value of **zero** means simultaneous sampling. A bare command on the experimental 200 kHz build reports `"rate_hz":200000,"current_delay_ns":0`.
 - `adc_bits` gives the unsigned sample width. The `tags` array maps tag values 0 through 3 to the low and high six bits of voltage and current in transmission order.
-- `voltage_mV` and `current_mA` carry the working [conversion curves](#optional-conversion-to-engineering-units), including unsaved edits. Store the header alongside raw data. The meter sends it only on initial entry.
+- Top-level `voltage_mV` and `current_mA` carry the working meter curves, including unsaved edits. These provide the [fallback](#optional-conversion-to-engineering-units) when a channel has incomplete or incompatible fast points. The `calibration` object is required even when all fast points are empty.
+- `calibration` adds the individual working points for each channel. The `slow`, `low` and `high` arrays cover the five-channel scan and the two fast rates in `rates_hz` order. Each has three fixed slots for zero, A and B. A missing point is `null`. A measured zero can be `[0,0]`.
+- `slow_scan_us` is the period of a normal five-rank scan. `unsaved` means the working calibration differs from the committed settings. Both the meter and fast data in the header include pending edits.
+- `dual` describes the running firmware and `fast_dual` describes the fast calibration. True means simultaneous dual ADC sampling and false means sequential sampling. Ignore `fast_dual` when all fast slots are empty.
+
+Store the complete header alongside raw data. The meter sends it only on initial entry.
 
 Keep reads binary even during setup. Consume exactly one LF after the JSON object. A second consecutive LF is a valid first voltage byte. Avoid text wrappers that read ahead into the payload.
 
@@ -192,7 +199,7 @@ In exactly 600 seconds expect `600 × rate_hz` pairs. At 40 kHz this gives **24,
 
 ## Reference receiver in Python
 
-Save the following block as `receive.py`. Install pySerial with `python -m pip install pyserial`. Run `python receive.py COM5 capture.bin` for a fresh console with the prompt pending, or `python receive.py COM5 segment2.bin --attach` for an existing binary session. The example uses the bare command for compatibility with older firmware. To request 40 kHz, change `command` below to `b"start_fast 40000"`. Use exclusive access and a fresh output path. Use Ctrl+C to stop local recording.
+Save the following block as `receive.py`. Install pySerial with `python -m pip install pyserial`. Run `python receive.py COM5 capture.bin` for a fresh console with the prompt pending, or `python receive.py COM5 segment2.bin --attach` for an existing binary session. The example uses the bare command to select the firmware default. To request 40 kHz, change `command` below to `b"start_fast 40000"`. Use exclusive access and a fresh output path. Use Ctrl+C to stop local recording.
 
 A fresh start saves the header in a separate `capture.bin.json` file. The binary file contains the original payload bytes, including any partial pair at either edge. The decoder yields only complete pairs. The fresh-start path reads exactly the prompt and echoed response so that binary bytes stay queued. For a GUI, expose start and attach as separate actions.
 
@@ -244,12 +251,12 @@ def record(port, output, attach):
         line = bytearray()
         deadline = time.monotonic() + 5
         while not line.endswith(b"\n"):
-            if len(line) >= 512 or time.monotonic() >= deadline:
-                raise ValueError("Missing or oversized header")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Incomplete stream header")
             line.extend(port.read(1))
         header = json.loads(line.decode("ascii"))
-        if header["format"] != "wm150-v1":
-            raise ValueError("Unsupported format")
+        if header.get("format") != "wm150-v1" or not isinstance(header.get("calibration"), dict):
+            raise ValueError("Expected a WM150 v2.1 stream header with calibration")
         requested = command.partition(b" ")[2]
         if requested and header["rate_hz"] != int(requested):
             raise ValueError("Unexpected sample rate")
@@ -295,15 +302,19 @@ The five-second timeouts are receiver policy. Silence never signals a clean end.
 
 ## Optional conversion to engineering units
 
-**Check the baseline at the selected rate.** The header carries meter-mode calibration. On the [first board](bench-measurements.md#analog-baseline-changes-on-mode-switch), a freshly zeroed meter with open terminals still streamed an apparent 0.23 A at 50 kHz and 0.55 A at 100 kHz. Keep raw codes and verify calibration in the acquisition mode used for the measurement.
+**Check zero and gain at the selected rate.** Interpolation assumes linear changes with frequency. Accuracy between the two measured rates is unverified. With meter calibration alone, the [first board](bench-measurements.md#analog-baseline-changes-on-mode-switch) streamed an apparent 0.23 A at 50 kHz and 0.55 A at 100 kHz with open terminals.
 
-Each `points` array contains two or three ordered `[ADC counts, physical value]` coordinates. Voltage uses mV and current uses mA. The first point gives the zero offset. Preserve fractional counts. A `source` of `measured` indicates one or two calibration references. A `nominal` slope can still include a measured zero offset. Its slope anchor may extend beyond 4095 counts.
+Use `[ADC counts, physical value]` coordinates in mV or mA. Preserve fractional counts. Choose one curve per channel at startup, as in [`fast_points`](../tools/usb_stream_rx.py).
+
+1. Start with the channel's top-level `points`. The receiver labels a `measured` source as `meter` and a `nominal` slope as `nominal`. A nominal curve can include a measured zero and a slope anchor above 4095 counts. Keep this fallback if any check below fails.
+2. Require `calibration`, `rates_hz` equal to `[10000,100000]`, matching booleans `dual` and `fast_dual`, and `rate_hz` within that inclusive range. The experimental 200 kHz stream always uses the fallback.
+3. Require a zero and at least one reference at both rates. Skip A or B only if both slots are null. The physical value in each pair must agree. At each rate require strictly increasing ADC codes in `[0,4095)` and strictly increasing unsigned 32-bit values starting at zero. Never combine fast points with independently editable `slow` points.
+4. For each remaining slot, keep its physical value and compute `adc = low_adc + (high_adc - low_adc) * (rate_hz - 10000) / 90000`. Use these points as the `fast` curve. The example header gives current points `[[12.5,0],[115.5,4000]]` at 50 kHz and retains nominal voltage.
 
 Return zero below the first point. Between points use linear interpolation. Above the last point extrapolate along the final segment. For example, `[[100.5,0],[1100,5000],[1600,10000]]` maps current code 1350 to 7.5 A. This Python function returns volts or amps for the selected channel.
 
 ```python
-def convert(code, channel):
-    points = channel["points"]
+def convert(code, points):
     if code <= points[0][0]:
         return 0.0
     for (x0, y0), (x1, y1) in zip(points, points[1:]):
@@ -312,7 +323,7 @@ def convert(code, channel):
     return (y0 + (code - x0) * (y1 - y0) / (x1 - x0)) / 1000
 ```
 
-Use `convert(voltage, header["voltage_mV"])` and `convert(current, header["current_mA"])`. Nominal values are estimates. The meter display uses filtering and CSV averages raw codes before calibration.
+For the example header, `convert(64, [[12.5,0],[115.5,4000]])` returns 2 A. Use `convert(voltage, header["voltage_mV"]["points"])` for its nominal voltage estimate. The desktop CSV keeps individual pairs. The meter's own CSV averages raw codes before calibration.
 
 ## Receiver acceptance checks
 
@@ -349,6 +360,8 @@ The strongest evidence for channel interaction came from [changing just the firs
 One plausible mechanism is charge transfer as the ADC switches between inputs. At a 3.3 V reference the two meter readings correspond to roughly 1.50 V and 0.08 V at the pins. The [GD32F103xx datasheet, Rev 3.3, tables 2-8 and 4-34](https://www.gd32mcu.com/data/documents/datasheet/GD32F103xx%20Datasheet_Rev3.3.pdf#page=43) lists both pins on both ADCs and up to 32 pF of sampling capacitance for the xB device. Dedicating one ADC to each pin removes that repeated channel change. Divider loading, amplifier settling, reference variation and differences between ADCs could still affect accuracy. The sweep does not establish their individual contributions.
 
 ### Dual ADC observations
+
+Dual ADC builds include [first-board defaults and no-load measurements](bench-measurements.md#dual-adc-calibration) for the meter and both stream endpoints. A valid settings record replaces these defaults in full. When the firmware imports factory current calibration, it leaves fast current slots empty so the receiver uses that meter's current curve. Sequential builds retain the [earlier meter defaults](bench-measurements.md#default-calibration) with empty fast slots.
 
 Earlier bench tests used fixed-rate images and temporary probe settings, before the rate argument was implemented. At about 24 V with a 71.5-cycle sampling window, raw DMA snapshots converted with the meter calibration indicated 0.181 A unloaded and 4.854 A at a nominal 5 A load at 50 kHz. At 100 kHz those readings were 0.779 A and 5.373 A. Check both zero and gain at the selected rate.
 

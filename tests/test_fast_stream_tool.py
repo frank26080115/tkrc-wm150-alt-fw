@@ -1,6 +1,8 @@
 """Offline tests of the PC sample counter. No pySerial or device required."""
 
 import io
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +10,8 @@ from tools import fast_stream_test as tool
 
 
 PAIR = b"\x3c\x6a\xa3\xc4"
+HEADER = json.loads((Path(__file__).resolve().parents[1] /
+                     "docs/bench-dual-adc-50khz.json").read_text(encoding="utf-8"))
 
 
 class Port:
@@ -21,7 +25,8 @@ class Port:
 
     def write(self, data):
         self.writes.append(data)
-        self.pending = data + b'\nOK\r\n{"format":"wm150-v1","rate_hz":%d}\n' % self.rate + PAIR
+        header = json.dumps(dict(HEADER, rate_hz=self.rate)).encode("ascii")
+        self.pending = data + b"\nOK\r\n" + header + b"\n" + PAIR
 
     def read(self, size):
         if self.pending:
@@ -36,12 +41,20 @@ class Port:
 class FastStreamTests(unittest.TestCase):
     def test_header_boundary(self):
         port = Port(50000, False)
-        port.pending = b'{"format":"wm150-v1","rate_hz":50000}\n\n\x40\x80\xc0'
-        self.assertEqual(tool.read_header(port)["rate_hz"], 50000)
+        header = dict(HEADER, extra="x" * 8192)
+        port.pending = json.dumps(header).encode("ascii") + b"\n\n\x40\x80\xc0"
+        self.assertEqual(tool.read_header(port), header)
         self.assertEqual(port.pending, b"\n\x40\x80\xc0")
-        port.pending = b"x" * 512
-        with self.assertRaises(ValueError):
+
+    def test_legacy_header_and_missing_lf(self):
+        port = Port(50000, False)
+        port.pending = b'{"format":"wm150-v1","rate_hz":50000}\n' + PAIR
+        with self.assertRaisesRegex(ValueError, "v2.1"):
             tool.read_header(port)
+        self.assertEqual(port.pending, PAIR)
+        with patch.object(tool, "monotonic", side_effect=[0, 0, 6]):
+            with self.assertRaises(TimeoutError):
+                tool.read_header(io.BytesIO(b"{"))
 
     def test_alignment(self):
         data = b"\x00\x40\x80\xc0" + PAIR + b"\x3f\x7f\xbf\xff"

@@ -13,15 +13,21 @@ import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 SAMPLE_RATES = (10000, 20000, 25000, 40000, 50000, 100000)
-HEADER_RATES = SAMPLE_RATES + (200000,)  # Also read existing experimental streams.
+HEADER_RATES = SAMPLE_RATES + (200000,)  # Experimental build default.
 HISTORY = 60  # seconds of full-rate data retained for inspection
 DEFAULT_SPAN = 10.0
 TAGS = ["V_lo6", "V_hi6", "I_lo6", "I_hi6"]
 DEMO = {
     "format": "wm150-v1", "firmware": "simulated", "rate_hz": 50000,
-    "current_delay_ns": 7000, "adc_bits": 12, "bytes_per_pair": 4, "tags": TAGS,
+    "current_delay_ns": 0, "adc_bits": 12, "bytes_per_pair": 4, "tags": TAGS,
     "voltage_mV": {"source": "nominal", "points": [[0, 0], [1536, 19875]]},
     "current_mA": {"source": "nominal", "points": [[0, 0], [4095, 160000]]},
+    "calibration": {
+        "rates_hz": [10000, 100000], "slow_scan_us": 105,
+        "dual": True, "fast_dual": False, "unsaved": False,
+        "voltage_mV": {mode: [None] * 3 for mode in ("slow", "low", "high")},
+        "current_mA": {mode: [None] * 3 for mode in ("slow", "low", "high")},
+    },
 }
 
 
@@ -39,7 +45,7 @@ def start_stream(port, cancelled, sample_rate=None):
     def receive(expected=None):
         deadline = time.monotonic() + 5
         reply = bytearray()
-        while len(reply) < 512:
+        while True:
             if cancelled.is_set():
                 raise InterruptedError("Capture cancelled")
             if time.monotonic() >= deadline:
@@ -53,7 +59,6 @@ def start_stream(port, cancelled, sample_rate=None):
                 raise ValueError(f"Unexpected reply {bytes(reply)!r}. Check the port and --attach.")
             elif reply == expected:
                 return
-        raise ValueError("Oversized WM150 stream header")
 
     if sample_rate is not None and (type(sample_rate) is not int or sample_rate not in SAMPLE_RATES):
         raise ValueError("Unsupported sample rate")
@@ -70,26 +75,72 @@ def start_stream(port, cancelled, sample_rate=None):
     port.write(command + b"\r")
     receive(command + b"\r\nOK\r\n")
     header = receive()
-    if not isinstance(header, dict) or "rate_hz" not in header:
-        raise ValueError("Unsupported WM150 stream header")
+    validate_header(header)
     if sample_rate is not None and header["rate_hz"] != sample_rate:
         raise ValueError(f"Requested {sample_rate} Hz, meter reported {header['rate_hz']} Hz")
     return header
 
 
-def calibration(header):
-    """Build monotonic code-to-SI lookups, including last-segment extrapolation."""
+def validate_header(header):
+    """Require the v2.1 calibration block on both live and attached streams."""
     if (not isinstance(header, dict) or header.get("format") != "wm150-v1"
+            or not isinstance(header.get("calibration"), dict)
             or type(header.get("rate_hz")) is not int or header["rate_hz"] not in HEADER_RATES
             or header.get("tags") != TAGS or header.get("bytes_per_pair") != 4
             or header.get("adc_bits") != 12 or type(header.get("current_delay_ns")) is not int
             or not 0 <= header["current_delay_ns"] < 1e9 / header["rate_hz"]):
-        raise ValueError("Unsupported WM150 stream header")
+        raise ValueError("Expected a WM150 v2.1 stream header with calibration")
+
+
+def fast_points(header, name):
+    """Interpolate matching ADC codes, or use the whole meter curve on fallback."""
+    cal = header["calibration"]
+    if (cal.get("rates_hz") != [10000, 100000]
+            or type(cal.get("dual")) is not bool or cal["dual"] is not cal.get("fast_dual")):
+        return None
+    low, high = cal["rates_hz"]
+    rate = header["rate_hz"]
+    channel = cal.get(name)
+    if not low <= rate <= high or not isinstance(channel, dict):
+        return None
+    lo, hi = channel.get("low"), channel.get("high")
+    if not all(isinstance(row, list) and len(row) == 3 for row in (lo, hi)):
+        return None
+
+    # Slots are zero, A and B. Never borrow the other rate's missing data,
+    # or a reference value from the separately editable slow points.
+    points = []
+    last_lo = last_hi = last_value = -1
+    for slot, (left, right) in enumerate(zip(lo, hi)):
+        if slot and left is None and right is None:
+            continue
+        if not all(isinstance(p, list) and len(p) == 2 and type(p[0]) in (int, float)
+                   and 0 <= p[0] < 4095 and type(p[1]) is int for p in (left, right)):
+            return None
+        adc_lo, value = left
+        adc_hi, other = right
+        if (adc_lo <= last_lo or adc_hi <= last_hi or value != other
+                or not last_value < value <= 0xffffffff or (slot == 0 and value != 0)):
+            return None
+        adc = adc_lo + (adc_hi - adc_lo) * (rate - low) / (high - low)
+        points.append([adc, value])
+        last_lo, last_hi, last_value = adc_lo, adc_hi, value
+    return points if len(points) >= 2 else None
+
+
+def calibration(header):
+    """Build monotonic code-to-SI lookups, including last-segment extrapolation."""
+    return calibration_with_sources(header)[0]
+
+
+def calibration_with_sources(header):
+    validate_header(header)
     codes = np.arange(4096)
-    tables = []
+    tables, sources = [], []
     for name in ("voltage_mV", "current_mA"):
+        fast = fast_points(header, name)
         try:
-            points = np.asarray(header[name]["points"], dtype=float)
+            points = np.asarray(fast or header[name]["points"], dtype=float)
         except (KeyError, ValueError, TypeError, OverflowError) as exc:
             raise ValueError(f"Invalid {name} calibration") from exc
         if (points.shape not in ((2, 2), (3, 2)) or not np.isfinite(points).all()
@@ -100,7 +151,11 @@ def calibration(header):
         values = np.interp(codes, x, y)
         values += np.maximum(0, codes - x[-1]) * (y[-1] - y[-2]) / (x[-1] - x[-2])
         tables.append(values / 1000)
-    return np.array(tables)
+        if fast:
+            sources.append("fast")
+        else:
+            sources.append("nominal" if header[name].get("source") == "nominal" else "meter")
+    return np.array(tables), sources
 
 
 class Decoder:
@@ -147,9 +202,7 @@ class History:
     """A single writer appends pairs. The GUI copies only the requested window."""
 
     def __init__(self, header):
-        self.tables = calibration(header)
-        self.nominal = [unit for unit, name in (("V", "voltage_mV"), ("A", "current_mA"))
-                        if header[name].get("source") == "nominal"]
+        self.tables, self.sources = calibration_with_sources(header)
         self.rate = int(header["rate_hz"])
         self.delay = header["current_delay_ns"] * 1e-9
         self.capacity = self.rate * HISTORY
@@ -527,7 +580,8 @@ class Plot(W.QWidget):
             value = h.tables[ch, data[ch, index]]
             x = box.right() if ch else box.left()
             align = "right" if ch else "left"
-            label(p, x, 20, "CURRENT" if ch else "VOLTAGE", color, 12, align, True)
+            title = "CURRENT" if ch else "VOLTAGE"
+            label(p, x, 20, f"{title} ({h.sources[ch]})", color, 12, align, True)
             label(p, x, 49, f"{value:.3f} {'A' if ch else 'V'}", color, 27, align, True)
             delay = h.delay if ch else 0
             xs = start_x + (indices / h.rate + delay) * sx
@@ -619,8 +673,6 @@ class Window(W.QWidget):
         self.plot.history = history
         device = "Simulated" if self.args.fake else self.args.port
         self.plot.source = f"{device}   ·   {history.rate // 1000} kHz"
-        if not self.args.fake and history.nominal:
-            self.plot.source += "   ·   Nominal " + "/".join(history.nominal)
         self.controls()
 
     def refresh(self):

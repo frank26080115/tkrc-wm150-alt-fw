@@ -6,7 +6,7 @@ import math
 from time import monotonic
 
 SAMPLE_RATES = (10000, 20000, 25000, 40000, 50000, 100000)
-HEADER_RATES = SAMPLE_RATES + (200000,)  # Also read existing experimental streams.
+HEADER_RATES = SAMPLE_RATES + (200000,)  # Experimental build default.
 
 
 class PairCounter:
@@ -48,7 +48,7 @@ def read_header(port, cancelled=None):
     """Consume through exactly one LF, even if the first voltage byte is LF."""
     line = bytearray()
     deadline = monotonic() + 5
-    while len(line) < 512:
+    while True:
         if cancelled and cancelled.is_set():
             raise InterruptedError("Capture cancelled")
         if monotonic() >= deadline:
@@ -57,10 +57,10 @@ def read_header(port, cancelled=None):
         if line.endswith(b"\n"):
             header = json.loads(line.decode("ascii"))
             if (not isinstance(header, dict) or header.get("format") != "wm150-v1"
+                    or not isinstance(header.get("calibration"), dict)
                     or type(header.get("rate_hz")) is not int or header["rate_hz"] not in HEADER_RATES):
-                raise ValueError("Unsupported WM150 header")
+                raise ValueError("Expected a WM150 v2.1 stream header with calibration")
             return header
-    raise ValueError("Oversized WM150 stream header")
 
 
 def start_stream(port, cancelled=None, sample_rate=None):

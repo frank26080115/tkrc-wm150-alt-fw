@@ -1016,7 +1016,7 @@ static void test_fast_rate(uint32_t requested)
                  from == WM_LOG_CSV ? "[null,[4095,4000000000],null]" : "[null,null,null]",
                  dual_defaults ? "\"low\":[[95.125,0],[113,1000],[184,5000]],"
                                  "\"high\":[[114,0],[131.375,1000],[200.75,5000]]" : empty_rates);
-        assert(strlen(expected) - prefix <= 1280);
+        assert(strlen(expected) - prefix + strlen("\r\nOK\r\n") <= WM_REPLY_SPACE);
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
         unsigned calls = resets, saved = writes;
         wm_runtime_snapshot_t prior = snapshot();
@@ -1155,7 +1155,7 @@ static void test_multirate(void)
     assert(strstr(reply, "\"current_mA\":{\"slow\":[[11,0],[191.125,3000],null],"
                          "\"low\":[[10,0],[180.5,2000],null],"
                          "\"high\":[[10,0],[201.5,2000],null]}}}\n"));
-    assert(reply_len < 1280);
+    assert(reply_len <= WM_REPLY_SPACE);
 }
 
 static void test_fast_usb(void)
