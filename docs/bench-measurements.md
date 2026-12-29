@@ -1,6 +1,6 @@
 # WM150 first-board measurements
 
-For the latest calibration table, see [dual ADC calibration](#dual-adc-calibration). The [earlier defaults](#default-calibration) apply to sequential builds.
+For the latest calibration table, see [dual ADC calibration](#dual-adc-calibration) and the [loaded 50 kHz test](#loaded-50-khz-test). The [earlier defaults](#default-calibration) apply to sequential builds.
 
 Bench session on 27 December 2026, one GD32F103CBT6 WM150. The meter was USB powered with the Black Magic Probe connected, servo unloaded and both settings pages erased. Unless otherwise stated the battery and load terminals were open. Open input is a useful operating condition but does not establish a precision zero at the terminals.
 
@@ -187,7 +187,7 @@ These are starting values for other boards. Above 5 A the firmware extrapolates 
 
 ## Next measurement to prioritize
 
-1. Check loaded readings at intermediate dual ADC rates, especially 50 kHz. The receiver interpolates between 10 and 100 kHz.
+1. Repeat the [loaded 50 kHz test](#loaded-50-khz-test) across boots and at 20, 25 and 40 kHz. The receiver interpolates between 10 and 100 kHz.
 2. Repeat no-load measurements at several stable input voltages and compare loaded readings to an independent current reference. The present tests cannot establish absolute current accuracy, polarity range or the physical amplifier gain.
 3. For precision logging, measure the initial transient and long-duration drift at each rate. Do not assume calibration captured in five-channel mode transfers to either two-channel mode.
 
@@ -272,4 +272,32 @@ With the 24 V supply connected and DL24 off, each v2.1 stream ran from a fresh b
 
 There were no bad tags, firmware drops, discards or ADC faults. The first 100 kHz halt caught `wm_fast_push` encoding 15 pairs after incrementing the total and before publishing them. The repeat accounted for 400,995 received and 15 queued out of 401,010 produced, including warm-up and drain.
 
-No-load readings vary across boots. Before installing the compiled defaults, identical saved points gave 41.7, 8.4 and 2.5 mA at 10, 50 and 100 kHz respectively. At the measured gain, one ADC count is about 57 mA. The no-load tests check offset and delivery. Loaded gain at intermediate rates remains unverified.
+No-load readings vary across boots. Before installing the compiled defaults, identical saved points gave 41.7, 8.4 and 2.5 mA at 10, 50 and 100 kHz respectively. At the measured gain, one ADC count is about 57 mA.
+
+## Loaded 50 kHz test
+
+On 29 December 2026, one continuous `start_fast 50000` run checked the saved 10 and 100 kHz curves at an intermediate rate. SWD readback matched the installed v2.1 dual ADC image (CRC32 `54E34447`) and both saved settings pages from the calibration session. This image predates the servo resume fix. The WM150 was connected to USB and the Black Magic Probe. The servo output was unloaded. The DL24 ran in constant-current mode with its USB cable disconnected.
+
+The [receiver](../tools/usb_stream_rx.py) selected `fast` for both channels from the [stream header](bench-dual-adc-50khz.json). Each row averages 250,000 individually converted pairs over five seconds, allowing about ten seconds for settling after each change. Times are nominal seconds from the first pair, with the end excluded. The voltmeter was across the WM150 input. Current differences use DL24 settings, consistent with its front panel (about ±3 mA fluctuation at 1 A). There was no independent ammeter.
+
+| DL24 | Window (s) | PA4 counts | PA6 counts | Voltmeter | Mean V | Δ mV | Mean A | Δ mA |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 10–15 | 1858.563 | 103.343 | 24.187 | 24.1995 | +12.5 | 0.0101 | +10.1 |
+| 1 A | 81–86 | 1856.984 | 120.991 | 24.168 | 24.1788 | +10.8 | 0.9901 | −9.9 |
+| 3 A | 138–143 | 1853.995 | 156.109 | 24.131 | 24.1397 | +8.7 | 2.9888 | −11.2 |
+| 5 A | 166–171 | 1850.988 | 191.337 | 24.094 | 24.1003 | +6.3 | 4.9939 | −6.1 |
+| Off again | 208–213 | 1859.125 | 103.258 | — | 24.2068 | — | 0.0080 | +8.0 |
+
+**Gain and offset.** From the initial zero to 5 A, PA6 rose by 87.994 counts. Interpolation predicted 87.931 counts, a difference of +0.072% relative to the predicted span. At 3 A, a point excluded from the fit, the reading was 11.2 mA low. The loaded readings support keeping the saved curves at 50 kHz on this unit. The result covers one boot and loads up to 5 A.
+
+The interpolated current zero was 103.514 counts. Extending the first segment below zero gives −9.7 mA before loading and −14.5 mA afterward. The receiver clamps each negative sample to zero before averaging, which explains the positive unloaded means. Subtracting those means from the loaded readings would increase the error.
+
+**Delivery and recovery.** The PC timed 10,668,795 pairs in 213.369466 s, or 50,001.51 pairs/s. Including warm-up and drain, all 10,719,285 produced pairs arrived. There were zero queue drops, discards, ADC faults, invalid tags or partial pairs. The debugger stayed detached throughout the timed capture. After reboot, both settings copies remained valid, `slow_sample` returned 24.186 V and 0 mA, and `start_log` produced 12 consecutive rows at 100 ms intervals. `end_log` restored the prompt.
+
+### Transient during the 5 A load
+
+At pair 8,052,442 (zero-based, nominal 161.04884 s), PA4 fell from about 24.1 V to a minimum of 35 counts (0.325 V) within 180 µs. It recovered to a sustained 23.5 V or higher after 5.8 ms. PA6 indicated 2.13 A at the trough in current and peaked at 6.97 A during recovery. The peak extrapolates beyond the 5 A calibration point. All 289 samples below 23.5 V occurred during this event, outside the steady 5 A window. Neither channel had an independent high-speed reference, so the cause is unknown.
+
+![WM150 voltage dip and current recovery at 50 kHz](bench-50khz-transient.png)
+
+The [raw ADC samples](bench-50khz-transient.csv) cover 1 ms before and 11 ms after the first sample below 23.5 V. Each row is one simultaneous pair, spaced 20 µs apart.

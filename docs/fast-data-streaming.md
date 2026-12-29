@@ -304,7 +304,7 @@ The five-second timeouts are receiver policy. Silence never signals a clean end.
 
 ## Optional conversion to engineering units
 
-**Check zero and gain at the selected rate.** Interpolation assumes linear changes with frequency. The standard build uses 71.5 sampling cycles throughout 10–100 kHz. Sequential builds change the sampling window at 100 kHz, which can bias intermediate estimates. The [first-board tests](bench-measurements.md#persistence-and-live-streaming) cover no-load readings at every selectable dual ADC rate. Loaded accuracy at intermediate rates still needs testing.
+**Check zero and gain at the selected rate.** Interpolation assumes linear changes with frequency. The standard build uses 71.5 sampling cycles throughout 10–100 kHz. Sequential builds change the sampling window at 100 kHz, which can bias intermediate estimates. The [first-board tests](bench-measurements.md#persistence-and-live-streaming) cover no-load readings at every selectable dual ADC rate. In the [loaded 50 kHz run](bench-measurements.md#loaded-50-khz-test), mean current was 6–11 mA below the DL24 settings at 1, 3 and 5 A. The DL24 provided the only current reference. Loaded interpolation at 20, 25 and 40 kHz remains untested.
 
 Use `[ADC counts, physical value]` coordinates in mV or mA. Preserve fractional counts. Choose one curve per channel at startup, as in [`fast_points`](../tools/usb_stream_rx.py).
 
