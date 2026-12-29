@@ -66,6 +66,14 @@ LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs
 LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections
 LDLIBS := -lm
 
+# Share code between the drivers and vendor HAL to fit the stock-loader
+# update footprint. Keep the application and its debug entry points separate.
+ifndef PHOTO_DEMO
+DRIVERS := $(filter $(BUILD_DIR)/libs/% $(BUILD_DIR)/src/middle/% $(BUILD_DIR)/src/platform/%.o,$(OBJECTS))
+$(DRIVERS) $(BUILD_DIR)/src/init.o: CFLAGS += -flto
+LDFLAGS += -Os -flto
+endif
+
 ifeq ($(OS),Windows_NT)
 make_directory = powershell.exe -NoProfile -NonInteractive -Command "[void][IO.Directory]::CreateDirectory('$@')"
 else

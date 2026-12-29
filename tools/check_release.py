@@ -68,8 +68,10 @@ def check_image(path, base, limit, *, factory=False):
         require(image == extracted.read_bytes(), f"{binary} differs from {elf}")
 
     nm = subprocess.check_output(["arm-none-eabi-nm", "--defined-only", elf], text=True)
+    # GCC LTO can emit nameless N (debug) records. Keep every named symbol.
     symbols = {name: int(addr, 16) for addr, _, name in
-               (line.split(maxsplit=2) for line in nm.splitlines())}
+               (line.split(maxsplit=2) for line in nm.splitlines()
+                if not re.fullmatch(r"[0-9a-fA-F]+ N *", line))}
     link_map = path.with_suffix(".map").read_text(encoding="utf-8", errors="replace")
     regions = {name: (int(addr, 16), int(size, 16)) for name, addr, size in
                re.findall(r"^(\S+)\s+(0x\w+)\s+(0x\w+)", link_map, re.MULTILINE)}
