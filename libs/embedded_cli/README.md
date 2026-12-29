@@ -10,4 +10,6 @@ Include that notice when redistributing copies or substantial portions of
 the library.
 
 The local `onCommandSubmitted` callback observes nonempty command submissions,
-including the built-in help command.
+including the built-in help command. The local cursor formatter writes the
+decimal count directly to keep the full printf implementation out of the
+size-limited factory update.

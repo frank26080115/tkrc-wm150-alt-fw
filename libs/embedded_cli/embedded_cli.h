@@ -350,7 +350,6 @@ extern "C" {
 #endif
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 
 
 #define CLI_TOKEN_NPOS 0xffff
@@ -1492,11 +1491,17 @@ static void moveCursor(EmbeddedCli* cli, uint16_t count, bool direction) {
     if (count == 0)
         return;
 
-    // 5 = uint16_t max, 3 = escape sequence, 1 = string termination
-    char escBuffer[5 + 3 + 1] = { 0 };
-    char dirChar = direction ? escSeqCursorRight[2] : escSeqCursorLeft[2];
-    sprintf(escBuffer, "\x1B[%u%c", count, dirChar);
-    writeToOutput(cli, escBuffer);
+    // Avoid linking printf for this one ANSI sequence. A uint16_t has at most five digits.
+    char digits[5];
+    unsigned n = 0;
+    do {
+        digits[n++] = (char) ('0' + count % 10);
+        count /= 10;
+    } while (count);
+    writeToOutput(cli, "\x1B[");
+    while (n)
+        cli->writeChar(cli, digits[--n]);
+    cli->writeChar(cli, direction ? escSeqCursorRight[2] : escSeqCursorLeft[2]);
 }
 
 static bool isControlChar(char c) {
