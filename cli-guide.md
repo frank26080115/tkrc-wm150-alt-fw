@@ -127,4 +127,4 @@ The first explicit calibration or layout save upgrades older application setting
 ## Restart and firmware updates
 
 - `reboot` restarts the meter. Reopen the serial port after startup.
-- `bootloader` restarts the meter in USB HID update mode. The [Python updater](bootloader/README.md#updating-the-application) issues this command automatically.
+- `bootloader` requests USB HID update mode and restarts the meter. The original ToolkitRC bootloader may ignore the request and start the application normally. The [Python updater](bootloader/README.md#updating-the-application) issues this command automatically.

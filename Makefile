@@ -168,23 +168,21 @@ $(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py
 
 ifndef PHOTO_DEMO
 # Raw ToolkitRC update. Put startup first so Reset_Handler immediately
-# follows the vectors. Share the meter objects except for the CLI and art.
+# follows the vectors. Share the meter objects except for the artwork.
 FACTORY := $(BUILD_DIR)/wm150-factory
-FACTORY_C := $(filter-out src/usb_cli/cli.c src/data/splash_data.c,$(C_SOURCES)) src/data/factory/splash_data.c
+FACTORY_C := $(filter-out src/data/splash_data.c,$(C_SOURCES)) src/data/factory/splash_data.c
 FACTORY_OBJECTS := $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o) \
-                   $(FACTORY_C:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/factory_cli.o
+                   $(FACTORY_C:%.c=$(BUILD_DIR)/%.o)
 OBJECT_DIRS += $(BUILD_DIR)/src/data/factory
 
-# Distribution image: use the smaller factory artwork and startup order,
-# with the regular CLI, PA8 marker and HID v4 stamp.
+# Link the same objects with the PA8 marker and HID v4 stamp for distribution.
 RELEASE_APP := $(BUILD_DIR)/wm150-release
-RELEASE_OBJECTS := $(FACTORY_OBJECTS:$(BUILD_DIR)/factory_cli.o=$(BUILD_DIR)/src/usb_cli/cli.o)
 
 .PHONY: release-app
 release-app: $(RELEASE_APP).bin $(RELEASE_APP).hex
 
-$(RELEASE_APP).elf: $(RELEASE_OBJECTS) linker/wm150_release.ld $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py_tool/fw_update.py
-	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_release.ld -Wl,-Map=$(RELEASE_APP).map $(RELEASE_OBJECTS) $(LDLIBS) -o "$@"
+$(RELEASE_APP).elf: $(FACTORY_OBJECTS) linker/wm150_release.ld $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py_tool/fw_update.py
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_release.ld -Wl,-Map=$(RELEASE_APP).map $(FACTORY_OBJECTS) $(LDLIBS) -o "$@"
 	$(PYTHON) -B "$(STAMP_IMAGE)" "$(OBJCOPY)" "$@"
 
 .PHONY: factory
@@ -197,10 +195,7 @@ $(BUILD_DIR)/app.upg: $(FACTORY).bin
 $(FACTORY).elf: $(FACTORY_OBJECTS) linker/wm150_factory.ld $(LINKER_SCRIPT) Makefile
 	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_factory.ld -Wl,-Map=$(FACTORY).map $(FACTORY_OBJECTS) $(LDLIBS) -o "$@"
 
-$(BUILD_DIR)/factory_cli.o: src/usb_cli/cli.c Makefile | $(BUILD_DIR)
-	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) -DWM_FACTORY_LOADER=1 $(CFLAGS) -MMD -MP -c "$<" -o "$@"
-
--include $(BUILD_DIR)/factory_cli.d $(BUILD_DIR)/src/data/factory/splash_data.d
+-include $(BUILD_DIR)/src/data/factory/splash_data.d
 endif
 
 $(BUILD_DIR)/%.o: %.c Makefile | $$(@D)

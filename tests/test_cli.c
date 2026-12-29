@@ -142,7 +142,8 @@ static void test_commands(void)
     exchange("reboot --help\r");
     assert(!resets && strstr(reply, "Restart the meter"));
     exchange("help bootloader\r");
-    assert(!resets && strstr(reply, "USB HID loader"));
+    /* Match the two strings and read limit used by fw_update.py check_console(). */
+    assert(!resets && reply_len <= 256 && strstr(reply, " * bootloader\r\n") && strstr(reply, "USB HID loader"));
 
     const char *bad[] = {
         "help bad", "help version x", "r", "reboot extra", "version1", "version 1",

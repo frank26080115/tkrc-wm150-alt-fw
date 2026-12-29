@@ -108,13 +108,16 @@ def check_image(path, base, limit, *, factory=False):
     print(f"  SHA256 {sha256(image).hexdigest()}")
     if app:
         require(symbols["__stack_limit"] == fw.RAM_END - STACK_RESERVE, "Unexpected stack limit")
+        # Both builds accept the command. The updater checks the help text
+        # before sending it, even when the installed loader may ignore it.
+        require(b"bootloader\0" in image and b"USB HID loader" in image,
+                "Missing bootloader command or updater help signature")
         if factory:
             require(len(image) <= budget and (path.parent / "app.upg").read_bytes() == image,
                     "Factory app.upg differs from BIN or exceeds the observed footprint")
             require(struct.unpack_from("<I", image, 4)[0] == 0x08009105 and
                     regions[".text"][0] == base + 0x104, "Unexpected factory reset entry")
-            require(b"WMF1W150" not in image and b"USB HID loader" not in image,
-                    "Factory image contains HID header or loader command")
+            require(b"WMF1W150" not in image, "Factory image contains HID header")
         else:
             require(regions[".wm_image"] == (base + 0x104, 16) and image[0x104:0x10C] == b"WMF1W150",
                     "Unexpected HID header")
