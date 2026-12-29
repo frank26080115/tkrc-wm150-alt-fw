@@ -1,9 +1,9 @@
 /* Exercise the real SPI setup, LCD window and DMA interrupt with fake MMIO. */
 
-#include "drawing.h"
-#include "lcd.h"
+#include "screen/drawing.h"
+#include "screen/lcd.h"
 #include "middle/spi.h"
-#include "splash_decoder.h"
+#include "screen/splash_decoder.h"
 #include "sys_utils.h"
 #include "version.h"
 #include "wm_hardware.h"

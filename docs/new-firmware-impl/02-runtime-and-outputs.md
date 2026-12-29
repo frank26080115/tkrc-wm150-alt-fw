@@ -72,7 +72,7 @@ Do not flash it.
   Check `ok`, then `storage` and `restarted` separately for writes.
   Saves drain the LCD, stop on a scan boundary and await a fresh scan.
 - Run 3 replaces the synchronous numbers, red fault field and unscaled
-  label in [screen.c](../../src/screen.c). Preserve `screen_meter(first)`,
+  label in [screen.c](../../src/screen/screen.c). Preserve `screen_meter(first)`,
   drain through `screen_idle()` and finish `screen_fast()` once. Wire the
   interactive commands and notify `runtime_session_lost()` before processing
   a new session. Discard the old reply, including any aborted capture result.

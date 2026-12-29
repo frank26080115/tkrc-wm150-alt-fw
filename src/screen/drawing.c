@@ -4,10 +4,10 @@
 // Includes
 // -----------------------------------------------------------------------------
 
-#include "drawing.h"
+#include "screen/drawing.h"
 
-#include "display_text.h"
-#include "lcd.h"
+#include "screen/display_text.h"
+#include "screen/lcd.h"
 #include "wm_hardware.h"
 
 // -----------------------------------------------------------------------------

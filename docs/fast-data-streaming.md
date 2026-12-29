@@ -335,7 +335,7 @@ For the example header, `convert(64, [[12.5,0],[115.5,4000]])` returns 2 A. Use 
 - Attach mid-pair, disconnect mid-pair and reconnect with a new decoder. Confirm that no pair spans two sessions.
 - On hardware, measure received pairs per monotonic second over a long capture. Compare against an independent ADC scan count if available. Deliberately stall the reader and confirm that valid tag order alone cannot establish continuity.
 
-Firmware references include the [encoder and queue](../src/fast_stream.c), [USB batching](../src/stream.c), [mode transition](../src/runtime.c), [calibration curves](../src/meter_curve.c), [decoder tests](../tests/test_fast_stream.c) and [USB session tests](../tests/test_cli.c).
+Firmware references include the [encoder and queue](../src/usb_cli/fast_stream.c), [USB batching](../src/usb_cli/stream.c), [mode transition](../src/runtime.c), [calibration curves](../src/meter_curve.c), [decoder tests](../tests/test_fast_stream.c) and [USB session tests](../tests/test_cli.c).
 
 ## Fast-mode accuracy and dual ADC sampling
 

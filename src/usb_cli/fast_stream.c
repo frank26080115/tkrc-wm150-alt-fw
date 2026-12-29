@@ -4,7 +4,7 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "fast_stream.h"
+#include "usb_cli/fast_stream.h"
 #include "wm_consts.h"
 
 #include <string.h>

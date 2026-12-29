@@ -1,6 +1,6 @@
 /* Check the linked artwork and exercise both RLE layouts at each scale. */
 
-#include "splash_decoder.h"
+#include "screen/splash_decoder.h"
 
 #include <assert.h>
 #include <stdio.h>

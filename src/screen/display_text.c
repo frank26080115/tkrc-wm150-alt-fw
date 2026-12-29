@@ -4,7 +4,7 @@
 // Includes and function prototypes
 // -----------------------------------------------------------------------------
 
-#include "display_text.h"
+#include "screen/display_text.h"
 
 #include "meter_model.h"
 

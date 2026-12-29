@@ -1,7 +1,7 @@
 /* Drive the production frame scheduler against delayed DMA and compare the
  * resulting RGB565 panel with independently projected samples and glyphs. */
 
-#include "screen.h"
+#include "screen/screen.h"
 
 #include "panel.h"
 #include "runtime.h"

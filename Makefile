@@ -46,7 +46,7 @@ USBD := libs/GD32F10x_usbd_library
 CDC := $(USBD)/class/device/cdc
 CLI := libs/embedded_cli
 
-C_SOURCES := $(wildcard src/*.c src/middle/*.c src/platform/*.c src/data/*.c)
+C_SOURCES := $(wildcard src/*.c src/usb_cli/*.c src/screen/*.c src/middle/*.c src/platform/*.c src/data/*.c)
 C_SOURCES += $(addprefix $(GD32_PERIPH)/Source/gd32f10x_,adc.c dma.c exti.c fmc.c \
              gpio.c misc.c pmu.c rcu.c spi.c timer.c)
 USB_SOURCES := $(addprefix $(USBD)/device/Source/,usbd_core.c usbd_enum.c usbd_transc.c)
@@ -92,10 +92,10 @@ size: $(TARGET).bin
 
 STORE_SOURCES := src/settings_store.c src/meter_curve.c
 SERVO_SOURCES := src/middle/ppm.c tests/ppm/hardware.c
-SPLASH_SOURCES := src/splash_decoder.c src/data/splash_data.c
-SCREEN_SOURCES := src/screen.c src/display_frame.c src/display_text.c \
+SPLASH_SOURCES := src/screen/splash_decoder.c src/data/splash_data.c
+SCREEN_SOURCES := src/screen/screen.c src/screen/display_frame.c src/screen/display_text.c \
                   src/data/meter_fonts.c tests/panel.c
-RUNTIME_SOURCES := src/runtime.c src/fast_stream.c src/meter_session.c src/meter_model.c \
+RUNTIME_SOURCES := src/runtime.c src/usb_cli/fast_stream.c src/meter_session.c src/meter_model.c \
                    src/data/splash_data.c $(STORE_SOURCES)
 
 test: test-cli | $(BUILD_DIR)
@@ -121,9 +121,9 @@ test: test-cli | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) -Itests/timebase -I$(GD32_PERIPH)/Include tests/test_timebase.c \
 	    src/init.c src/sys_utils.c -o $(BUILD_DIR)/test_timebase.exe
 	$(BUILD_DIR)/test_timebase.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_fast_stream.c src/fast_stream.c -o $(BUILD_DIR)/test_fast_stream.exe
+	$(HOST_CC) $(HOST_FLAGS) tests/test_fast_stream.c src/usb_cli/fast_stream.c -o $(BUILD_DIR)/test_fast_stream.exe
 	$(BUILD_DIR)/test_fast_stream.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_stream_csv.c src/stream_csv.c src/meter_model.c src/meter_curve.c \
+	$(HOST_CC) $(HOST_FLAGS) tests/test_stream_csv.c src/usb_cli/stream_csv.c src/meter_model.c src/meter_curve.c \
 	    -o $(BUILD_DIR)/test_stream_csv.exe
 	$(BUILD_DIR)/test_stream_csv.exe
 	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include tests/test_runtime.c \
@@ -131,13 +131,13 @@ test: test-cli | $(BUILD_DIR)
 	$(BUILD_DIR)/test_runtime.exe
 	$(HOST_CC) $(HOST_FLAGS) tests/test_splash.c $(SPLASH_SOURCES) -o $(BUILD_DIR)/test_splash.exe
 	$(BUILD_DIR)/test_splash.exe
-	$(HOST_CC) -Itests/presentation $(HOST_FLAGS) tests/test_presentation.c src/lcd.c \
+	$(HOST_CC) -Itests/presentation $(HOST_FLAGS) tests/test_presentation.c src/screen/lcd.c \
 	    $(SPLASH_SOURCES) src/data/meter_fonts.c src/version.c -o $(BUILD_DIR)/test_presentation.exe
 	$(BUILD_DIR)/test_presentation.exe
 	$(HOST_CC) $(HOST_FLAGS) -Itests/lcd_dma -I$(GD32_PERIPH)/Include tests/test_lcd_dma.c \
-	    src/lcd.c src/middle/spi.c $(GD32_PERIPH)/Source/gd32f10x_spi.c -o $(BUILD_DIR)/test_lcd_dma.exe
+	    src/screen/lcd.c src/middle/spi.c $(GD32_PERIPH)/Source/gd32f10x_spi.c -o $(BUILD_DIR)/test_lcd_dma.exe
 	$(BUILD_DIR)/test_lcd_dma.exe
-	$(HOST_CC) $(HOST_FLAGS) tests/test_display_text.c src/display_text.c src/data/meter_fonts.c \
+	$(HOST_CC) $(HOST_FLAGS) tests/test_display_text.c src/screen/display_text.c src/data/meter_fonts.c \
 	    -o $(BUILD_DIR)/test_display_text.exe
 	$(BUILD_DIR)/test_display_text.exe
 	$(HOST_CC) $(HOST_FLAGS) tests/test_screen.c $(SCREEN_SOURCES) src/meter_model.c src/meter_curve.c \
@@ -151,8 +151,8 @@ test-cli: | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_FLAGS) -Itests/ppm -I$(GD32_PERIPH)/Include -c tests/ppm/hardware.c \
 	    -o $(BUILD_DIR)/test_cli_timer.o
 	$(HOST_CC) -Itests/usb $(HOST_FLAGS) $(USB_INCLUDES) \
-	    -include tests/usb/gd32f10x.h tests/test_cli.c src/cli.c src/version.c \
-	    src/stream.c src/stream_csv.c $(BUILD_DIR)/test_cli_ppm.o $(BUILD_DIR)/test_cli_timer.o \
+	    -include tests/usb/gd32f10x.h tests/test_cli.c src/usb_cli/cli.c src/version.c \
+	    src/usb_cli/stream.c src/usb_cli/stream_csv.c $(BUILD_DIR)/test_cli_ppm.o $(BUILD_DIR)/test_cli_timer.o \
 	    $(RUNTIME_SOURCES) $(SCREEN_SOURCES) src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe
 	$(BUILD_DIR)/test_cli.exe
 
@@ -170,7 +170,7 @@ ifndef PHOTO_DEMO
 # Raw ToolkitRC update. Put startup first so Reset_Handler immediately
 # follows the vectors. Share the meter objects except for the CLI and art.
 FACTORY := $(BUILD_DIR)/wm150-factory
-FACTORY_C := $(filter-out src/cli.c src/data/splash_data.c,$(C_SOURCES)) src/data/factory/splash_data.c
+FACTORY_C := $(filter-out src/usb_cli/cli.c src/data/splash_data.c,$(C_SOURCES)) src/data/factory/splash_data.c
 FACTORY_OBJECTS := $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o) \
                    $(FACTORY_C:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/factory_cli.o
 OBJECT_DIRS += $(BUILD_DIR)/src/data/factory
@@ -178,7 +178,7 @@ OBJECT_DIRS += $(BUILD_DIR)/src/data/factory
 # Distribution image: use the smaller factory artwork and startup order,
 # with the regular CLI, PA8 marker and HID v4 stamp.
 RELEASE_APP := $(BUILD_DIR)/wm150-release
-RELEASE_OBJECTS := $(FACTORY_OBJECTS:$(BUILD_DIR)/factory_cli.o=$(BUILD_DIR)/src/cli.o)
+RELEASE_OBJECTS := $(FACTORY_OBJECTS:$(BUILD_DIR)/factory_cli.o=$(BUILD_DIR)/src/usb_cli/cli.o)
 
 .PHONY: release-app
 release-app: $(RELEASE_APP).bin $(RELEASE_APP).hex
@@ -197,7 +197,7 @@ $(BUILD_DIR)/app.upg: $(FACTORY).bin
 $(FACTORY).elf: $(FACTORY_OBJECTS) linker/wm150_factory.ld $(LINKER_SCRIPT) Makefile
 	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_factory.ld -Wl,-Map=$(FACTORY).map $(FACTORY_OBJECTS) $(LDLIBS) -o "$@"
 
-$(BUILD_DIR)/factory_cli.o: src/cli.c Makefile | $(BUILD_DIR)
+$(BUILD_DIR)/factory_cli.o: src/usb_cli/cli.c Makefile | $(BUILD_DIR)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) -DWM_FACTORY_LOADER=1 $(CFLAGS) -MMD -MP -c "$<" -o "$@"
 
 -include $(BUILD_DIR)/factory_cli.d $(BUILD_DIR)/src/data/factory/splash_data.d

@@ -5,8 +5,8 @@
 // Fixtures and declarations
 // -----------------------------------------------------------------------------
 
-#include "cli.h"
-#include "lcd.h"
+#include "usb_cli/cli.h"
+#include "screen/lcd.h"
 #include "middle/adc.h"
 #include "middle/io_utils.h"
 #include "middle/settings_flash.h"
@@ -14,7 +14,7 @@
 #include "panel.h"
 #include "ppm/hardware.h"
 #include "runtime.h"
-#include "stream.h"
+#include "usb_cli/stream.h"
 #include "sys_utils.h"
 #include "version.h"
 #include "wm_consts.h"

@@ -4,11 +4,11 @@
 // Includes
 // -----------------------------------------------------------------------------
 
-#include "lcd.h"
+#include "screen/lcd.h"
 
-#include "drawing.h"
+#include "screen/drawing.h"
 #include "middle/spi.h"
-#include "splash_decoder.h"
+#include "screen/splash_decoder.h"
 #include "sys_utils.h"
 #include "version.h"
 #include "wm_hardware.h"

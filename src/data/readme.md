@@ -144,7 +144,7 @@ One byte per run follows the palette. Runs can span rows.
 | 8 | 24 bytes | bits 7–3 | bits 2–0 | 32 |
 | 4 | 16 bytes | bits 7–2 | bits 1–0 | 64 |
 
-[The decoder](../splash_decoder.c) verifies the dimensions, depth, size and source pixel
+[The decoder](../screen/splash_decoder.c) verifies the dimensions, depth, size and source pixel
 count before writing any rows. For 160 × 120 it repeats each pixel twice and
 outputs each row twice. The LCD always receives 320 × 240 pixels. An empty
 collection or invalid record gives a black background with the version.

@@ -1,8 +1,8 @@
 /* Draw one still frame, using the same LCD orientation as the application. */
 #include "demo_cli.h"
-#include "lcd.h"
+#include "screen/lcd.h"
 #include "middle/spi.h"
-#include "splash_decoder.h"
+#include "screen/splash_decoder.h"
 #include "screens.h"
 
 static void draw_screenshot(const uint8_t *runs, size_t size);

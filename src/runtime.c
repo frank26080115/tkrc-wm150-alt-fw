@@ -7,13 +7,13 @@
 
 #include "runtime.h"
 
-#include "cli.h"
-#include "fast_stream.h"
-#include "lcd.h"
+#include "usb_cli/cli.h"
+#include "usb_cli/fast_stream.h"
+#include "screen/lcd.h"
 #include "middle/adc.h"
 #include "middle/io_utils.h"
-#include "screen.h"
-#include "stream.h"
+#include "screen/screen.h"
+#include "usb_cli/stream.h"
 #include "sys_utils.h"
 #include "wm_hardware.h"
 

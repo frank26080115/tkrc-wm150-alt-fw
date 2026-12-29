@@ -58,7 +58,7 @@ or USB sample delivery. Do not flash it.
 
 ### Run 4 integration
 
-- [cli.c](../../src/cli.c) collects up to 62 printable ASCII characters,
+- [cli.c](../../src/usb_cli/cli.c) collects up to 62 printable ASCII characters,
   accepts CR, LF and CRLF, and dispatches whole lines via Embedded CLI.
   `cli_process` handles session changes before completions, input and output.
   The 2,048-byte reply queue reserves 1,024 bytes per response. Recheck
@@ -75,7 +75,7 @@ or USB sample delivery. Do not flash it.
   Finish any started CSV line before delivering the acknowledgement.
   In `service_fast`, handle sessions, `runtime_session_lost`, OUT discard
   and `usb_cdc_tx_ready` / `usb_cdc_write` independently of the parser.
-- [screen.c](../../src/screen.c) schedules immutable frames, coalesces
+- [screen.c](../../src/screen/screen.c) schedules immutable frames, coalesces
   deadlines and prioritizes a red fault patch. `screen_idle()` drains
   cancelled meter work before storage or `screen_fast()`, then finishes
   the static screen before the table switch. SPI1 TX uses DMA0 CH4 and

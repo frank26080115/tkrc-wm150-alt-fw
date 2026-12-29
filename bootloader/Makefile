@@ -15,7 +15,8 @@ ifeq ($(WM_BOOT_SCREEN),0)
 BUILD_DIR := $(BUILD_DIR)/no-screen
 SCREEN_FLAGS := -DWM_BOOT_SCREEN=0
 else
-SCREEN_SOURCES := Src/boot_screen.c Src/boot_art.c ../src/lcd.c ../src/splash_decoder.c
+SCREEN_SOURCES := Src/boot_screen.c Src/boot_art.c
+SHARED_SCREEN := ../src/screen/lcd.c ../src/screen/splash_decoder.c
 endif
 TARGET := $(BUILD_DIR)/hid_bootloader
 LINKER_SCRIPT := GD32F103CBT6.ld
@@ -24,8 +25,9 @@ USBD := Libs/GD32F10x_usbd_library/usbd
 
 SOURCES := Src/main.c Src/board.c Src/beep.c Src/usb.c Src/hid.c Src/flash.c $(SCREEN_SOURCES)
 SOURCES += $(addprefix $(PERIPH)/Source/gd32f10x_,adc.c crc.c fmc.c gpio.c rcu.c)
-OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o))) $(BUILD_DIR)/startup.o
-vpath %.c Src $(PERIPH)/Source ../src
+OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o))) \
+           $(SHARED_SCREEN:../src/screen/%.c=$(BUILD_DIR)/shared_%.o) $(BUILD_DIR)/startup.o
+vpath %.c Src $(PERIPH)/Source
 
 ARCH := -mcpu=cortex-m3 -mthumb
 CPPFLAGS := -DGD32F10X_MD -IInc -ICMSIS/Include -ICMSIS/GD/GD32F10x/Include
@@ -52,7 +54,7 @@ test: | $(BUILD_DIR)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -ITests -IInc $(BEEP_FLAGS) $(SCREEN_FLAGS) $(TEST_SOURCES) -o $(BUILD_DIR)/bootloader_test.exe
 	$(BUILD_DIR)/bootloader_test.exe
 ifneq ($(WM_BOOT_SCREEN),0)
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I../inc ../tests/test_splash.c ../src/splash_decoder.c Src/boot_art.c -o $(BUILD_DIR)/boot_art_test.exe
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I../inc ../tests/test_splash.c ../src/screen/splash_decoder.c Src/boot_art.c -o $(BUILD_DIR)/boot_art_test.exe
 	$(BUILD_DIR)/boot_art_test.exe
 endif
 	$(PYTHON) -B -m unittest discover -s py_tool
@@ -70,6 +72,9 @@ $(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile
 	$(CC) $(ARCH) $(LDFLAGS) $(OBJECTS) -o $@
 
 $(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR)
+	$(CC) $(ARCH) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/shared_%.o: ../src/screen/%.c Makefile | $(BUILD_DIR)
 	$(CC) $(ARCH) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/startup.o: Src/startup.s Makefile | $(BUILD_DIR)

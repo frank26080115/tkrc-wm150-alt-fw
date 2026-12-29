@@ -1,7 +1,7 @@
 /* Simulated LCD. A row remains owned by DMA until its completion is polled. */
 
 #include "panel.h"
-#include "lcd.h"
+#include "screen/lcd.h"
 
 #include <assert.h>
 #include <string.h>

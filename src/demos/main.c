@@ -1,7 +1,7 @@
 /* Photo firmware. The panel holds the selected image until another command. */
 #include "demo_cli.h"
 #include "init.h"
-#include "lcd.h"
+#include "screen/lcd.h"
 #include "middle/io_utils.h"
 #include "wm_hardware.h"
 

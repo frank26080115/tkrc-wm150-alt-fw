@@ -6,11 +6,11 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "screen.h"
+#include "screen/screen.h"
 
-#include "display_frame.h"
-#include "display_text.h"
-#include "lcd.h"
+#include "screen/display_frame.h"
+#include "screen/display_text.h"
+#include "screen/lcd.h"
 
 #include <string.h>
 

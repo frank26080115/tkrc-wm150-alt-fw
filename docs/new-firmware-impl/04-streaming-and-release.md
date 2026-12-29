@@ -127,8 +127,8 @@ application remains byte-identical to the production image above.
   `E639CB9B`. Replayed the Python uploader through the C loader in simulated
   USB and flash for this BIN and a 92,160-byte image. Both verified readback,
   acknowledgements and untouched settings. The updater rejects 92,161 bytes.
-- [CLI](../../src/cli.c), [transport scheduling](../../src/stream.c) and
-  [CSV encoding](../../src/stream_csv.c) share ordered output. A stalled
+- [CLI](../../src/usb_cli/cli.c), [transport scheduling](../../src/usb_cli/stream.c) and
+  [CSV encoding](../../src/usb_cli/stream_csv.c) share ordered output. A stalled
   reader extends the measurement window. The diagnostic stream takes the
   latest filtered snapshot. The tests observed 35 mAh after 100,000 scans
   at 12 A, the delayed `12307` / 5.00 A result and 400, 200 and 100 rows

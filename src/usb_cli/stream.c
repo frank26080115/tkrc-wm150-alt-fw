@@ -5,11 +5,11 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "stream.h"
+#include "usb_cli/stream.h"
 
-#include "fast_stream.h"
+#include "usb_cli/fast_stream.h"
 #include "middle/usb_cdc.h"
-#include "stream_csv.h"
+#include "usb_cli/stream_csv.h"
 #include "sys_utils.h"
 
 #define OUTPUT_SIZE (2U * WM_REPLY_SPACE)

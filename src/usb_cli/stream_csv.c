@@ -4,7 +4,7 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "stream_csv.h"
+#include "usb_cli/stream_csv.h"
 
 #define UW_US_PER_MWH (WM_UW_US_PER_WH / 1000U)
 #define MA_US_PER_UAH (WM_MA_US_PER_MAH / 1000U)

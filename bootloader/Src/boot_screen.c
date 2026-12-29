@@ -5,9 +5,9 @@
 #if WM_BOOT_SCREEN
 #include "beep.h"
 #include "boot.h"
-#include "lcd.h"
+#include "screen/lcd.h"
 #include "middle/spi.h"
-#include "splash_decoder.h"
+#include "screen/splash_decoder.h"
 #include "sys_utils.h"
 #include "wm_hardware.h"
 

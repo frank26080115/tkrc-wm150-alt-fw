@@ -80,7 +80,7 @@ the stock startup path. Do not flash it.
   in `src/middle/adc.c`. Retire `src/calibration.c`, `src/measurements.c`,
   `src/middle/flash.c`, their headers, legacy flash aliases in
   `inc/wm_hardware.h` and superseded `tests/test_meter.c` cases. Adapt
-  `src/screen.c` before removing the old snapshot in `inc/wm_types.h`.
+  `src/screen/screen.c` before removing the old snapshot in `inc/wm_types.h`.
 
 ### Evidence
 

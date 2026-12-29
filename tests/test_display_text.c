@@ -1,6 +1,6 @@
 /* Native meter formatter and row rendering tests using the linked fonts. */
 
-#include "display_text.h"
+#include "screen/display_text.h"
 #include "meter_model.h"
 
 #include <assert.h>

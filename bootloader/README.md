@@ -98,8 +98,8 @@ exercise physical USB signalling, clock startup or the analog inputs.
 ### Boot screen
 
 The 80×80 icon starts at X = 120, Y = 80 on a black 320×240 canvas. The
-loader links the application's [LCD initialization](../src/lcd.c) and
-[row decoder](../src/splash_decoder.c) with just one image. SPI1 sends
+loader links the application's [LCD initialization](../src/screen/lcd.c) and
+[row decoder](../src/screen/splash_decoder.c) with just one image. SPI1 sends
 the frame once, then the panel retains it during the upload. USB interrupts
 stay enabled. A stalled SPI transfer abandons the drawing attempt.
 

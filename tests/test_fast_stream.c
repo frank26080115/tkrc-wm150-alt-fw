@@ -1,6 +1,6 @@
 /* Compare the fast stream producer with an independent incremental reader. */
 
-#include "fast_stream.h"
+#include "usb_cli/fast_stream.h"
 
 #include <assert.h>
 #include <stdio.h>

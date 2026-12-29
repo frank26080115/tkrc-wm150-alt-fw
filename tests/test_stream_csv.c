@@ -1,6 +1,6 @@
 /* Wire examples computed independently of the meter and CSV encoders. */
 
-#include "stream_csv.h"
+#include "usb_cli/stream_csv.h"
 
 #include <assert.h>
 #include <stdio.h>

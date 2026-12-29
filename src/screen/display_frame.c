@@ -5,9 +5,9 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "display_frame.h"
+#include "screen/display_frame.h"
 
-#include "display_text.h"
+#include "screen/display_text.h"
 
 #include <string.h>
 

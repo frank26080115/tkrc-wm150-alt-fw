@@ -5,11 +5,11 @@
 // Includes and configuration
 // -----------------------------------------------------------------------------
 
-#include "cli.h"
+#include "usb_cli/cli.h"
 
 #include "middle/usb_cdc.h"
 #include "runtime.h"
-#include "stream.h"
+#include "usb_cli/stream.h"
 #include "sys_utils.h"
 #include "version.h"
 
