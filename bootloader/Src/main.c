@@ -25,7 +25,13 @@
 *
 */
 
-/* WM150 reset, manual HID entry, recovery and application handoff. */
+/*
+ * After reset the bootloader checks whether a usable application is installed and whether the
+ * user or application requested an update. On a normal start it hands control to the
+ * application. When an update is requested it waits for the PC to connect over USB. If there
+ * is no valid application to return to, the loader stays available so the PC can send a
+ * replacement.
+ */
 
 #include "beep.h"
 #include "board.h"
@@ -60,6 +66,9 @@ int main(void)
     rcu_all_reset_flag_clear();
     int ready = board_clock_init();
     int valid = flash_app_valid();
+    /* USB needs a working clock. With one available, a missing application or a
+     * CLI request takes priority over the physical entry checks. Only a normal
+     * boot with a valid application needs to check the pins. */
     if (ready && (!valid || requested || board_entry_requested()))
     {
         SysTick_Config(WM_BOOT_CORE_CLOCK_HZ / 1000U);
@@ -145,6 +154,9 @@ static void start_application(void)
     SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
     board_prepare_application();
 
+    /* A jump to the application does not perform a hardware reset. Point
+     * interrupts at its vector table, then use its first two words as the initial
+     * stack pointer and the address to start executing. */
     SCB->VTOR = APP_BASE;
     __DSB();
     __ISB();

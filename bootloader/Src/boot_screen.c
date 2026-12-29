@@ -1,5 +1,9 @@
-/* Reuse the application's panel initialization and splash decoder without
- * starting the meter, the DMA row engine or the version overlay. */
+/*
+ * The bootloader can display a picture while it waits for a firmware update. It reuses the
+ * application's LCD setup and splash decoder, but only needs to draw one image. The small
+ * timing and SPI helpers here let it send pixels directly without starting the meter, setting
+ * up background row transfers or drawing the application version.
+ */
 #include "boot_screen.h"
 
 #if WM_BOOT_SCREEN

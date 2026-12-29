@@ -21,7 +21,12 @@
 *
 */
 
-/* GD32F103 USBD control transfers and the HID interrupt IN endpoint. */
+/*
+ * When the meter connects to a PC in update mode, the PC asks what kind of USB device it is
+ * and how to communicate with it. This file answers those requests and moves messages through
+ * the processor's USB hardware. It passes firmware update reports to hid.c and sends the
+ * resulting replies back to the PC.
+ */
 
 #include "usb.h"
 
@@ -49,15 +54,20 @@
 _Static_assert(USB_EP0_SIZE == 64U, "EP0 buffer size and RX block count must match");
 _Static_assert(USBD_LP_CAN0_RX0_IRQn == 20, "Check the USB vector in startup.s");
 
+/* A USB control request can span several interrupts. state records what
+ * the NEXT packet on endpoint 0 means. OUT is from the PC to the meter.
+ * For example, SET_REPORT first announces that a report is coming.
+ * REPORT_OUT tells control_received() to treat the next packet as data.
+ * Only after that transfer finishes can the loader send a page reply. */
 typedef enum
 {
-    IDLE,
-    REPORT_OUT,
-    STATUS_OUT,
-    SET_ADDRESS,
-    SET_CONFIGURATION,
-    SEND_ACK,
-    SEND_FINISH_ACK
+    IDLE,              /* No follow-up action pending. */
+    REPORT_OUT,        /* Expect the report ID saved in pending_value. */
+    STATUS_OUT,        /* The PC owes us an empty packet after reading data. */
+    SET_ADDRESS,       /* Apply pending_value after replying at the old address. */
+    SET_CONFIGURATION, /* Enable or disable the HID endpoint after the reply. */
+    SEND_ACK,          /* Send the START or page acknowledgement on endpoint 1. */
+    SEND_FINISH_ACK    /* The final reply must reach the PC before reset. */
 } control_state_t;
 
 static volatile int upload_finished;
@@ -405,6 +415,9 @@ static void handle_report(const uint8_t *data, uint16_t length)
         stall_control();
         return;
     }
+    /* There are two replies here. The empty packet on endpoint 0 completes the USB
+     * request. When the updater also needs a progress or finish message,
+     * control_sent() sends that separately on endpoint 1. */
     switch (hid_output_report(data, length))
     {
     case HID_ACK:
@@ -431,6 +444,8 @@ static void control_sent(void)
     case STATUS_OUT:
         return;
     case SET_ADDRESS:
+        /* The host still expects the status packet at the old address. Switch to
+         * the assigned address only now that it has received that packet. */
         USBD_DADDR = DADDR_USBEN | pending_value;
         break;
     case SET_CONFIGURATION:
@@ -446,6 +461,9 @@ static void control_sent(void)
         {
             USBD_EP_TX_ST_CLEAR(1);
         }
+        /* state goes back to IDLE below. Carry the reset decision over
+         * to the separate endpoint 1 interrupt, which sets upload_finished
+         * only after the PC has accepted the last acknowledgement. */
         reboot_after_ack = state == SEND_FINISH_ACK;
         send_packet(1, hid_ack, HID_INPUT_SIZE);
         break;

@@ -21,7 +21,12 @@
 *
 */
 
-/* WM150 HID transfer protocol and descriptors for the GD32F103CBT6. */
+/*
+ * The PC updater exchanges small messages called HID reports with the bootloader. This file
+ * interprets those messages, tracks which page of the new application is expected next and
+ * passes the data to flash.c. The replies tell the updater whether it can continue or needs to
+ * handle a problem.
+ */
 
 #include "hid.h"
 
@@ -154,6 +159,9 @@ static hid_result_t handle_command(const uint8_t *report)
         beep_request();
         return acknowledge(CMD_START, COMMAND_PAGE, report);
     }
+    /* The finish request must refer to the same upload and repeat its original
+     * image header. Only then can flash_finish() verify the stored bytes and make
+     * the image bootable. */
     if (report[1] == CMD_FINISH && token == session && received == image_length &&
         !memcmp(header, metadata, sizeof(header)) && flash_finish())
     {
@@ -165,6 +173,10 @@ static hid_result_t handle_command(const uint8_t *report)
 
 static hid_result_t handle_chunk(const uint8_t *report)
 {
+    /* received counts image bytes accepted so far, excluding USB headers
+     * and padding. Use it to predict the next page and chunk before we
+     * copy anything. For example, after 1,024 bytes the next report must
+     * be chunk zero of page one, even if the last chunk was short. */
     unsigned index = received / PAGE_SIZE;
     unsigned offset = received % PAGE_SIZE;
     if (!session || read_le32(report + 4) != session || received >= image_length ||
@@ -173,8 +185,9 @@ static hid_result_t handle_chunk(const uint8_t *report)
         return HID_REJECT;
     }
 
-    /* Each page starts at chunk zero. Stop at either boundary, whichever
-     * comes first, without including any padding in the image length. */
+    /* A 64-byte report leaves 56 bytes after the header. Eighteen full
+     * chunks fill 1,008 bytes of a 1,024-byte page. Only 16 bytes fit in
+     * the last chunk, possibly fewer if the image ends first. */
     unsigned count = image_length - received;
     if (count > PAGE_SIZE - offset)
     {
@@ -198,6 +211,9 @@ static hid_result_t handle_chunk(const uint8_t *report)
     memcpy(page + offset, report + REPORT_PREFIX, count);
     received += count;
     offset += count;
+    /* One USB report carries only part of a flash page. Accept each piece into
+     * RAM, but acknowledge a page to the updater only after it has been written.
+     * The last page can end partway through. */
     if (offset < PAGE_SIZE && received < image_length)
     {
         return HID_ACCEPT;

@@ -1,4 +1,9 @@
-/* WM150 board support for the GD32F103CBT6 HID bootloader. */
+/*
+ * The bootloader runs before the application has configured the board. This file starts the
+ * clocks and reads the physical inputs used to decide whether to wait for a USB update. It
+ * also controls the optional buzzer and prepares the hardware for the jump to the application,
+ * which can inherit clocks that are already running.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -90,6 +95,9 @@ int board_entry_requested(void)
     rcu_periph_clock_enable(RCU_ADC0);
     adc_deinit(ADC0);
     uint32_t voltage_sum, knob_sum;
+    /* For manual entry, a low input voltage is our best guess that USB alone is
+     * powering the meter. Compare the knob sum to the limit multiplied by the
+     * sample count, then check that PA8 stayed high through both measurements. */
     int requested = adc_prepare() &&
                     adc_sample_sum(VOLTAGE_CHANNEL, &voltage_sum) &&
                     board_usb_powered(voltage_sum) &&

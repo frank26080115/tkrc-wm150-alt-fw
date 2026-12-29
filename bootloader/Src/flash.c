@@ -19,6 +19,13 @@
 *	by Michel Stempin <michel.stempin@wanadoo.fr>
 */
 
+/*
+ * A firmware update writes the application area of flash one page at a time. This file checks
+ * where the data will go and verifies the completed image using a checksum called CRC32. The
+ * bootloader also checks the image at startup so an interrupted upload can be detected before
+ * the processor jumps into the application.
+ */
+
 // -----------------------------------------------------------------------------
 // Includes
 // -----------------------------------------------------------------------------
@@ -106,6 +113,9 @@ int flash_write_page(uint32_t address, const uint8_t *page)
         return 0;
     }
 
+    /* Leave the first two words erased until flash_finish() verifies the whole
+     * upload. They tell the processor where to put the stack and start executing.
+     * Without them a partial upload cannot pass the boot check. */
     uint32_t offset = address == APP_BASE ? VECTOR_BYTES : 0U;
     int ok = begin_programming() && fmc_page_erase(address) == FMC_READY;
     if (ok && address == APP_BASE)
@@ -196,6 +206,8 @@ static int page_valid(uint32_t address, const uint8_t *page)
         }
     }
 
+    /* Bit zero selects the ARM Thumb instruction set. Clear it to find the actual
+     * address of the first instruction and check the page containing it. */
     uint32_t entry = upload.reset & ~1U;
     if (entry >= address && entry < address + PAGE_SIZE &&
         read_halfword(page + (entry - address)) == UINT16_MAX)
@@ -238,7 +250,10 @@ static uint32_t image_crc32(uint32_t stack, uint32_t reset, uint32_t length)
     /* The peripheral consumes bits MSB first. RBIT on a little-endian word
      * feeds bytes in address order, LSB first, as expected by zlib.crc32.
      * Stream directly into CRC_DATA to avoid a readback on every write. */
-    /* Use the pending vectors before commit and the installed ones at boot. */
+    /* During FINISH the first eight bytes of flash are still erased.
+     * The caller supplies the two words saved from page zero in RAM.
+     * At boot they come from flash. In both cases we check exactly the
+     * same sequence of bytes as the PC used to calculate the checksum. */
     CRC_DATA = __RBIT(stack);
     CRC_DATA = __RBIT(reset);
     for (uint32_t offset = VECTOR_BYTES; offset < CRC_OFFSET; offset += 4U)

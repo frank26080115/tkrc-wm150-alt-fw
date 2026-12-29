@@ -1,4 +1,9 @@
-/* Queue bootloader events without delaying the HID control endpoint. */
+/*
+ * When bootloader sounds are enabled, a short beep signals events such as the start or
+ * completion of an upload. This file remembers pending requests and checks the elapsed time
+ * each time the loader calls beep_poll. That lets the USB connection keep responding while the
+ * buzzer is sounding.
+ */
 #include "beep.h"
 
 #if WM_BOOT_BEEPS
@@ -49,6 +54,8 @@ int beep_poll(void)
     {
         state = IDLE;
     }
+    /* The gap only separates two beeps. If nothing else is queued, let the
+     * bootloader reset as soon as the last tone ends. */
     if (requested == started)
     {
         return 0;
