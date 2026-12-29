@@ -1,4 +1,9 @@
-/* TIMER1 timekeeping, periodic runtime service and reset/UI helpers. */
+/*
+ * Several parts of the meter need to know how much time has passed, including while the
+ * processor is busy saving settings. This file uses TIMER1 to track elapsed time and a regular
+ * SysTick interrupt to service work that needs attention every millisecond. It also provides
+ * the reset sequence, random choices for the display and timing for optional beeps.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -65,7 +70,10 @@ void sync_tick_ms(void)
      * with the ISR so the same interval can only be counted once. */
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    uint16_t now     = TIMER_CNT(TIMER1);
+    uint16_t now = TIMER_CNT(TIMER1);
+    /* TIMER1 ticks twice per millisecond. The 16-bit subtraction also works across
+     * a counter wrap. Save an odd half tick for the next call so repeated updates
+     * do not lose time. */
     uint32_t elapsed = (uint16_t)(now - last_count) + half_tick;
     last_count       = now;
     half_tick        = elapsed & 1U;
@@ -80,6 +88,8 @@ void sync_tick_ms(void)
 void system_reset(bool enter_bootloader)
 {
     __disable_irq();
+    /* Both commands use the same processor reset. A request in reserved RAM tells
+     * the HID bootloader to stay in update mode. A normal reboot clears it. */
     wm_set_boot_request(enter_bootloader);
     /* CMSIS executes a DSB before requesting reset, completing both stores. */
     NVIC_SystemReset();

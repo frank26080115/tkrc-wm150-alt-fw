@@ -1,4 +1,9 @@
-/* WM150 drawing primitives. Pixels stream directly to the controller's RAM. */
+/*
+ * These functions draw simple shapes and text directly on the LCD. For example, filling a
+ * rectangle means telling the controller which area to update and sending enough pixels of one
+ * color to cover it. The controller remembers those pixels, so the application can draw
+ * another shape without keeping a copy of the first one in RAM.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -157,6 +162,9 @@ void lcd_draw_line(int x_start, int y_start, int x_end, int y_end, uint16_t colo
         {
             return;
         }
+        /* The error tracks how far the drawn pixels have strayed from the ideal
+         * line. Both tests use the same error because a diagonal step advances
+         * both coordinates. */
         int twice_error = 2 * error;
         if (twice_error >= -dy)
         {

@@ -1,4 +1,9 @@
-/* WM150 USB serial transport using the GD32F103 device-only USBD peripheral. */
+/*
+ * This driver makes the meter appear as a serial port on the PC using the USB Communications
+ * Device Class (CDC). It handles USB connection changes and moves packets between the computer
+ * and the application. A command can span several packets, and a packet can contain several
+ * commands. The console code assembles those bytes into lines.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -92,6 +97,9 @@ void USBD_LP_CAN0_RX0_IRQHandler(void)
 // Foreground packet transfers
 // -----------------------------------------------------------------------------
 
+/* This consumes a change notification exactly once. Closing a terminal counts too.
+ * The caller must discard the old session first, then use usb_cdc_online() to
+ * decide whether a replacement console can start. */
 bool usb_cdc_new_session(void)
 {
     uint32_t mask = __get_PRIMASK();
@@ -109,6 +117,8 @@ bool usb_cdc_new_session(void)
     return changed;
 }
 
+/* Check without clearing the flag. Code in the middle of a command can stop here
+ * and leave cleanup to the next pass through the console. */
 bool usb_cdc_session_changed(void)
 {
     return new_session;
@@ -116,6 +126,8 @@ bool usb_cdc_session_changed(void)
 
 bool usb_cdc_online(void)
 {
+    /* A configured port can still have a change waiting to be handled. Block
+     * traffic until the previous terminal's input and replies have been cleared. */
     return device.cur_status == USBD_CONFIGURED && !closed && !new_session;
 }
 

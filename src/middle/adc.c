@@ -1,5 +1,10 @@
-/* ADC0 scans into alternating DMA halves. TIMER2 paces PC STREAM MODE,
- * optionally triggering ADC0 and ADC1 in regular parallel mode. */
+/*
+ * The analog-to-digital converter (ADC) turns voltages on the board into numbers. In normal
+ * operation ADC0 reads five inputs in sequence. In PC stream mode TIMER2 sets the pace for
+ * voltage and current readings, normally triggering two converters together. The direct memory
+ * access controller (DMA) fills one half of a buffer while the interrupt handler passes the
+ * completed half to the meter.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -41,8 +46,11 @@ _Static_assert(WM_FAST_DMA_WORDS >= WM_ADC_SCAN_LENGTH, "DMA half must fit both 
  * both acquisition methods the same interleaved uint16_t layout. */
 _Alignas(uint32_t) static volatile uint16_t samples[2U * WM_FAST_DMA_WORDS];
 static volatile scan_mode_t active_mode;
-static uint32_t             configured_hz = UINT32_MAX;  /* Zero is the meter table. */
-static volatile uint32_t    expected_event;
+/* active_mode is what is running now. configured_hz remembers which
+ * setup the ADC can reuse after a stop. Zero means five-channel meter
+ * scans, so the initial "no setup yet" value has to be something else. */
+static uint32_t          configured_hz = UINT32_MAX;
+static volatile uint32_t expected_event;
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
@@ -81,6 +89,8 @@ bool adc_start(uint32_t fast_hz)
      * Re-arm DMA from rank one after a save without resetting ADC0. */
     if (configured_hz != fast_hz)
     {
+        /* Mark the setup incomplete until calibration succeeds. Otherwise a failed
+         * attempt followed by a retry at the same rate could skip calibration. */
         configured_hz = UINT32_MAX;
         setup_channels(fast_hz, dual);
     }
@@ -92,6 +102,9 @@ bool adc_start(uint32_t fast_hz)
     delay_ms(1);
     if (configured_hz != fast_hz)
     {
+        /* This is the converter hardware calibrating itself after a setup change.
+         * The user calibration points that turn counts into volts and amps are
+         * separate and stay in memory. */
         if (!adc_run_calibration(WM_ADC_PERIPH) || (dual && !adc_run_calibration(ADC1)))
         {
             adc_stop();
@@ -165,7 +178,10 @@ static bool deliver_scan(bool fast, uint32_t event)
      * as well. At full transfer the count may read zero before reloading. */
     unsigned transfers = half_transfers(fast);
     uint32_t remaining = DMA_CHCNT(WM_ADC_DMA_PERIPH, WM_ADC_DMA_CHANNEL);
-    bool     first     = event == DMA_FLAG_HTF;
+    /* HTF means the first half is ready. DMA should now be writing the second
+     * half, so at most half the transfers remain. FTF means the second half is
+     * ready and the counter is about to reload or has already wrapped. */
+    bool first = event == DMA_FLAG_HTF;
     if (event != expected_event || remaining > 2U * transfers || first != (remaining > 0U && remaining <= transfers))
     {
         return false;
@@ -204,7 +220,10 @@ static void setup_channels(uint32_t fast_hz, bool dual)
     bool           fast        = fast_hz != 0;
     uint8_t        sample_time = fast ? WM_FAST_SAMPLE_TIME(fast_hz) : WM_ADC_SAMPLE_TIME;
     const uint8_t* channels    = fast ? fast_channels : full_channels;
-    unsigned       ranks       = fast ? (dual ? 1U : 2U) : WM_ADC_SCAN_LENGTH;
+    /* A rank is one position in a single converter's scan order. With two
+     * converters, ADC0 only needs one position because ADC1 reads current at the
+     * same time. With just ADC0, voltage and current take two positions. */
+    unsigned ranks = fast ? (dual ? 1U : 2U) : WM_ADC_SCAN_LENGTH;
 
     gpio_init(GPIOA,
               GPIO_MODE_AIN,
@@ -273,7 +292,10 @@ static void setup_adc_dma(bool fast, bool dual)
 
 static unsigned half_transfers(bool fast)
 {
-    /* CHCNT measures transfers. A dual transfer carries two codes. */
+    /* The DMA counter counts moves, while the runtime counts 16-bit
+     * readings. A normal half holds five moves. A fast half always holds
+     * 15 pairs, requiring 15 packed 32-bit moves with two converters or
+     * 30 individual 16-bit moves with one. */
     return fast ? (WM_FAST_DUAL_ADC ? WM_FAST_BATCH_PAIRS : WM_FAST_DMA_WORDS) : WM_ADC_SCAN_LENGTH;
 }
 

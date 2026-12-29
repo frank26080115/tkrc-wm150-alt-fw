@@ -1,5 +1,10 @@
-/* Foreground WM150 startup and requests, with one interrupt writer for the
- * meter. SysTick runs above DMA. DMA masks interrupts through publication. */
+/*
+ * This file coordinates the meter from the first splash screen through normal operation and PC
+ * streaming. The main loop handles work such as drawing, processing commands and saving
+ * settings. An interrupt runs when new ADC readings arrive, so measuring can continue while
+ * the main loop is busy. SysTick has higher priority than the ADC data transfer interrupt,
+ * which briefly masks interrupts while making a complete update visible to readers.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -18,34 +23,41 @@
 #include "wm_hardware.h"
 
 #define SPLASH_MS    2000U
-#define ADC_STALL_MS 3U  /* Longest DMA half is 1.5 ms at 10 kHz. */
+#define ADC_STALL_MS 3U /* Longest DMA half is 1.5 ms at 10 kHz. */
 #define ADC_RETRY_MS 10U
 
+/* Three things can be at different stages at once. For example, while a
+ * save waits for the LCD, the screen is still in METER, the ADC can still
+ * be RUNNING and the command is already in DRAIN_LCD. */
 typedef enum
 {
     WAIT_SEED,
     SHOW_SPLASH,
     METER,
-    DRAW_FAST,
-    ENTER_FAST,
+    DRAW_FAST,  /* Finish the current LCD transfer, then draw PC STREAM MODE. */
+    ENTER_FAST, /* Finish drawing that message before switching the ADC. */
     STREAMING
 } phase_t;
+
 typedef enum
 {
     STOPPED,
-    STARTING,
-    ARMED,
-    RUNNING,
+    STARTING, /* Inside adc_start(). An interrupt can already arrive here. */
+    ARMED,    /* Setup succeeded. Still waiting for the first complete block. */
+    RUNNING,  /* At least one block has arrived since the last start. */
     FAILED
 } acquisition_t;
+
+/* One CLI command can take many passes through runtime_poll(). The job
+ * records where to continue. Most passes see IDLE and skip all of this. */
 typedef enum
 {
     IDLE,
-    CAPTURE,
-    DRAIN_LCD,
-    WAIT_STOP,
-    WAIT_RESTART,
-    COMPLETE
+    CAPTURE,      /* Collect readings for slow_sample or calibration. */
+    DRAIN_LCD,    /* Let the LCD finish sending the row already in progress. */
+    WAIT_STOP,    /* Wait for the ADC to stop, then write or erase settings. */
+    WAIT_RESTART, /* Check that normal ADC scans have resumed. */
+    COMPLETE      /* Keep the result until the console collects it. */
 } job_t;
 
 // -----------------------------------------------------------------------------
@@ -68,14 +80,15 @@ typedef struct
 } runtime_state_t;
 
 static runtime_state_t app;
-/* A calibration is still an interactive command. Its temporary DMA
- * blocks never enter the PC queue or the normal five-rank meter model.
- * Only the ISR changes the counters while the ADC is running. */
+/* A live zero, A or B command measures the same input three ways. The
+ * normal scan and the two fast rates can give different ADC counts even
+ * with a steady input. The PC uses the two fast measurements to estimate
+ * the count at intermediate rates. We stay in the CLI throughout. */
 static struct
 {
-    bool          active, abandoned;
-    wm_cal_mode_t mode;  /* WM_CAL_COUNT while restoring normal scans. */
-    uint32_t      skip, remaining, sum;
+    bool          active, abandoned;    /* A lost terminal can leave ADC cleanup to finish. */
+    wm_cal_mode_t mode;                 /* Which measurement is in progress or just stopped. */
+    uint32_t      skip, remaining, sum; /* Samples to ignore, samples still needed, raw total. */
 } cal;
 
 static wm_session_t     session;
@@ -118,28 +131,41 @@ void runtime_boot(void)
 
 void runtime_poll(void)
 {
+    /* start_fast gives the USB port to the binary stream until reset.
+     * service_fast() draws the static message once. Returning here also
+     * prevents incoming bytes from being interpreted as CLI commands. */
     if (app.stream == WM_FAST)
     {
         service_fast();
         return;
     }
 
+    /* Only layout_save, calib_save or calib_destroy can start this sequence.
+     * Finish the LCD transfer, pause the ADC for the flash operation, then
+     * wait for scans to resume. Each pass picks up where the last one left
+     * off. Return here to keep new commands and redraws out of the way. */
     if (app.job == DRAIN_LCD || app.job == WAIT_STOP || app.job == WAIT_RESTART)
     {
         service_save();
         return;
     }
+
+    /* A full calibration switches ADC modes itself. It must see any
+     * failure before the normal recovery code tries to restart the ADC. */
     if (!cal.active)
     {
         retry_table();
     }
+
+    /* present_splash() returns false while waiting for the first scan
+     * or the end of the two-second splash. Sampling continues meanwhile. */
     if (app.phase != METER && !present_splash())
     {
         return;
     }
 
-    /* Accept commands only after presentation. A command can change the
-     * mode immediately. Never dispatch another meter task after that. */
+    /* A command accepted on this pass can require an idle LCD. Check
+     * again before screen_meter() has a chance to start another row. */
     cli_process();
     if (app.stream == WM_FAST || app.job == DRAIN_LCD)
     {
@@ -148,6 +174,8 @@ void runtime_poll(void)
     if (app.job == CAPTURE)
     {
         finish_capture();
+        /* Only a full calibration borrows the ADC for fast scans.
+         * slow_sample and zero shifts can keep the live display running. */
         if (cal.active)
         {
             return;
@@ -186,6 +214,8 @@ static bool present_splash(void)
     uint32_t mask = lock();
     uint16_t knob = model.latest.raw_knob;
     __set_PRIMASK(mask);
+    /* Decide once, after the knob voltage has had the splash interval
+     * to settle. Turning the knob later should only affect the servo. */
     uint8_t policy = session.working.font_policy;
     app.large      = policy == WM_FONT_LARGE || (policy == WM_FONT_KNOB && knob >= 2048U) ||
                      (policy == WM_FONT_RANDOM && (ui_random() & 1U));
@@ -195,6 +225,13 @@ static bool present_splash(void)
 
 static void service_fast(void)
 {
+    /* start_fast has already stopped command processing, but the ADC is
+     * still scanning all five inputs. The same screen_idle() call has
+     * two jobs here, depending on which picture is being sent.
+     *
+     * DRAW_FAST   Finish the current meter row and drop any unsent rows.
+     * ENTER_FAST Send the queued PC STREAM MODE picture one row at a time.
+     * STREAMING  The LCD is quiet and the ADC can run at the requested rate. */
     if (app.phase == DRAW_FAST && screen_idle())
     {
         screen_fast();
@@ -202,6 +239,8 @@ static void service_fast(void)
     }
     if (app.phase == ENTER_FAST && screen_idle())
     {
+        /* Usually the first request just sets a flag. The ADC interrupt
+         * stops at a complete scan, so another pass can safely switch modes. */
         request_stop();
         if (app.adc == STOPPED)
         {
@@ -233,6 +272,9 @@ void runtime_scan_isr(const uint16_t* scan, unsigned count)
         runtime_adc_fault_isr();
         return;
     }
+    /* fast_table describes the samples in memory. WM_FAST describes
+     * what the user requested. Calibration also uses the fast table,
+     * but those samples belong to the calibration average alone. */
     if (app.fast_table)
     {
         if (cal.active)
@@ -250,6 +292,8 @@ void runtime_scan_isr(const uint16_t* scan, unsigned count)
             wm_fast_push(&pairs, scan, WM_FAST_BATCH_PAIRS);
         }
     }
+    /* After start_fast, normal scans can still arrive while the LCD
+     * finishes. Ignore them so the last servo pulse width stays fixed. */
     else if (app.stream != WM_FAST)
     {
         if (!app.seeded)
@@ -283,6 +327,10 @@ void runtime_scan_isr(const uint16_t* scan, unsigned count)
         else
         {
             wm_capture_sample(&session, scan);
+            /* READY stays set through the fast measurements and the return
+             * to normal scans. Only stop here on the initial meter pass.
+             * Stopping again on the first restored scan would prevent the
+             * main loop from ever seeing the ADC running again. */
             if (cal.active && cal.mode == WM_CAL_METER && session.capture.state == WM_CAPTURE_READY)
             {
                 app.stop_requested = true;
@@ -291,6 +339,8 @@ void runtime_scan_isr(const uint16_t* scan, unsigned count)
         ppm_sample(wm_filtered_q4(&model.latest, WM_RANK_KNOB));
     }
 
+    /* A stop request takes effect here, after the last complete block.
+     * The main loop can then change ADC settings or work on flash. */
     app.progress_ms = now;
     if (app.stop_requested)
     {
@@ -321,6 +371,9 @@ void runtime_adc_fault_isr(void)
     app.stop_requested = false;
     app.progress_ms    = get_tick_ms();
     ++app.faults;
+    /* In PC stream mode the timer deliberately holds a fixed pulse.
+     * In meter mode a lost scan could leave the servo following a stale
+     * knob position. Latch PWM off even if sampling recovers later. */
     if (app.stream != WM_FAST)
     {
         ppm_fault();
@@ -340,7 +393,7 @@ static void request_stop(void)
     uint32_t mask = lock();
     if (app.adc == FAILED)
     {
-        app.adc = STOPPED;  /* Fault handling already shut down DMA. */
+        app.adc = STOPPED; /* Fault handling already shut down DMA. */
     }
     else if (app.adc != STOPPED)
     {
@@ -349,6 +402,8 @@ static void request_stop(void)
     __set_PRIMASK(mask);
 }
 
+/* A "table" is the list of ADC inputs to read, in order. Zero selects
+ * the normal five inputs. A rate in Hz selects voltage/current pairs. */
 static void start_table(uint32_t hz)
 {
     bool fast = hz != 0;
@@ -401,6 +456,8 @@ void runtime_snapshot(wm_runtime_snapshot_t* out)
     out->elapsed_ms = app.seeded ? out->now_ms - app.origin_ms : 0;
     out->adc_faults = app.faults;
     out->ranks      = (app.adc == ARMED || app.adc == RUNNING) ? (app.fast_table ? 2U : WM_RANK_COUNT) : 0U;
+    /* A snapshot keeps the last numbers across a pause. Each set bit
+     * tells the reader which input is actually being sampled now. */
     out->fresh_mask = 0;
     if (app.adc == RUNNING)
     {
@@ -476,6 +533,9 @@ bool runtime_start_stream(wm_stream_t stream, uint32_t fast_hz)
         __set_PRIMASK(mask);
         return false;
     }
+    /* start_log needs every normal scan since the last CSV row. start_adc
+     * only takes a snapshot and start_fast has its own queue. Switching
+     * streams discards the unfinished average from the previous command. */
     if (stream == WM_LOG_CSV)
     {
         wm_log_start(&model);
@@ -517,7 +577,9 @@ void runtime_session_lost(void)
 {
     if (app.stream == WM_FAST)
     {
-        /* The half currently filling can contain samples from both sessions. */
+        /* Throw away both the queued pairs and, if DMA is running, the
+         * next block it delivers. That block may already contain samples
+         * from before the PC reconnected. Keep streaming at the same rate. */
         uint32_t mask = lock();
         wm_fast_discard(&pairs);
         app.discard_fast_block = app.fast_table && (app.adc == RUNNING || app.adc == ARMED);
@@ -528,8 +590,10 @@ void runtime_session_lost(void)
     if (app.job == CAPTURE)
     {
         uint32_t mask = lock();
-        /* Discard a partial block. Stay busy and keep PWM paused until
-         * normal scans resume, with no reply owed to the new terminal. */
+        /* A disconnect during the first meter pass can simply cancel.
+         * Once that scan has stopped we also owe the meter a restart.
+         * Mark the point as failed and let advance_calibration() restore
+         * normal scans before releasing PWM. No new terminal gets a reply. */
         if (cal.active && (app.fast_table || app.adc == STOPPED || cal.mode == WM_CAL_COUNT))
         {
             cal.abandoned         = true;
@@ -590,14 +654,19 @@ bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value)
     }
     uint32_t mask = lock();
     bool     ok   = app.adc == RUNNING && wm_capture_start(&session, channel, point, value);
+    /* A zero shift moves only the meter curve. An ordinary point also
+     * needs the same reference measured at both fast rates, so keep the
+     * servo quiet until we are back to reading the knob. */
     if (ok && point != WM_POINT_ZERO_SHIFT)
     {
+        /* The five-channel scan is already running. Start there and let
+         * runtime_scan_isr() request a stop once the meter average is ready. */
         ppm_pause();
         cal.active    = true;
         cal.abandoned = false;
         cal.mode      = WM_CAL_METER;
         /* Let an in-flight servo pulse finish before taking any samples. */
-        cal.skip = 32U;  /* At least 3 ms, even with a pending scan. */
+        cal.skip = 32U; /* At least 3 ms, even with a pending scan. */
     }
     __set_PRIMASK(mask);
     if (ok)
@@ -630,6 +699,8 @@ _Static_assert((WM_CAL_HIGH_HZ / 10U) <= UINT32_MAX / (WM_ADC_Q4_MAX + 1U),
  * of the requested channel. Both ADC layouts deliver [V,I] pairs. */
 static void sample_fast_calibration(const uint16_t* scan)
 {
+    /* DMA gives us V0, I0, V1, I1 and so on. Start at 0 for voltage
+     * or 1 for current and count one reading per pair for this point. */
     unsigned offset = session.capture.channel == WM_CURRENT;
     for (unsigned i = offset; i < WM_FAST_DMA_WORDS; i += 2)
     {
@@ -645,6 +716,9 @@ static void sample_fast_calibration(const uint16_t* scan)
             return;
         }
         cal.sum += scan[i];
+        /* The last sample can fall in the middle of a DMA block. Stop
+         * adding here so the divisor in advance_calibration() stays exact.
+         * runtime_scan_isr() stops the hardware after we return. */
         if (!--cal.remaining)
         {
             app.stop_requested = true;
@@ -658,31 +732,53 @@ static uint32_t calibration_hz(void)
     return cal.mode == WM_CAL_LOW ? WM_CAL_LOW_HZ : WM_CAL_HIGH_HZ;
 }
 
-/* Called only after the normal capture is frozen. Do all ADC setup and
- * division in the foreground with interrupts enabled. An ADC error, even
- * on the final restart, rejects the entire calibration transaction. */
+/* finish_capture() calls this on successive main-loop passes for a live
+ * zero, A or B calibration. The interrupt collects samples between calls.
+ * Return false while more work is pending. True means the caller can now
+ * check the result, which may still be a failure. */
 static bool advance_calibration(void)
 {
     acquisition_t state = app.adc;
     if (cal.mode == WM_CAL_COUNT)
     {
+        /* The last call requested normal scans again. Wait for the first
+         * complete scan or a fault before finishing the command. */
         return state == RUNNING || state == FAILED;
     }
     if (cal.mode == WM_CAL_METER && state != STOPPED && session.capture.state == WM_CAPTURE_FAILED)
     {
         return true; /* No table change on a clipped normal scan. */
     }
+    /* READY describes the original meter readings and stays set while
+     * fast samples accumulate. Wait for the ADC to stop before using sum. */
     if (state != STOPPED && state != FAILED)
     {
         return false;
     }
+    /* For example, keep the load at 5 A for all three passes of a 5 A
+     * calibration. LOW and HIGH refer to sample rates. On entry cal.mode
+     * tells us which pass just finished, starting with the meter pass
+     * selected by runtime_capture(). Each row is a separate visit here.
+     *
+     * WM_CAL_METER   Meter samples are in capture.raw. Start 10 kHz.
+     * WM_CAL_LOW     Store the 10 kHz mean in fast_q4[0]. Start 100 kHz.
+     * WM_CAL_HIGH    Store the 100 kHz mean in fast_q4[1]. Restore the meter.
+     *
+     * WM_CAL_COUNT is the waiting state above and never reaches this block. */
     if (session.capture.state == WM_CAPTURE_READY)
     {
         if (cal.mode != WM_CAL_METER)
         {
+            /* Each fast pass measures for 0.1 s, giving 1,000 or 10,000
+             * readings. Multiply by 16 before dividing to keep sixteenths
+             * of an ADC count. Adding n/2 rounds to the nearest sixteenth. */
             uint32_t n                                     = calibration_hz() / 10U;
             session.capture.fast_q4[cal.mode - WM_CAL_LOW] = (cal.sum * 16U + n / 2U) / n;
         }
+        /* ++cal.mode selects the next pass. At LOW or HIGH we give the
+         * ADC 10 ms to settle and collect 100 ms of readings. For example,
+         * at 10 kHz we skip 100 and then add up 1,000. Incrementing HIGH
+         * gives COUNT, so we skip this branch and restore the meter. */
         if (++cal.mode < WM_CAL_COUNT)
         {
             uint32_t hz   = calibration_hz();
@@ -692,8 +788,13 @@ static bool advance_calibration(void)
             start_table(hz);
             return false;
         }
+        /* Both slots are now filled. The caller can use them together
+         * only if the normal scan also restarts successfully. */
         session.capture.has_fast = true;
     }
+    /* A failed reading skips any remaining rates. Both paths still
+     * need the normal five inputs, including the knob. Zero selects that
+     * scan and clearing skip lets the first reading through immediately. */
     cal.mode = WM_CAL_COUNT;
     cal.skip = 0;
     start_table(0);
@@ -702,6 +803,8 @@ static bool advance_calibration(void)
 
 static void end_capture(void)
 {
+    /* This also runs on success. wm_capture_abort() returns the collector
+     * to IDLE but keeps the measurements for the pending CLI reply. */
     wm_capture_abort(&session);
     if (cal.active)
     {
@@ -721,6 +824,9 @@ static void finish_capture(void)
         return;
     }
     __set_PRIMASK(mask);
+    /* slow_sample and zero_shift finish with the normal readings alone.
+     * A full point must finish both fast passes and restore the meter
+     * before we try to apply any of the three measurements. */
     if (cal.active && !advance_calibration())
     {
         return;
@@ -733,6 +839,8 @@ static void finish_capture(void)
     mask       = lock();
     /* A USB reset or close can arrive during foreground curve validation. */
     valid = valid && session.capture.state == WM_CAPTURE_READY && !cli_session_changed();
+    /* A paired capture is slow_sample. It reports both channels without
+     * changing either calibration, even when the readings are valid. */
     if (valid && !candidate.capture.paired)
     {
         session.working = candidate.working;
@@ -752,6 +860,8 @@ bool runtime_save(wm_save_action_t action)
     {
         return false;
     }
+    /* Accept the request here. service_save() does the flash work on a
+     * later pass, once it has stopped the LCD and ADC transfers. */
     app.job    = DRAIN_LCD;
     app.action = action;
     return true;
@@ -759,6 +869,8 @@ bool runtime_save(wm_save_action_t action)
 
 static void service_save(void)
 {
+    /* Each return leaves app.job at the step that needs more time.
+     * Separate ifs let us continue immediately if a step is already done. */
     if (app.job == DRAIN_LCD)
     {
         if (!screen_idle())
@@ -770,17 +882,26 @@ static void service_save(void)
     }
     if (app.job == WAIT_STOP)
     {
+        /* request_stop() normally waits for runtime_scan_isr() to finish
+         * a block. FAILED also means the hardware has stopped, so waiting
+         * for another block in that case would leave the command stuck. */
         if (app.adc != STOPPED && app.adc != FAILED)
         {
             return;
         }
-        /* No pending DMA or LCD access. TIMER0 continues in hardware.
-         * TIMER1 advances even when flash stalls instruction fetch. */
+        /* Flash programming can stall the CPU. With both transfers stopped,
+         * no ADC block or LCD row needs servicing. TIMER0 keeps sending
+         * the last pulse width and TIMER1 counts the time we need to catch
+         * up on afterward. */
         app.result = (wm_completion_t){.storage = wm_session_write(&session, app.action)};
         sync_tick_ms();
         app.job = WAIT_RESTART;
+        /* Resume even on a write error. Zero selects the same normal scan
+         * as before, so adc_start() can reuse the ADC hardware calibration. */
         start_table(0);
     }
+    /* A successful write alone is insufficient for an OK reply. Wait for
+     * an actual scan or a fault, then let the CLI collect both outcomes. */
     acquisition_t state = app.adc;
     if (state == RUNNING || state == FAILED)
     {
@@ -860,6 +981,9 @@ static void publish_curves(void)
     __set_PRIMASK(mask);
 }
 
+/* Pause interrupts while copying state shared with the ADC interrupt.
+ * Restore the saved mask with __set_PRIMASK() so callers that already
+ * had interrupts disabled keep them disabled. */
 static uint32_t lock(void)
 {
     uint32_t mask = __get_PRIMASK();

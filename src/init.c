@@ -1,4 +1,9 @@
-/* Establish safe board outputs and the runtime timebase before acquisition. */
+/*
+ * Before the meter can take readings or draw on the display, the processor needs to know which
+ * pins to drive and which peripherals to run. This file sets the initial pin states, prepares
+ * the servo timer and display bus, and starts the clock used to measure elapsed time.
+ * Preparing the timer leaves the servo output disabled until the application checks the pin.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes

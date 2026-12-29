@@ -34,6 +34,10 @@ typedef struct
     uint32_t          revision;
 } display_fields_t;
 
+/* A column changes meaning during frame preparation. First it holds the
+ * ADC reading from history. Once the scale is known, project() replaces
+ * that reading with the first and last rows to color. Both representations
+ * fit in the same two bytes. Only read y after projection. */
 typedef union
 {
     uint16_t raw;

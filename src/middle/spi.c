@@ -1,4 +1,9 @@
-/* Write-only SPI1 display bus. DMA0 channel 4 sends one RGB565 row at a time. */
+/*
+ * The display receives commands and pixel colors over a serial connection called SPI1. Short
+ * transfers send individual words. For a full row of pixels, DMA0 channel 4 feeds the data to
+ * SPI1 while the CPU does other work. The last word can still be leaving the chip after DMA
+ * finishes, so the caller can also check when the bus is idle.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -18,7 +23,7 @@
 #define TX_CONFIG                                                                                                      \
     (DMA_CHXCTL_DIR | DMA_CHXCTL_MNAGA | DMA_PERIPHERAL_WIDTH_16BIT | DMA_MEMORY_WIDTH_16BIT | DMA_PRIORITY_MEDIUM |   \
      DMA_INT_FTF | DMA_INT_ERR)
-#define ROW_TIMEOUT_MS 5U  /* A 320-word row takes about 285 us at 18 MHz. */
+#define ROW_TIMEOUT_MS 5U /* A 320-word row takes about 285 us at 18 MHz. */
 
 _Static_assert(TX_DMA == DMA0 && TX_CHANNEL == DMA_CH4, "SPI1 TX interrupt binding");
 
@@ -189,6 +194,9 @@ static void release_row(bool error)
 
 static bool word_finished(void)
 {
+    /* TBE means the transmit buffer can accept another word. The previous word may
+     * still be shifting out, so also require the busy bit (TRANS) to be clear
+     * before changing the LCD control pins. */
     return (SPI_STAT(WM_LCD_SPI) & (SPI_STAT_TBE | SPI_STAT_TRANS)) == SPI_STAT_TBE;
 }
 

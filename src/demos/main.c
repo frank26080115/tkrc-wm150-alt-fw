@@ -1,4 +1,9 @@
-/* Photo firmware. The panel holds the selected image until another command. */
+/*
+ * This is the entry point for the separate firmware used to photograph the display. It starts
+ * the panel and USB console so the operator can select a still image without connecting a
+ * power supply or load to simulate measurements. The LCD keeps showing the selected picture
+ * while the main loop waits for more commands.
+ */
 #include "demo_cli.h"
 #include "init.h"
 #include "screen/lcd.h"

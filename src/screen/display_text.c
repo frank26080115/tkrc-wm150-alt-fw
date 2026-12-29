@@ -1,4 +1,9 @@
-/* Render one row of a bitmap string and format meter fields without floats. */
+/*
+ * Meter readings arrive as integers, but the screen needs text such as a voltage with a
+ * decimal point. This file chooses which digits to show and works out how much space they need
+ * in the selected font. For each row being drawn it reads the matching strip of the letters
+ * and numbers from the font data and colors the pixels in that row.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and function prototypes
@@ -37,6 +42,9 @@ void display_mask_row(uint16_t*             pixels,
         {
             continue;
         }
+        /* Convert the requested screen row into a row within this character. A row
+         * above the character becomes a large unsigned value, so the height check
+         * skips both the space above and the space below. */
         unsigned y = row - g->top * scale;
         if (y < (unsigned)(g->height * scale))
         {
@@ -59,6 +67,9 @@ void display_mask_row(uint16_t*             pixels,
                     }
                 }
 #else
+                /* Two pixels share a byte. The upper four bits describe the first
+                 * pixel and the lower four describe the next. Each selects one of
+                 * 16 shades of the text color. */
                 uint8_t alpha = (p & 1U) ? mask[p / 2] & 15U : mask[p / 2] >> 4;
                 if (alpha && (unsigned)(left + col) < width)
                 {
@@ -172,6 +183,9 @@ void display_voltage(char out[8], uint32_t mv)
 
 void display_current(char out[7], uint32_t ma)
 {
+    /* Choose the format after rounding to tenths. For example, 99,950 mA
+     * rounds to 100.0 A, so switch to "100A" now. Round whole amps from
+     * the original milliamps to avoid rounding the same reading twice. */
     uint32_t tenths = rounded(ma, 100U);
     uint32_t whole  = rounded(ma, 1000U);
     if (tenths < 1000U)

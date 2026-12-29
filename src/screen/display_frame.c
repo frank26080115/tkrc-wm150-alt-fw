@@ -1,5 +1,9 @@
-/* Convert one coherent meter snapshot into fixed plot spans and labels.
- * Only the two output rows need RGB565 storage. */
+/*
+ * A screen update takes many passes through the main loop. To keep the numbers and plots in
+ * agreement, this file prepares them from a single snapshot of the meter. It works out where
+ * each trace crosses each column and formats the labels once. The display code can then ask
+ * for one row of pixels at a time without keeping a full screen image in RAM.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -12,13 +16,13 @@
 #include <string.h>
 
 #define WHITE          0xFFFFU
-#define DIVIDER        0xAD55U  /* #AAAAAA in RGB565 */
+#define DIVIDER        0xAD55U /* #AAAAAA in RGB565 */
 #define YELLOW         0xFFE0U
 #define CYAN           0x46FFU
 #define MAGENTA        0xF81FU
 #define RED            0xF800U
-#define GRID_GREY      0x2104U  /* #222222 in RGB565 */
-#define GRID_STEP      40U      /* One second at 25 ms per history column. */
+#define GRID_GREY      0x2104U /* #222222 in RGB565 */
+#define GRID_STEP      40U     /* One second at 25 ms per history column. */
 #define TOTAL_DWELL_MS 2000U
 
 #if WM_COMPACT_FONTS
@@ -87,6 +91,8 @@ bool display_prepare(display_frame_t* frame, const wm_runtime_snapshot_t* snapsh
     f->revision                      = snapshot->meter.revision;
     wm_live_values_t values          = wm_live_values(&snapshot->meter);
     f->bar                           = snapshot->meter.fresh ? power_width(values.power_mw) : 0;
+    /* Plots and the power bar refresh twice as often as the digits. Keep the
+     * previous text between numeric updates so the readings are easier to follow. */
     if (latch_numbers)
     {
         if (snapshot->meter.fresh)
@@ -102,7 +108,10 @@ bool display_prepare(display_frame_t* frame, const wm_runtime_snapshot_t* snapsh
             memcpy(f->power, "--W", sizeof "--W");
         }
         f->power_x = 60U - display_mask_width(&wm_roboto_16, f->power, strlen(f->power)) / 2U;
-        /* Anchor to the first meter frame. Skip missed cycles after a stall. */
+        /* One cycle is two seconds of mAh followed by two seconds of Wh.
+         * Keep the time left over after whole cycles. For example, after
+         * 6.5 s we are 2.5 s into the next cycle, so show Wh even if
+         * the LCD was busy when the switch was due. */
         uint32_t elapsed = snapshot->now_ms - frame->totals_cycle_ms;
         uint32_t phase   = elapsed % (2U * TOTAL_DWELL_MS);
         frame->totals_cycle_ms += elapsed - phase;
@@ -133,6 +142,9 @@ void display_meter_row(const display_frame_t* frame,
 {
     unsigned                y = rect->y + offset;
     const display_fields_t* f = &frame->fields;
+    /* y and the pixel indices are absolute screen coordinates even when
+     * only a small field changed. Clear that strip to erase the previous
+     * digits. send_next_row() sends only this part of the row to the LCD. */
     memset(pixels + rect->x, 0, rect->width * sizeof(*pixels));
     if (y == 100 || y == 201 || y == 225)
     {
@@ -199,9 +211,11 @@ void display_fast_row(unsigned y, uint16_t pixels[DISPLAY_WIDTH])
 
 static bool prepare_plots(display_frame_t* frame, const wm_runtime_snapshot_t* snapshot)
 {
-    const wm_snapshot_t* meter                     = &snapshot->meter;
-    unsigned             width                     = DISPLAY_WIDTH - 1U - display_divider(snapshot->large);
-    uint16_t             highest[WM_CHANNEL_COUNT] = {0};
+    const wm_snapshot_t* meter = &snapshot->meter;
+    /* The divider itself takes one column. Fill the remaining columns from right
+     * to left, starting with age zero, the newest history entry. */
+    unsigned width                     = DISPLAY_WIDTH - 1U - display_divider(snapshot->large);
+    uint16_t highest[WM_CHANNEL_COUNT] = {0};
     for (unsigned age = 0; age < width; ++age)
     {
         uint16_t pair[WM_CHANNEL_COUNT];
@@ -235,6 +249,9 @@ static bool prepare_plots(display_frame_t* frame, const wm_runtime_snapshot_t* s
         {
             peak = meter->history.peak[ch];
         }
+        /* Choose the smallest listed scale that fits the peak. A zero ends the
+         * shorter voltage list. Scales only grow during a run so the graph stays
+         * steady when a peak scrolls away. */
         const uint32_t* range = ranges[ch];
         while (peak > *range && range != &ranges[ch][4] && range[1])
         {
@@ -251,6 +268,9 @@ static bool prepare_plots(display_frame_t* frame, const wm_runtime_snapshot_t* s
 
 static void project(display_column_t* columns, unsigned width, const wm_curve_t* curve, uint32_t limit)
 {
+    /* Rows run from 0 to 99. Use 100 to mean there is no point to join to,
+     * including immediately after a gap. A gap has top greater than bottom so no
+     * row can paint it. */
     unsigned previous = 100;
     for (unsigned i = 0; i < width; ++i)
     {
@@ -264,7 +284,9 @@ static void project(display_column_t* columns, unsigned width, const wm_curve_t*
         }
         uint32_t value = wm_convert_q4(curve, col->raw);
         /* The baseline stays at row 99. Even clipped peaks leave the margin black. */
-        unsigned y    = value >= limit ? PLOT_TOP_MARGIN : 99U - ((PLOT_HEIGHT - 1U) * value + limit / 2U) / limit;
+        unsigned y = value >= limit ? PLOT_TOP_MARGIN : 99U - ((PLOT_HEIGHT - 1U) * value + limit / 2U) / limit;
+        /* Fill the vertical distance between neighboring samples. Drawing only one
+         * pixel per column would leave holes on steep changes. */
         col->y.top    = previous < y ? previous : y;
         col->y.bottom = previous < 100 && previous > y ? previous : y;
         previous      = y;
@@ -386,7 +408,10 @@ unsigned display_divider(bool large)
 
 static unsigned power_width(uint32_t mw)
 {
-    /* Largest drawable integer width whose square is at most P_mW / 200. */
+    /* The bar uses a square-root scale so small loads remain visible.
+     * A width of 10 pixels needs 200 * 10 * 10 mW (20 W), and 20 pixels
+     * needs 80 W. Search for the largest width the reading supports.
+     * hi is excluded, leaving at most 199 pixels beside the divider. */
     unsigned lo = 0, hi = 200;
     while (hi - lo > 1)
     {

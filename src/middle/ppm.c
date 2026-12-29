@@ -1,5 +1,10 @@
-/* WM150 servo output. Learn knob travel in RAM and generate the 50 Hz
- * TIMER0 CH0 waveform independently of ADC and display updates. */
+/*
+ * A hobby servo reads the width of a pulse repeated every 20 milliseconds. This file learns
+ * the range of the knob while the meter is running and maps its position to a pulse width,
+ * unless a USB command has taken control. TIMER0 channel 0 generates the pulses on PA8
+ * independently of the display. The code here also checks the pin before enabling it and
+ * handles conditions that require the output to stop.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -15,12 +20,14 @@
 // Configuration and state
 // -----------------------------------------------------------------------------
 
-#define KNOB_LOW_SEED_Q4  (410U * 16U)   /* 10% of 4095, rounded half up. */
-#define KNOB_HIGH_SEED_Q4 (3686U * 16U)  /* 90% of 4095, rounded half up. */
+#define KNOB_LOW_SEED_Q4  (410U * 16U)  /* 10% of 4095, rounded half up. */
+#define KNOB_HIGH_SEED_Q4 (3686U * 16U) /* 90% of 4095, rounded half up. */
 #define PULSE_MIN_US      900U
 #define PULSE_MAX_US      2100U
 #define PWM_CONFIG        (TIMER_OC_MODE_PWM0 | TIMER_CHCTL0_CH0COMSEN)
-/* Span one 20 ms frame between the first and last low readings. */
+/* The first low sample starts the clock. At 105 us per scan we need
+ * another 191 intervals to cover one full 20 ms servo frame. That is
+ * why the count includes one extra sample. Any high resets the count. */
 #define SERVO_FRAME_US (WM_PULSE_OUTPUT_AUTO_RELOAD + 1U) /* 1 MHz counter */
 #define RELEASE_SCANS  (1U + (SERVO_FRAME_US + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
 
@@ -69,6 +76,9 @@ void setup_pulse_timer0(void)
 
 void ppm_sample(uint16_t knob_q4)
 {
+    /* A fault blocks all pulses until reboot. Manual mode keeps sending the
+     * commanded width. A calibration pause temporarily suppresses pulses. In all
+     * three cases a knob reading must leave the timer alone. */
     if (output.fault || manual || paused)
     {
         return;
@@ -105,6 +115,9 @@ void ppm_sample(uint16_t knob_q4)
 
 void ppm_scan_gap(void)
 {
+    /* While waiting for PA8 release we need a continuous run of low samples. A gap
+     * breaks that evidence. Once the timer is driving the pin, a planned gap such
+     * as a settings save can leave the pulses running. */
     if (!output.active && !output.fault)
     {
         low_scans = 0;
@@ -125,6 +138,10 @@ void ppm_pause(void)
 
 void ppm_resume(uint16_t knob_q4)
 {
+    /* Calibration wrote zero to the timer but kept output.active set
+     * if we already owned PA8. Restore a manual setting unchanged.
+     * In knob mode the operator may have turned the knob while pulses
+     * were paused, so calculate a fresh width before the next frame. */
     paused = false;
     if (!output.active)
     {
@@ -143,6 +160,8 @@ void ppm_resume(uint16_t knob_q4)
 
 bool ppm_override(int32_t width_us, uint16_t knob_q4)
 {
+    /* Even a manual pulse requires the normal pin release check to have passed. A
+     * command cannot take ownership of PA8 while another device may be driving it. */
     if (!output.active || output.fault || paused)
     {
         return false;
@@ -184,6 +203,8 @@ ppm_status_t ppm_status(void)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     ppm_status_t status = output;
+    /* During calibration the timer still owns PA8. Report zero to callers but keep
+     * the saved width in output so a manual pulse can resume afterward. */
     if (paused)
     {
         status.active   = false;
@@ -208,8 +229,10 @@ static uint16_t map_position(uint16_t knob_q4)
         output.high_q4 = knob_q4;
     }
 
-    /* Low ADC gives the longest pulse. Keep the full Q4 precision through
-     * both 3% deadbands, rounding only the final width to microseconds. */
+    /* position / span is the percentage of the learned knob travel.
+     * Keep the factor of 100 in position so we can compare against 3%
+     * and 97% without rounding. At either end, a little knob noise should
+     * leave the pulse at its limit. Low ADC gives the longest pulse. */
     uint32_t span     = output.high_q4 - output.low_q4;
     uint32_t position = 100U * (knob_q4 - output.low_q4);
     if (position <= 3U * span)
@@ -221,7 +244,9 @@ static uint16_t map_position(uint16_t knob_q4)
         return PULSE_MIN_US;
     }
 
-    /* Reduce 1200 / 94 to 600 / 47 so even full travel fits uint32_t. */
+    /* Map the middle 94% from 2100 us down to 900 us. Halfway gives
+     * 900 + 47 * 1200 / 94 = 1500 us. Halve both 1200 and 94 before
+     * multiplying so the largest possible numerator fits in uint32_t. */
     uint32_t numerator   = (97U * span - position) * ((PULSE_MAX_US - PULSE_MIN_US) / 2U);
     uint32_t denominator = 47U * span;
     return PULSE_MIN_US + (numerator + denominator / 2U) / denominator;

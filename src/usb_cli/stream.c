@@ -1,5 +1,10 @@
-/* Ordered console replies, emission-time CSV and terminal raw data over CDC.
- * The DMA writer never waits for the host or touches the packet in flight. */
+/*
+ * Command replies, CSV rows and fast samples all leave through the same USB serial port. This
+ * file decides what to send when the port is ready and keeps track of bytes still waiting to
+ * go out. For example, when fast mode starts, the PC must receive the entire text header
+ * before the first binary sample. The ADC can keep collecting readings while a USB transfer is
+ * in progress.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -41,8 +46,10 @@ void stream_poll(void)
         return;
     }
 
-    /* Never close a window behind an older row or its acknowledgement.
-     * When empty, reuse the start of the queue as a contiguous line buffer. */
+    /* Only end a measurement interval when USB can take the next row.
+     * If a 100 ms log stalls until 150 ms, the row covers all 150 ms
+     * and the next one is due at 250 ms. Wait for queued text to clear
+     * because emit_csv() writes from the start of the same buffer. */
     wm_stream_t mode = runtime_stream();
     if (!queued && (mode == WM_LOG_CSV || mode == WM_ADC_CSV) && get_tick_ms() - boundary_ms >= interval_ms)
     {
@@ -60,6 +67,8 @@ void stream_fast_poll(void)
         stream_reset();
         runtime_session_lost();
     }
+    /* The PC may keep sending commands. Release each received USB packet without
+     * parsing it because only a reset can exit fast mode. */
     usb_cdc_discard_input();
     if (!usb_cdc_tx_ready())
     {
@@ -67,7 +76,9 @@ void stream_fast_poll(void)
     }
     if (!queued)
     {
-        /* One DMA half produces exactly one short USB transfer. */
+        /* Initially queued includes the start_fast reply and JSON header.
+         * Once those bytes have left, reuse the buffer for raw data.
+         * Fifteen pairs make 60 bytes, just under a 64-byte USB packet. */
         head   = 0;
         queued = runtime_fast_read(output, BATCH_BYTES);
     }
@@ -129,6 +140,8 @@ static void transmit(void)
 {
     if (queued)
     {
+        /* The queue wraps around the end of the array. Send only the contiguous
+         * part here. If USB accepts fewer bytes, leave the rest for the next poll. */
         unsigned span = OUTPUT_SIZE - head;
         unsigned sent = usb_cdc_write(output + head, queued < span ? queued : span);
         queued -= sent;

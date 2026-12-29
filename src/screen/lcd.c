@@ -1,4 +1,9 @@
-/* LCD controller startup, splash artwork, and SPI command/data framing. */
+/*
+ * This file speaks the display controller's command language. It initializes the panel,
+ * selects the rectangle that will receive pixels and sends the colors over the SPI connection.
+ * The splash screen and live meter both use these operations. A row sent in the background
+ * must finish before the display code can reuse its buffer or end the transfer.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -30,10 +35,10 @@ typedef struct
  * bytes are sent in pairs, high byte first, padding an odd count with zero.
  */
 static const lcd_register_t panel_setup[] = {
-    {0xB2, 3, {0x0C0C, 0x0033, 0x3300}},     /* Porch control */
+    {0xB2, 3, {0x0C0C, 0x0033, 0x3300}}, /* Porch control */
     {0xB7, 1, {0x3500}},
-    {0x3A, 1, {0x0500}},                     /* RGB565 */
-    {0x36, 1, {0x6000}},                     /* Landscape */
+    {0x3A, 1, {0x0500}}, /* RGB565 */
+    {0x36, 1, {0x6000}}, /* Landscape */
     {0xBB, 1, {0x1C00}},
     {0xC2, 1, {0x0100}},
     {0xC3, 1, {0x1200}},
@@ -64,7 +69,7 @@ void lcd_init(void)
 {
     GPIO_BOP(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
     delay_ms(5);
-    lcd_write_command(0x11);                  /* Sleep out */
+    lcd_write_command(0x11); /* Sleep out */
     delay_ms(120);
 
     for (size_t i = 0; i < sizeof(panel_setup) / sizeof(panel_setup[0]); ++i)
@@ -76,7 +81,7 @@ void lcd_init(void)
             lcd_write_data(reg->data[word]);
         }
     }
-    lcd_write_command(0x29);                  /* Display on */
+    lcd_write_command(0x29); /* Display on */
 }
 
 void lcd_draw_splash(const wm_splash_asset_t* images, size_t count)
@@ -124,6 +129,8 @@ void lcd_begin_rect(unsigned x, unsigned y, unsigned width, unsigned height)
     rect_failed = false;
     row_width   = width;
     rows_left   = height;
+    /* The LCD wants the coordinates of the last pixel, inclusive. A one-pixel
+     * rectangle therefore starts and ends at the same position. */
     lcd_set_write_window(x, y, x + width - 1U, y + height - 1U);
 
     /* One data transaction covers all rows in this window. */
@@ -150,6 +157,9 @@ bool lcd_end_rect(void)
 {
     if (rect_active)
     {
+        /* DMA can finish reading the row from RAM before the last bits reach the
+         * panel. Keep chip select low until the SPI hardware finishes sending
+         * them. */
         if (!spi_bus_idle())
         {
             return false;

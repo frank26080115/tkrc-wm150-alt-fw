@@ -1,4 +1,9 @@
-/* Encode a single emission boundary after releasing the acquisition lock. */
+/*
+ * The slow USB logs send one line of comma-separated values at a time. This file turns either
+ * a completed measurement interval or a set of ADC readings into that line, including the
+ * timestamp and the required decimal places. The meter can already be collecting the next
+ * interval while this text is being assembled. Sending it over USB is handled by stream.c.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -64,6 +69,8 @@ size_t wm_csv_measurement(uint8_t out[WM_CSV_CAPACITY], const wm_log_window_t* w
 
 size_t wm_csv_adc(uint8_t out[WM_CSV_CAPACITY], uint32_t now_ms, const wm_snapshot_t* snapshot)
 {
+    /* A paused ADC leaves the previous numbers in memory. Omit this row so an old
+     * measurement never gets a new timestamp. */
     if (!snapshot || !snapshot->fresh)
     {
         return 0;
@@ -102,6 +109,9 @@ static uint8_t* reading(uint8_t* out, uint32_t milli)
 
 static uint8_t* decimal(uint8_t* out, uint64_t value, unsigned places)
 {
+    /* Extract digits from right to left. Keep going until there is at least one
+     * digit before the decimal point, so a value of 5 with two places prints as
+     * 0.05. */
     uint8_t  digits[20];
     unsigned n = 0;
     do

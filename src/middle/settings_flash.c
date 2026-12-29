@@ -1,4 +1,9 @@
-/* GD32F103 bank 0 erase and programming for the two WM150 settings pages. */
+/*
+ * Flash memory must be erased a page at a time before new settings can be written. This file
+ * performs those hardware operations for the two pages reserved for the meter. It reports
+ * whether each operation succeeded so settings_store.c can manage the two copies and decide
+ * which one to use.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -102,6 +107,8 @@ static bool replace_page(uint32_t address, const uint8_t* page)
     for (uint32_t i = 0; ok && page && i < WM_SETTINGS_PAGE_SIZE; i += 2)
     {
         uint16_t value = page[i] | ((uint16_t)page[i + 1] << 8);
+        /* An erased halfword already reads as 0xffff. Skip the programming step
+         * for that value but still verify it below. */
         if (value != UINT16_MAX)
         {
             ok = fmc_halfword_program(address + i, value) == FMC_READY;

@@ -1,5 +1,10 @@
-/* Interactive WM150 console. Embedded CLI dispatches complete input lines.
- * Replies and runtime requests can outlive any individual USB transaction. */
+/*
+ * This is where text typed into a USB terminal becomes a meter command. A line may arrive in
+ * several USB packets, so the console collects characters until it has a complete command for
+ * Embedded CLI to dispatch. Some commands, such as taking a one-second average, finish later.
+ * The console remembers the pending reply and discards it if the terminal disconnects before
+ * the result is ready.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -152,16 +157,28 @@ void cli_init(void)
 
 void cli_process(void)
 {
+    /* start_fast permanently hands USB to the sample stream until reset. An
+     * ordinary terminal disconnect leaves detached false so we can reconnect. */
     if (detached)
     {
         return;
     }
+
+    /* Poll USB even when console is NULL. The first connection and every
+     * reconnect create the console here. An earlier NULL check would
+     * prevent us from ever seeing that first connection. */
     service_session();
+
+    /* Check the resulting state on every poll. We may still be waiting
+     * for a terminal, have just disconnected, or have failed CLI setup. */
     if (!console)
     {
         return;
     }
 
+    /* A command can be accepted long before the result is ready. Only ask for it
+     * when we can queue the whole reply, since reading a completed result also
+     * releases its slot in the runtime. */
     if (pending && stream_space() >= WM_REPLY_SPACE)
     {
         finish_request();
@@ -191,6 +208,7 @@ void cli_process(void)
 
 static void service_session(void)
 {
+    /* No change means keep the existing console, which may still be NULL. */
     if (!usb_cdc_new_session())
     {
         return;
@@ -231,7 +249,7 @@ static void reset_buffers(void)
 
 static void start_console(void)
 {
-    EmbeddedCliConfig config = {.invitation         = "",   /* Defer the prompt until asynchronous work finishes. */
+    EmbeddedCliConfig config = {.invitation         = "", /* Defer the prompt until asynchronous work finishes. */
                                 .rxBufferSize       = 8,
                                 .cmdBufferSize      = LINE_MAX_BYTES + 2,
                                 .historyBufferSize  = 96,
@@ -268,6 +286,8 @@ static void start_console(void)
 
 static void receive_byte(uint8_t c)
 {
+    /* Some terminals send both CR and LF for one press of Enter. The LF
+     * can arrive in a separate USB packet and must not run a second line. */
     bool skip = after_cr && c == '\n';
     after_cr  = c == '\r';
     if (skip)
@@ -279,6 +299,8 @@ static void receive_byte(uint8_t c)
         dispatch_line();
         used    = 0;
         invalid = false;
+        /* A long command prints its prompt when it finishes. A stream must stay
+         * free of prompt characters because the PC reads it as data. */
         if (!pending && !detached && runtime_stream() == WM_INTERACTIVE)
         {
             text("> ");
@@ -424,6 +446,8 @@ static bool select_stream(operation_t op, const char* args)
             return false;
         }
         text("OK\r\n");
+        /* Queue the header using the actual selected rate. Detaching stops the
+         * command parser but leaves these bytes queued ahead of the samples. */
         fast_header(runtime_fast_hz());
         cli_detach();
         return true;
@@ -531,6 +555,9 @@ static void command(EmbeddedCli* cli, char* args, void* context)
     case CANCEL:
         text(runtime_cancel() ? "OK\r\n" : "ERR cannot restore calibration\r\n");
         return;
+    /* The remaining commands start work that can take many passes through the main
+     * loop. Here pending means the runtime accepted the request. Only
+     * finish_request() can report its outcome. */
     case SLOW_SAMPLE:
         pending = runtime_slow_sample();
         break;
@@ -683,6 +710,9 @@ static void fast_header(uint32_t rate_hz)
     number(WM_FULL_SCAN_US);
     text(",\"unsaved\":");
     text(wm_session_calibration_dirty(&s) ? "true" : "false");
+    /* dual is how this firmware is about to sample. fast_dual is how
+     * the stored points were measured. After a firmware change these
+     * can disagree, so the PC checks both before using the fast curves. */
     text(",\"dual\":");
     text(WM_FAST_DUAL_ADC ? "true" : "false");
     text(",\"fast_dual\":");
@@ -694,8 +724,11 @@ static void fast_header(uint32_t rate_hz)
     text("}}\n");
 }
 
-/* Export the effective curve, including nominal fallbacks and unsaved edits.
- * A nominal voltage slope anchor can extend beyond the ADC range. */
+/* Despite the name, fast_curve() writes the normal meter curve into the
+ * fast header as a fallback. The PC uses it when the selected rate lacks
+ * matching fast calibration. Start at zero and add each segment's width
+ * and rise to recover absolute points. A nominal voltage point can lie
+ * beyond the ADC range because it only describes a slope. */
 static void fast_curve(const wm_session_t* s, wm_channel_t channel)
 {
     const wm_channel_cal_t* cal   = &s->working.channel[channel];
@@ -892,6 +925,8 @@ static void finish_request(void)
         text(event.ok ? "OK " : "ERR ");
         text("write=");
         text(health[event.storage]);
+        /* The settings can be safely written even if the ADC fails to restart.
+         * Report both results so the operator knows which step failed. */
         text(event.restarted ? " ADC=running " : " ADC=restart-failed ");
         show_storage(&s.store);
         if (s.store.destroyed)
@@ -992,6 +1027,9 @@ static bool parse_adc(const char* s, uint16_t* q4)
             return false;
         }
     }
+    /* For "116.6875", whole is 116 and the fraction is 6875/10000.
+     * That is 116 * 16 + 11 = 1867 in storage. Round the fraction
+     * before checking the limits because 4094.9999 rounds up to 4095. */
     *q4 = whole * 16U + (fraction * 16U + scale / 2U) / scale;
     return !*s && *q4 && *q4 < WM_ADC_Q4_MAX;
 }

@@ -1,4 +1,12 @@
-/* Prepare both channels together so a scan never needs to derive a slope. */
+/*
+ * The voltage and current sensors feed an analog-to-digital converter (ADC), which reports a
+ * number of counts for each input. To turn those counts into millivolts and milliamps, we need
+ * to know which count represents zero and how much the reading changes for each additional
+ * count. With two reference points, A and B, the scale can change above A to correct for a
+ * slight bend in the sensor response. This file checks the points and calculates both slopes
+ * when settings change, saving that work on every scan. It also handles averages that fall
+ * between whole ADC counts. The PC applies its own conversion to the raw fast stream.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -28,6 +36,8 @@ wm_channel_cal_t wm_calibration_points(const wm_settings_t* settings, wm_channel
     {
         return settings->channel[channel];
     }
+    /* A reference such as 1 A has one known current but two measured ADC counts.
+     * Pick the count for the requested fast rate before building its curve. */
     const wm_fast_cal_t* f = &settings->fast[channel];
     unsigned             i = mode - WM_CAL_LOW;
     return (wm_channel_cal_t){.has_zero = f->has_zero,
@@ -96,18 +106,29 @@ uint32_t wm_convert_q4(const wm_curve_t* curve, uint16_t adc_q4)
     {
         return 0;
     }
+    /* Q4 means that 16 units represent one ADC count. Subtract the
+     * measured zero first. Suppose zero is 100 counts, A is 120 counts
+     * and the input reads 130. Then x starts at 30 counts (480 in Q4).
+     * If we also have B, the upper segment starts at A, so subtract
+     * the first span of 20 counts. Convert the remaining 10 with the
+     * A-to-B slope and add the known mA or mV at A back at the end. */
     uint32_t x     = adc_q4 - curve->zero_q4;
     bool     upper = curve->span_q4[1] && x > curve->span_q4[0];
     if (upper)
     {
         x -= curve->span_q4[0];
     }
+    /* The slope is stored multiplied by 2^32. Adding half a unit before shifting
+     * right rounds to the nearest mV or mA. */
     uint64_t value = x * curve->slope_q32[upper] + (UINT64_C(1) << 31);
     return (upper ? curve->rise[0] : 0) + (uint32_t)(value >> 32);
 }
 
 uint32_t wm_convert_mean(const wm_curve_t* curve, uint32_t sum, uint32_t count)
 {
+    /* Apply the curve to the average raw reading. Dividing the sum now would lose
+     * fractions of a count, so multiply the zero and bend point by the sample
+     * count instead and divide at the end. */
     uint64_t x    = (uint64_t)sum * 16U;
     uint64_t zero = (uint64_t)curve->zero_q4 * count;
     if (!count || x <= zero || x > (uint64_t)WM_ADC_Q4_MAX * count)
@@ -122,9 +143,11 @@ uint32_t wm_convert_mean(const wm_curve_t* curve, uint32_t sum, uint32_t count)
         x -= knee;
     }
 
-    /* Split x before multiplying to avoid overflowing x * rise. Add half
-     * the full denominator before either truncation, even for odd counts.
-     * The scaled result is bounded by count * (UINT32_MAX + 0.5). */
+    /* We want round(x * rise / (span * count)). The product x * rise
+     * can overflow for a long log interval. Split x into whole spans and
+     * a leftover distance. Each whole span contributes exactly one rise.
+     * Add half the denominator to the leftover term to round the final
+     * answer once, even when count is odd. */
     uint32_t span      = curve->span_q4[upper];
     uint32_t rise      = curve->rise[upper];
     uint64_t remainder = (x % span) * rise + (uint64_t)span * count / 2U;
@@ -149,7 +172,9 @@ static bool prepare_channel(wm_curve_t* curve, const wm_channel_cal_t* cal, wm_c
     {
         return false;
     }
-    curve->zero_q4       = cal->zero_q4;
+    curve->zero_q4 = cal->zero_q4;
+    /* A or B can be entered first. One point gives a single slope from zero. With
+     * neither point set, use the nominal scale for this channel. */
     wm_reference_t first = cal->a.value ? cal->a : cal->b;
     if (first.value)
     {
@@ -170,6 +195,8 @@ static bool prepare_channel(wm_curve_t* curve, const wm_channel_cal_t* cal, wm_c
     bool both = cal->a.value && cal->b.value;
     if (both)
     {
+        /* Each segment needs a positive change in both ADC counts (span) and
+         * physical units (rise). Equal counts would also cause division by zero. */
         if (cal->b.adc_q4 <= cal->a.adc_q4 || cal->b.value <= cal->a.value)
         {
             return false;

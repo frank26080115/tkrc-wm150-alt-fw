@@ -1,4 +1,9 @@
-/* GPIO transitions during splash and application startup. */
+/*
+ * Two board pins change state at specific points during startup. The runtime calls one helper
+ * to configure the startup pin as an output and another to drive the splash pin low when the
+ * splash screen ends. The port and pin numbers are defined in wm_hardware.h so the startup
+ * sequence can refer to them by purpose.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes

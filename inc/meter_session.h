@@ -11,7 +11,7 @@ typedef enum
     WM_POINT_ZERO,
     WM_POINT_A,
     WM_POINT_B,
-    WM_POINT_ZERO_SHIFT  /* Capture only. Translate existing A and B with zero. */
+    WM_POINT_ZERO_SHIFT /* Capture only. Translate existing A and B with zero. */
 } wm_point_t;
 
 typedef enum
@@ -21,12 +21,15 @@ typedef enum
     WM_DESTROY_SETTINGS
 } wm_save_action_t;
 
+/* This state belongs to the normal scan collector. For a three-mode
+ * calibration the runtime also tracks cal.mode to decide when it can
+ * finish the command. A fault at any stage can still change READY to FAILED. */
 typedef enum
 {
-    WM_CAPTURE_IDLE,
-    WM_CAPTURE_RUNNING,
-    WM_CAPTURE_READY,
-    WM_CAPTURE_FAILED
+    WM_CAPTURE_IDLE,    /* No readings requested. The last result may still be displayed. */
+    WM_CAPTURE_RUNNING, /* wm_capture_sample() adds normal scans to raw[]. */
+    WM_CAPTURE_READY,   /* The normal sample set is complete and no longer changes. */
+    WM_CAPTURE_FAILED   /* Discard the point, even if some measurements succeeded. */
 } wm_capture_state_t;
 
 typedef struct
@@ -38,14 +41,14 @@ typedef struct
 typedef struct
 {
     wm_capture_state_t state;
-    bool               paired;  /* One-second read-only capture. Otherwise edit one point. */
+    bool               paired; /* One-second read-only capture. Otherwise edit one point. */
     wm_channel_t       channel;
     wm_point_t         point;
     uint32_t           value; /* mA or mV, zero only for a zero point */
-    uint16_t           count;
+    uint16_t           count;     /* Number of normal scans accumulated in raw[]. */
     wm_capture_stats_t raw[WM_CHANNEL_COUNT];
-    uint16_t           fast_q4[2]; /* Filled by the runtime after the normal scan. */
-    bool               has_fast;
+    uint16_t           fast_q4[2]; /* Means for the selected channel at 10 and 100 kHz. */
+    bool               has_fast;   /* Both means are present, even if either is zero. */
 } wm_capture_t;
 
 typedef struct

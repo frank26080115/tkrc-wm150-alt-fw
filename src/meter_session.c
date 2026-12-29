@@ -1,4 +1,10 @@
-/* Working and durable meter settings, including nonblocking point capture. */
+/*
+ * The settings in use can differ from the ones saved in flash. This file keeps track of both
+ * so a user can adjust a calibration, inspect the result and either save or cancel the
+ * changes. When a command needs a fresh measurement, it collects samples as they arrive and
+ * reports when the average is ready. That lets the rest of the meter keep running while the
+ * user holds a steady voltage or load.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -6,7 +12,9 @@
 
 #include "meter_session.h"
 
-/* Cover each interval with whole scans, independent of foreground latency. */
+/* Round up to whole 105 us scans. A calibration point needs 953 scans
+ * for 100 ms. slow_sample needs 9,524 for one second. Counting in the
+ * ADC interrupt keeps a busy display from extending the measurement. */
 #define CAPTURE_SCANS ((100000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
 #define SLOW_SCANS    ((1000000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
 _Static_assert(SLOW_SCANS <= UINT16_MAX && SLOW_SCANS <= UINT32_MAX / WM_ADC_FULL_SCALE, "Capture counters too small");
@@ -79,6 +87,9 @@ wm_store_result_t wm_session_write(wm_session_t* s, wm_save_action_t action)
 
 bool wm_capture_start(wm_session_t* s, wm_channel_t channel, wm_point_t point, uint32_t value)
 {
+    /* Both zero commands measure a zero input. Only A and B need a nonzero
+     * reference from the user. Keep the original command so set_point() knows
+     * whether to move the other points too. */
     wm_point_t target = point == WM_POINT_ZERO_SHIFT ? WM_POINT_ZERO : point;
     if (!editable(s) || !valid_point(channel, target) || (target == WM_POINT_ZERO) != (value == 0))
     {
@@ -118,12 +129,18 @@ void wm_capture_sample(wm_session_t* s, const uint16_t scan[WM_RANK_COUNT])
     {
         uint16_t code = scan[capture->channel == WM_CURRENT ? WM_RANK_CURRENT : WM_RANK_VOLTAGE];
         accumulate(&capture->raw[capture->channel], code);
+        /* At the ADC ceiling we cannot tell how far the signal went above range.
+         * Reject that calibration point. A paired slow_sample still reports the
+         * range so the operator can see the clipping. */
         if (code >= WM_ADC_FULL_SCALE)
         {
             capture->state = WM_CAPTURE_FAILED;
             return;
         }
     }
+    /* Count once per scan even when both channels were requested. Setting
+     * READY makes subsequent calls return at the top, preserving exactly
+     * this many readings until the main loop can process them. */
     if (++capture->count == (capture->paired ? SLOW_SCANS : CAPTURE_SCANS))
     {
         capture->state = WM_CAPTURE_READY;
@@ -165,8 +182,13 @@ bool wm_capture_finish(wm_session_t* s)
     capture->state = WM_CAPTURE_IDLE;
     if (capture->paired)
     {
+        /* slow_sample uses the two raw totals directly for its report.
+         * It has no known reference value to put into a calibration curve. */
         return true;
     }
+    /* The fast means were calculated as each rate finished. Convert the
+     * normal total here and apply all available readings as one edit.
+     * If any curve would be invalid, set_point() rejects the whole edit. */
     return set_point(s,
                      capture->channel,
                      capture->point,
@@ -203,6 +225,8 @@ bool wm_session_cancel(wm_session_t* s)
     {
         return false;
     }
+    /* calib_cancel undoes only calibration edits. Preserve the font choice even if
+     * it has not yet been saved. */
     wm_settings_t restored = s->store.committed;
     restored.font_policy   = s->working.font_policy;
     return preview(s, &restored);
@@ -259,14 +283,18 @@ static bool set_point(wm_session_t*   s,
                       bool            present,
                       const uint16_t* fast_q4)
 {
+    /* Apply the edit to a copy. For example, if shifting A succeeds but B would go
+     * out of range, the original zero, A and B must all survive. */
     wm_settings_t     candidate = s->working;
     wm_channel_cal_t* cal       = &candidate.channel[channel];
     if (point == WM_POINT_ZERO || point == WM_POINT_ZERO_SHIFT)
     {
         if (point == WM_POINT_ZERO_SHIFT)
         {
-            /* Shift the working curve as a unit. A cleared zero has code 0.
-             * Clamping either reference would silently change the gain. */
+            /* If zero moves from 99 to 101 counts, add 2 counts to A and B
+             * as well. Their mA or mV values stay the same, preserving both
+             * slopes. A cleared zero starts at 0. Reject an out-of-range
+             * shift because clipping just one point would change the gain. */
             int32_t delta = (int32_t)adc_q4 - cal->zero_q4;
             if (!shift_reference(&cal->a, delta) || !shift_reference(&cal->b, delta))
             {
@@ -281,11 +309,14 @@ static bool set_point(wm_session_t*   s,
         wm_reference_t* ref = point == WM_POINT_A ? &cal->a : &cal->b;
         *ref                = (wm_reference_t){value, adc_q4};
     }
-    /* A live capture replaces one matched pair. Never mix sequential
-     * and simultaneous acquisition in the same bank. Manual references
-     * and zero_shift affect the meter only, even across firmware changes. */
+    /* A live capture provides both fast readings. Clearing a point removes
+     * both. A manual reference or zero_shift only describes the normal
+     * scan, so leave the fast points alone in those cases. */
     if (fast_q4 || !present)
     {
+        /* A firmware change can switch between one and two converters.
+         * Start a fresh set of fast points so the PC never combines
+         * readings taken with different ADC setups. */
         if (fast_q4 && candidate.fast_dual != WM_FAST_DUAL_ADC)
         {
             for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)

@@ -1,4 +1,9 @@
-/* Color conversion for the WM150's RGB565 panel. */
+/*
+ * The LCD expects each pixel to fit in 16 bits, with five bits for red, six for green and five
+ * for blue. This format is called RGB565. The helpers here take colors supplied as separate
+ * red, green and blue values or as one packed number and put the bits in the order the display
+ * expects.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes

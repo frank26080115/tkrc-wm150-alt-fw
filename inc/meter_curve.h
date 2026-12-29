@@ -10,7 +10,7 @@
 typedef struct
 {
     uint64_t slope_q32[2];
-    uint32_t rise[2];       /* mA or mV */
+    uint32_t rise[2]; /* mA or mV */
     uint16_t span_q4[2];
     uint16_t zero_q4;
 } wm_curve_t;
@@ -20,14 +20,16 @@ typedef struct
     wm_curve_t channel[WM_CHANNEL_COUNT];
 } wm_curves_t;
 
-/* Expose the three measured sets in zero/A/B order. Fast codes share
- * their own reference values, independent of manual meter edits. */
+/* Mode selects HOW a point was sampled. For example, a single 5 A
+ * reference at point B has a meter count and two fast counts. Keep
+ * this order because advance_calibration() steps through it with ++
+ * and uses mode - WM_CAL_LOW as the index into the two fast slots. */
 typedef enum
 {
-    WM_CAL_METER,
-    WM_CAL_LOW,
-    WM_CAL_HIGH,
-    WM_CAL_COUNT
+    WM_CAL_METER, /* Normal five-channel scan */
+    WM_CAL_LOW,   /* Voltage and current at 10 kHz */
+    WM_CAL_HIGH,  /* Voltage and current at 100 kHz */
+    WM_CAL_COUNT  /* End of the list. Also used while restoring the meter. */
 } wm_cal_mode_t;
 wm_channel_cal_t wm_calibration_points(const wm_settings_t* settings, wm_channel_t channel, wm_cal_mode_t mode);
 bool             wm_has_fast_calibration(const wm_settings_t* settings);

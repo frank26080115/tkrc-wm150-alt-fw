@@ -1,4 +1,9 @@
-/* Small USB console for selecting a still image and returning to the loader. */
+/*
+ * The photo firmware needs only a small set of commands. This file collects a line from the
+ * USB terminal, checks the number after show_demo and asks demo_screens.c to display that
+ * picture. It also provides help and reset commands so the operator can return to the
+ * bootloader after taking photos.
+ */
 #include "demo_cli.h"
 
 #include "middle/usb_cdc.h"
@@ -39,6 +44,8 @@ void demo_cli_poll(void)
             append("> ");
         }
     }
+    /* A USB write can accept part of a reply or none at all. Keep the remaining
+     * bytes for the next pass before echoing any more input. */
     if (sent != queued)
     {
         sent += usb_cdc_write(output + sent, queued - sent);
@@ -109,6 +116,8 @@ static const char* dispatch(void)
         return "";
     }
     static const char prefix[] = "show_demo ";
+    /* sizeof includes the terminating zero in the prefix. The command must have
+     * exactly one digit in that position, so its length matches sizeof prefix. */
     if (used == sizeof prefix && !memcmp(line, prefix, sizeof prefix - 1))
     {
         char digit = line[used - 1];

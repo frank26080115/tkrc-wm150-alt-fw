@@ -1,4 +1,10 @@
-/* Single-producer queue for the WM150 fast voltage/current stream. */
+/*
+ * In PC stream mode each measurement consists of a voltage and a current reading. Each reading
+ * takes 12 bits, so we split it across two bytes and use the top two bits of each byte to
+ * identify its place in the pair. The ADC interrupt puts complete batches into a circular
+ * buffer for USB to collect later. If the buffer is full, the incoming batch is dropped so
+ * sampling can continue.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -9,8 +15,11 @@
 
 #include <string.h>
 
-/* Track two laps so full and empty differ without sacrificing a slot.
- * A free-running 32-bit cursor modulo 480 would jump at integer wrap. */
+/* The queue has 480 slots but the read and write positions count through
+ * two laps. For example, tail 0 and head 0 mean empty. Tail 0 and head
+ * 480 mean full. Both heads point at physical slot 0, but the extra lap
+ * lets available() tell them apart. Wrap at 960 to stay in step with
+ * the slots even on a long run. */
 #define CURSOR_LIMIT (2U * WM_FAST_CAPACITY)
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "The DMA writer requires lock-free cursors");
@@ -34,6 +43,9 @@ void wm_fast_init(wm_fast_stream_t* q)
 
 bool wm_fast_push(wm_fast_stream_t* q, const uint16_t* codes, unsigned count)
 {
+    /* head is where the ADC interrupt will write next. tail is where USB will read
+     * next. Each side updates only its own index after it finishes using the
+     * corresponding slots. */
     unsigned head = atomic_load_explicit(&q->head, memory_order_relaxed);
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_acquire);
     q->total += count;
@@ -49,6 +61,9 @@ bool wm_fast_push(wm_fast_stream_t* q, const uint16_t* codes, unsigned count)
     {
         uint16_t voltage = *codes++;
         uint16_t current = *codes++;
+        /* A set bit above bit 11 in either reading would overwrite a tag. Reject
+         * the whole batch. Until head moves, USB cannot see even the pairs already
+         * encoded by this call. */
         if ((voltage | current) > WM_ADC_FULL_SCALE)
         {
             q->dropped += count;
@@ -92,6 +107,8 @@ size_t wm_fast_read(wm_fast_stream_t* q, uint8_t* out, size_t capacity)
     unsigned bytes = count * WM_FAST_PAIR_BYTES;
     unsigned room  = sizeof(q->bytes) - first;
     memcpy(out, q->bytes + first, bytes < room ? bytes : room);
+    /* A batch crossing the end of the circular buffer needs a second copy from the
+     * beginning to make one continuous USB packet. */
     if (bytes > room)
     {
         memcpy(out + room, q->bytes, bytes - room);

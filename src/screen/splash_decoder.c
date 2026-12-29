@@ -1,4 +1,10 @@
-/* Decode a WM150 splash with one RGB565 line of RAM, independent of the LCD bus. */
+/*
+ * A splash image stores a small table of colors and a compressed list of which color to use
+ * for each pixel. This file checks the image description and expands the pixels into a single
+ * reusable row, doubling smaller images to fit the display. The caller supplies the function
+ * that receives each row, so the application and bootloader can share the decoder even though
+ * they drive the LCD differently.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -10,7 +16,7 @@
 // Record layout and storage
 // -----------------------------------------------------------------------------
 
-#define PREFIX_BYTES 8U  /* LE32 length, LE16 width, U8 height, U8 index bits */
+#define PREFIX_BYTES 8U /* LE32 length, LE16 width, U8 height, U8 index bits */
 
 static uint16_t row[WM_SPLASH_WIDTH];
 
@@ -43,6 +49,9 @@ bool splash_decode(const wm_splash_asset_t* asset, splash_row_writer_t write_row
 
     const unsigned colors = 1U << bits;
     const unsigned header = PREFIX_BYTES + 2U * colors;
+    /* Check the total pixel count before sending the first row. A malformed image
+     * discovered halfway through drawing would leave part of the previous screen
+     * visible. */
     if (!valid_record(asset, header, bits, width * height))
     {
         return false;
@@ -58,6 +67,9 @@ bool splash_decode(const wm_splash_asset_t* asset, splash_row_writer_t write_row
     unsigned x = 0;
     for (size_t pos = header; pos < asset->size; ++pos)
     {
+        /* A run is a group of consecutive pixels of one color. The low two or
+         * three bits select the color. The remaining bits store length minus one
+         * so even a zero length field draws one pixel. */
         uint8_t  run    = bytes[pos];
         uint16_t color  = palette[run & (colors - 1U)];
         unsigned length = (run >> bits) + 1U;
@@ -75,7 +87,7 @@ bool splash_decode(const wm_splash_asset_t* asset, splash_row_writer_t write_row
                 {
                     write_row(row);
                 }
-                x = 0;  /* The same run may continue on the next line. */
+                x = 0; /* The same run may continue on the next line. */
             }
         }
     }

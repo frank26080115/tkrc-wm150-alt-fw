@@ -1,4 +1,10 @@
-/* Boot selection, repair and explicit saves of the WM150 settings mirrors. */
+/*
+ * The meter keeps two copies of its settings so it can recover if power fails during a save.
+ * At startup this file checks each copy for damage, compares their generation numbers and
+ * chooses the newest usable one. It also handles missing settings and repairs a damaged copy
+ * when possible. The actual steps for erasing and writing a flash page live in
+ * middle/settings_flash.c.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes
@@ -121,6 +127,9 @@ wm_store_result_t wm_store_boot(wm_store_t* store)
     uint32_t source    = select_pages(store);
     store->boot_main   = store->main;
     store->boot_backup = store->backup;
+    /* DEGRADED means we know which copy to trust and the other needs repair. This
+     * is the one automatic write at boot. A board with two blank pages can use
+     * defaults entirely in RAM. */
     if (store->health == WM_STORE_DEGRADED)
     {
         return repair(store, source);
@@ -143,6 +152,8 @@ wm_store_result_t wm_store_save(wm_store_t* store, const wm_settings_t* candidat
      * deciding which copy can safely be erased, even on a retry. */
     wm_settings_t requested = *candidate;
     uint32_t      source    = select_pages(store);
+    /* Refuse to overwrite a format we cannot read or two different copies whose
+     * order we cannot establish. Either could contain newer settings. */
     if (store->health == WM_STORE_NEWER || store->health == WM_STORE_CONFLICT)
     {
         return store->health;
@@ -150,6 +161,8 @@ wm_store_result_t wm_store_save(wm_store_t* store, const wm_settings_t* candidat
     if (source)
     {
         encode(&requested, store->generation);
+        /* Saving the same values again can skip both erases unless one copy needs
+         * repair. Compare with the current generation before incrementing it. */
         if (memcmp(image, wm_settings_flash_page(source), sizeof(image)) == 0)
         {
             return store->health == WM_STORE_DEGRADED ? repair(store, source) : WM_STORE_OK;
@@ -167,6 +180,9 @@ wm_store_result_t wm_store_save(wm_store_t* store, const wm_settings_t* candidat
     }
 
     encode(&requested, store->generation + 1U);
+    /* Write and verify the backup first. The short circuit leaves main untouched
+     * if that fails. A power loss during the second write leaves a verified backup
+     * for the next boot. */
     if (!write_verified(BACKUP_PAGE, image) || !write_verified(MAIN_PAGE, image))
     {
         return write_failed(store);
@@ -227,6 +243,10 @@ static uint32_t select_pages(wm_store_t* store)
     }
     else if (memcmp(main, backup, WM_SETTINGS_PAGE_SIZE) != 0)
     {
+        /* The generation counter wraps from 0xffffffff to zero. Subtracting
+         * unsigned values makes that a one-step advance. Equal generations with
+         * different contents, or numbers exactly half a turn apart, have no clear
+         * winner. */
         uint32_t delta = read32(backup + 8) - read32(main + 8);
         if (delta == 0 || delta == 0x80000000U)
         {
@@ -240,6 +260,9 @@ static uint32_t select_pages(wm_store_t* store)
     }
     if (!store->has_record)
     {
+        /* Only look for the original ToolkitRC calibration when neither of our
+         * pages is usable. A deliberately cleared point in a saved record must
+         * stay cleared. */
         store->factory_current = import_factory_current(&store->committed);
         if (!store->factory_current)
         {
@@ -340,11 +363,17 @@ static bool write_verified(uint32_t target, const uint8_t* page)
 
 static void encode(const wm_settings_t* settings, uint32_t generation)
 {
+    /* Start from an erased page. The offsets below are part of the saved
+     * format, so changing how the compiler lays out a RAM struct will
+     * not move a field in flash. Unused bytes stay at 0xff. */
     memset(image, 0xFF, sizeof(image));
     write32(image, SETTINGS_MAGIC);
     write32(image + 4, SETTINGS_VERSION);
     write32(image + 8, generation);
     image[12] = settings->font_policy;
+    /* Byte 13 keeps track of measured zeros. The meter uses bits 0 and 1
+     * for current and voltage, fast scans use bits 2 and 3 in the same
+     * order, and bit 4 records whether both ADCs were used. */
     image[13] = settings->fast_dual ? FAST_DUAL_FLAG : 0;
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
@@ -359,6 +388,9 @@ static void encode(const wm_settings_t* settings, uint32_t generation)
 
         const wm_fast_cal_t* fast   = &settings->fast[i];
         uint8_t*             stream = image + FAST_OFFSET + FAST_STRIDE * i;
+        /* Each channel gets 20 bytes. The first four hold the two zero
+         * readings. A and B each use eight more for a shared reference
+         * (four bytes) and one ADC count per rate (two bytes each). */
         image[13] |= (unsigned)fast->has_zero << (FAST_ZERO_BIT + i);
         write32(stream + 4, fast->a.value);
         write32(stream + 12, fast->b.value);
@@ -387,8 +419,10 @@ static wm_page_state_t decode(const uint8_t* page, wm_settings_t* settings)
     {
         return WM_PAGE_NEWER;
     }
-    /* A valid v1 page stays v1 through boot and mirror repair. Only an
-     * explicit save emits the upgraded image and advances the generation. */
+    /* A v1 page only has the first two flags (mask 3) and ends before
+     * the fast records. A v2 page can use all five flags (mask 31).
+     * Reject unexpected flags or data in reserved space. Boot repair
+     * copies a valid v1 page unchanged until the user explicitly saves. */
     unsigned end = version == 1 ? FAST_OFFSET : V2_END;
     if (!version || (page[13] & ~(version == 1 ? 3U : 31U)) || !erased(page + 14, 2) ||
         !erased(page + end, CRC_OFFSET - end))

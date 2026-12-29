@@ -1,4 +1,9 @@
-/* Draw one still frame, using the same LCD orientation as the application. */
+/*
+ * The number supplied to show_demo selects a splash image, a saved meter screen or the boot
+ * artwork. This file chooses the matching image data and sends it to the panel in the same
+ * orientation as the running meter. Even the plots and readings are part of the picture, so
+ * they stay still for the camera.
+ */
 #include "demo_cli.h"
 #include "screen/lcd.h"
 #include "middle/spi.h"

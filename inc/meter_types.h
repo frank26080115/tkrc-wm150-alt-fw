@@ -24,6 +24,9 @@ typedef enum
     WM_RANK_COUNT
 } wm_rank_t;
 
+/* These indices select the two calibration records in memory and flash.
+ * They differ from the five input positions above and from the order of
+ * the fast data on USB, which sends voltage first. */
 typedef enum
 {
     WM_CURRENT,
@@ -41,15 +44,15 @@ typedef enum
 
 typedef struct
 {
-    uint32_t value;     /* mA for current, mV for voltage */
-    uint16_t adc_q4;    /* ADC counts times 16 */
+    uint32_t value;  /* mA for current, mV for voltage */
+    uint16_t adc_q4; /* ADC counts times 16 */
 } wm_reference_t;
 
 typedef struct
 {
-    wm_reference_t a, b;  /* Both fields zero denotes an absent reference. */
+    wm_reference_t a, b; /* Both fields zero denotes an absent reference. */
     uint16_t       zero_q4;
-    bool           has_zero;        /* A measured zero code can itself be zero. */
+    bool           has_zero; /* A measured zero code can itself be zero. */
 } wm_channel_cal_t;
 
 /* Both stream rates share the applied reference, independent of the normal
@@ -62,7 +65,7 @@ typedef struct
 
 typedef struct
 {
-    wm_fast_reference_t a, b;  /* Absent when value and both codes are zero. */
+    wm_fast_reference_t a, b; /* Absent when value and both codes are zero. */
     uint16_t            zero_q4[2];
     bool                has_zero;
 } wm_fast_cal_t;
@@ -72,7 +75,7 @@ typedef struct
     wm_channel_cal_t channel[WM_CHANNEL_COUNT];
     wm_fast_cal_t    fast[WM_CHANNEL_COUNT];
     uint8_t          font_policy;
-    bool             fast_dual;  /* ADC arrangement for the stored stream samples. */
+    bool             fast_dual; /* ADC arrangement for the stored stream samples. */
 } wm_settings_t;
 
 #endif /* WM150_METER_TYPES_H */

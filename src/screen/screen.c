@@ -1,6 +1,9 @@
-/* Cooperative WM150 display. Coalesce missed deadlines and alternate row
- * buffers so neither plot preparation nor a delayed SPI transfer owns DMA0
- * channel 0 or holds a lock on the meter. */
+/*
+ * The meter takes readings faster than the LCD can draw them. This file decides when the
+ * numbers and plots need refreshing and asks display_frame.c to draw the next row. Two buffers
+ * let the processor prepare one row while the other travels to the display. If an update falls
+ * behind, the next frame uses the latest readings instead of drawing every missed frame.
+ */
 
 // -----------------------------------------------------------------------------
 // Includes and configuration
@@ -17,7 +20,10 @@
 #define ANIMATION_MS 100U
 #define NUMBERS_MS   200U
 
-/* Up to six labels, two plots and a power fill strip per frame. */
+/* Up to six labels, two plots and a power fill strip per frame.
+ * count is zero when there is nothing to send. Otherwise index selects
+ * a rectangle and row counts how many rows we have handed to the LCD.
+ * open stays true until the last bits have actually left the SPI port. */
 typedef struct
 {
     display_rect_t rects[9];
@@ -25,6 +31,10 @@ typedef struct
     bool           open, retry, pulse_patch;
 } transfer_t;
 
+/* These flags can overlap. valid means we have a previous frame to
+ * compare against. pending means another frame is due. full means
+ * redraw everything because the old picture cannot be trusted. fast
+ * selects the static PC screen instead of the live meter. */
 typedef struct
 {
     uint32_t       animation_ms, numbers_ms;
@@ -77,8 +87,10 @@ void screen_meter(bool first)
         return;
     }
 
-    /* Show release or shutdown without waiting for the next numeric refresh. */
     bool pwm_off = !snapshot.pwm.active;
+    /* Refresh just the PWM label first if the servo starts or stops. A complete
+     * redraw may take several passes, and the old pulse width would be misleading
+     * until we reached the bottom of the screen. */
     if (schedule.valid && pwm_off != frame.fields.pwm_off)
     {
         if (!cancel_meter())
@@ -93,6 +105,9 @@ void screen_meter(bool first)
     else if (schedule.valid &&
              (snapshot.large != frame.fields.large || snapshot.meter.revision != frame.fields.revision))
     {
+        /* A font change moves the divider. A new calibration can move
+         * every point on both plots. Rebuild the whole screen once the
+         * LCD has finished the row it is already sending. */
         if (!cancel_meter())
         {
             return;
@@ -110,6 +125,9 @@ void screen_meter(bool first)
     }
 }
 
+/* Call repeatedly when leaving the live meter. Drop any meter rows that have not
+ * started yet, but let the current transfer finish. Once screen_fast() queues the
+ * static message, keep sending its rows until the whole message is done. */
 bool screen_idle(void)
 {
     if (!schedule.fast)
@@ -144,6 +162,8 @@ static void check_deadline(uint32_t now)
     uint32_t elapsed = now - schedule.animation_ms;
     if (elapsed >= ANIMATION_MS)
     {
+        /* Only one frame can be pending. If three deadlines passed while we were
+         * busy, request the newest frame once and count the updates we skipped. */
         uint32_t due = elapsed / ANIMATION_MS;
         schedule.animation_ms += due * ANIMATION_MS;
         schedule.stats.missed += (tx.count || schedule.pending) ? due : due - 1U;
@@ -155,8 +175,10 @@ static void queue_frame(const wm_runtime_snapshot_t* snapshot)
 {
     display_fields_t previous = frame.fields;
     bool             numbers  = !schedule.valid || snapshot->now_ms - schedule.numbers_ms >= NUMBERS_MS;
-    /* Both DMA rows are free here. Reuse them for the previous spans so
-     * stationary plots require no bus time, even as history advances. */
+    /* display_prepare() will replace both plots in frame. While DMA is
+     * idle we can borrow the two pixel buffers for the old plots, one
+     * per channel. queue_changes() compares them before send_next_row()
+     * reuses the buffers for pixels. A full redraw needs no comparison. */
     if (!schedule.full)
     {
         for (unsigned ch = 0; ch < WM_CHANNEL_COUNT; ++ch)
@@ -164,11 +186,13 @@ static void queue_frame(const wm_runtime_snapshot_t* snapshot)
             memcpy(rows[ch], frame.trace[ch], sizeof frame.trace[ch]);
         }
     }
+    /* Sampling continued while we copied the plot. If some of the history was
+     * overwritten, discard this attempt before sending any of it to the LCD. */
     if (!display_prepare(&frame, snapshot, numbers))
     {
         ++schedule.stats.invalidated;
         schedule.full = true;
-        return;  /* Retry from the current cursor on the next poll. */
+        return; /* Retry from the current cursor on the next poll. */
     }
     if (numbers)
     {
@@ -210,6 +234,8 @@ static void queue_changes(const display_fields_t* previous)
     {
         queue_rect(120, 229, 80, 8);
     }
+    /* Only redraw the strip between the old and new ends of the bar. Growing
+     * paints it in color and shrinking paints it black. */
     if (previous->bar != f->bar)
     {
         unsigned left  = previous->bar < f->bar ? previous->bar : f->bar;
@@ -249,7 +275,7 @@ static void queue_reading(unsigned y, const display_reading_t* old, const displa
 
 static void queue_pulse(void)
 {
-    queue_rect(262, 229, 56, 8);  /* All seven UNSCII cells, including PWM OFF. */
+    queue_rect(262, 229, 56, 8); /* All seven UNSCII cells, including PWM OFF. */
 }
 
 static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height)
@@ -261,6 +287,10 @@ static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height)
 // One in-flight DMA row and one prepared row
 // -----------------------------------------------------------------------------
 
+/* Each call can start at most one row. On entry tx.open is false for
+ * a new rectangle. Otherwise the last row sent may still be in flight
+ * and tx.row already points at the next prepared row. Once tx.row equals
+ * the height, only closing the LCD transfer remains. */
 static void send_next_row(void)
 {
     const display_rect_t* rect = &tx.rects[tx.index];
@@ -278,6 +308,9 @@ static void send_next_row(void)
 
     if (!lcd_transfer_failed() && tx.row < rect->height)
     {
+        /* Even and odd rows have separate buffers. Once DMA starts reading this
+         * row, advance to the other buffer and draw the next row while the current
+         * one is still being sent. */
         lcd_send_row(rows[tx.row & 1U] + rect->x, rect->width);
         if (++tx.row < rect->height)
         {
@@ -296,8 +329,10 @@ static void send_next_row(void)
         ++schedule.stats.transfer_errors;
         if (!tx.retry)
         {
+            /* tx.open is now false. Keep the rectangle index unchanged
+             * so the next call opens the same window and starts at row 0. */
             tx.retry = true;
-            return;  /* Reissue the failed window from row zero. */
+            return;
         }
         /* A failed panel must not hold the fast ADC transition forever.
          * In meter mode rebuild from live data at the next deadline. */

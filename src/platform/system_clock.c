@@ -1,4 +1,9 @@
-/* Application vector table and GD32F103 clock setup after SRAM initialization. */
+/*
+ * The processor runs this setup before main. It points the interrupt table at the application
+ * so interrupts reach the correct handlers after the bootloader hands over control. It also
+ * checks the clock registers because the bootloader may already have started the clocks. The
+ * resulting processor speed is used to configure timers and delays.
+ */
 
 #include "platform/system_clock.h"
 
