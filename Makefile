@@ -42,8 +42,8 @@ CPPFLAGS := -DGD32F10X_MD -Iinc -Ilibs/CMSIS -I$(CMSIS_DEVICE)/Include -I$(GD32_
 USB_INCLUDES := -I$(CLI) -I$(USBD)/device/Include -I$(USBD)/usbd/Include -I$(CDC)/Include
 CPPFLAGS += $(USB_INCLUDES) $(CONFIG_FLAGS)
 CFLAGS := -std=c11 -Os -g3 -Wall -Wextra --specs=nano.specs -ffreestanding -ffunction-sections -fdata-sections
-LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs -T$(LINKER_SCRIPT)
-LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections,-Map=$(TARGET).map
+LDFLAGS := -nostartfiles --specs=nano.specs --specs=nosys.specs
+LDFLAGS += -Wl,--nmagic,-z,noexecstack,--gc-sections
 LDLIBS := -lm
 
 ifeq ($(OS),Windows_NT)
@@ -56,7 +56,7 @@ endif
 .DELETE_ON_ERROR:
 .SECONDEXPANSION:
 
-all: size
+all: size $(TARGET).hex
 
 # Count every byte in the stamped image against the HID application slot.
 size: $(TARGET).bin
@@ -128,12 +128,52 @@ test-cli: | $(BUILD_DIR)
 	    $(RUNTIME_SOURCES) $(SCREEN_SOURCES) src/middle/usb_cdc.c $(USB_SOURCES) -o $(BUILD_DIR)/test_cli.exe
 	$(BUILD_DIR)/test_cli.exe
 
-$(TARGET).bin: $(TARGET).elf
+$(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(OBJCOPY) -O binary "$<" "$@"
 
+$(BUILD_DIR)/%.hex: $(BUILD_DIR)/%.elf
+	$(OBJCOPY) -O ihex "$<" "$@"
+
 $(TARGET).elf: $(OBJECTS) $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py_tool/fw_update.py
-	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o "$@"
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -T$(LINKER_SCRIPT) -Wl,-Map=$(TARGET).map $(OBJECTS) $(LDLIBS) -o "$@"
 	$(PYTHON) -B "$(STAMP_IMAGE)" "$(OBJCOPY)" "$@"
+
+ifndef PHOTO_DEMO
+# Raw ToolkitRC update. Put startup first so Reset_Handler immediately
+# follows the vectors. Share the meter objects except for the CLI and art.
+FACTORY := $(BUILD_DIR)/wm150-factory
+FACTORY_C := $(filter-out src/cli.c src/data/splash_data.c,$(C_SOURCES)) src/data/factory/splash_data.c
+FACTORY_OBJECTS := $(ASM_SOURCES:%.s=$(BUILD_DIR)/%.o) \
+                   $(FACTORY_C:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/factory_cli.o
+OBJECT_DIRS += $(BUILD_DIR)/src/data/factory
+
+# Distribution image: use the smaller factory artwork and startup order,
+# with the regular CLI, PA8 marker and HID v4 stamp.
+RELEASE_APP := $(BUILD_DIR)/wm150-release
+RELEASE_OBJECTS := $(FACTORY_OBJECTS:$(BUILD_DIR)/factory_cli.o=$(BUILD_DIR)/src/cli.o)
+
+.PHONY: release-app
+release-app: $(RELEASE_APP).bin $(RELEASE_APP).hex
+
+$(RELEASE_APP).elf: $(RELEASE_OBJECTS) linker/wm150_release.ld $(LINKER_SCRIPT) Makefile $(STAMP_IMAGE) bootloader/py_tool/fw_update.py
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_release.ld -Wl,-Map=$(RELEASE_APP).map $(RELEASE_OBJECTS) $(LDLIBS) -o "$@"
+	$(PYTHON) -B "$(STAMP_IMAGE)" "$(OBJCOPY)" "$@"
+
+.PHONY: factory
+all: factory
+factory: $(BUILD_DIR)/app.upg $(FACTORY).hex
+
+$(BUILD_DIR)/app.upg: $(FACTORY).bin
+	$(PYTHON) -B -c "from shutil import copyfile; copyfile('$<', '$@')"
+
+$(FACTORY).elf: $(FACTORY_OBJECTS) linker/wm150_factory.ld $(LINKER_SCRIPT) Makefile
+	$(CC) $(ARCH_FLAGS) $(LDFLAGS) -Tlinker/wm150_factory.ld -Wl,-Map=$(FACTORY).map $(FACTORY_OBJECTS) $(LDLIBS) -o "$@"
+
+$(BUILD_DIR)/factory_cli.o: src/cli.c Makefile | $(BUILD_DIR)
+	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) -DWM_FACTORY_LOADER=1 $(CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+-include $(BUILD_DIR)/factory_cli.d $(BUILD_DIR)/src/data/factory/splash_data.d
+endif
 
 $(BUILD_DIR)/%.o: %.c Makefile | $$(@D)
 	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c "$<" -o "$@"

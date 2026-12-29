@@ -31,7 +31,9 @@ SECTIONS
         KEEP(*(.pa8_check))
     } > FLASH
 
-    .text :
+    /* Start immediately after the metadata (or vectors for app.upg).
+     * Let ld align individual input sections, including 8-byte constants. */
+    .text . :
     {
         *(.text .text.*)
         *(.rodata .rodata.*)
@@ -82,8 +84,8 @@ SECTIONS
 ASSERT(ADDR(.isr_vector) == 0x08009000, "Unexpected application vector address")
 ASSERT((ADDR(.isr_vector) & 0x1FF) == 0, "Vector table must be 512-byte aligned")
 ASSERT(SIZEOF(.isr_vector) == (16 + 49) * 4, "Unexpected GD32F10X_MD vector table size")
-ASSERT(ADDR(.wm_image) == ORIGIN(FLASH) + 0x104 && SIZEOF(.wm_image) == 16, "Invalid WM150 image header")
-ASSERT(ADDR(.pa8_check) == ORIGIN(FLASH) + 0x114 && SIZEOF(.pa8_check) == 4, "Invalid PA8 handoff marker")
+ASSERT(DEFINED(__factory_loader) || (ADDR(.wm_image) == ORIGIN(FLASH) + 0x104 && SIZEOF(.wm_image) == 16), "Invalid WM150 image header")
+ASSERT(DEFINED(__factory_loader) || (ADDR(.pa8_check) == ORIGIN(FLASH) + 0x114 && SIZEOF(.pa8_check) == 4), "Invalid PA8 handoff marker")
 ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == 0x0801F800, "Unexpected application flash limit")
 ASSERT((__stack_top & 7) == 0, "Initial stack must be 8-byte aligned")
 ASSERT(__bss_end <= __stack_limit, "Static data overlaps the 2 KiB stack reserve")

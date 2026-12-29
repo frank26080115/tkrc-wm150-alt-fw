@@ -14,6 +14,16 @@ from tools import splash_generator as gen
 
 
 class SplashGeneratorTests(unittest.TestCase):
+    def test_factory_collection(self):
+        modes, distance = gen.read_modes(gen.ROOT / "art/splash", size="160x120")
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            gen.generate(modes, root, distance, factory=True)
+            source = Path("src/data/factory/splash_data.c")
+            self.assertEqual((root / source).read_text(), (gen.ROOT / source).read_text())
+            self.assertFalse((root / "src/data/splash_data.c").exists())
+            self.assertFalse((root / "inc").exists())
+
     def test_boot_art(self):
         # Regeneration must not write to the application collection.
         with tempfile.TemporaryDirectory() as directory:

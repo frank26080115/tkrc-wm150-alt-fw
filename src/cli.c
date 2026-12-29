@@ -37,7 +37,9 @@ typedef struct
 static const command_t commands[] = {
     {"version", "Show firmware version", VERSION, 0, 0},
     {"reboot", "Restart the meter", REBOOT, 0, 0},
+#ifndef WM_FACTORY_LOADER
     {"bootloader", "Restart in USB HID loader", BOOTLOADER, 0, 0},
+#endif
     {"pwm", "<us> 900-2100, negative for knob", SET_PWM, 0, 0},
     {"start_log", "[25|50|100] Measurement CSV, ms", START_LOG, 0, 0},
     {"end_log", "Stop measurement CSV", END_LOG, 0, 0},

@@ -34,6 +34,13 @@ firmware build does not link LVGL.
 
 ## Boot splash collection
 
+The factory update has its own generated collection in
+[`factory/splash_data.c`](factory/splash_data.c). Run
+`python tools/splash_generator.py --factory` from the repository root
+to refresh it after changing the artwork. This selects 160 × 120 for all
+images and keeps their configured palettes. The HID and photo builds
+use the normal collection below.
+
 The application builds from the generated C tables. To change the collection,
 install Pillow 9.1 or newer with `python -m pip install Pillow`. From the
 repository root, run one of the following commands and then `build.bat` or

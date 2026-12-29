@@ -28,6 +28,8 @@ def main():
                         help="input image directory (default: art/splash)")
     parser.add_argument("--boot", action="store_true",
                         help="generate only the centered bootloader icon from art/boot.png")
+    parser.add_argument("--factory", action="store_true",
+                        help="generate only the 160x120 splash collection for the factory update")
     parser.add_argument("--size", choices=SCALES,
                         help="override splash.json resolution for every image")
     parser.add_argument("--colors", type=int, choices=PALETTES,
@@ -37,15 +39,18 @@ def main():
     args = parser.parse_args()
     try:
         if args.boot:
-            if args.directory or args.size or args.colors or args.report:
+            if args.directory or args.size or args.colors or args.report or args.factory:
                 parser.error("--boot runs separately from the application splash options")
             generate_boot(ROOT)
             return
-        modes, distance = read_modes(args.directory or ROOT / "art" / "splash", args.size, args.colors)
+        if args.factory and args.size:
+            parser.error("--factory already selects 160x120")
+        size = "160x120" if args.factory else args.size
+        modes, distance = read_modes(args.directory or ROOT / "art" / "splash", size, args.colors)
         if args.report:
             report(modes, distance)
         else:
-            generate(modes, ROOT, distance)
+            generate(modes, ROOT, distance, factory=args.factory)
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         parser.error(str(exc))
 
@@ -102,7 +107,7 @@ def report(modes, distance):
     print("Total".ljust(24), *(f"{n:12,}" for n in totals))
 
 
-def generate(modes, root, distance):
+def generate(modes, root, distance, *, factory=False):
     records = []
     for path, (scale, colors) in modes.items():
         record = encode_image(path, scale, colors, distance)
@@ -112,8 +117,9 @@ def generate(modes, root, distance):
     # Finish all conversions before replacing either file. A bad image must
     # leave the previous buildable collection intact.
     source = render_source(records)
-    for relative, text in (("inc/data/splash_data.h", render_header()),
-                           ("src/data/splash_data.c", source)):
+    outputs = [("src/data/factory/splash_data.c", source)] if factory else [
+        ("inc/data/splash_data.h", render_header()), ("src/data/splash_data.c", source)]
+    for relative, text in outputs:
         output = root / relative
         output.parent.mkdir(parents=True, exist_ok=True)
         content = text.encode("ascii")

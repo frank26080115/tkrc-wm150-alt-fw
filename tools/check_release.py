@@ -15,6 +15,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bootloader.py_tool import fw_update as fw
+from tools.binary_fw_file_merge import read_image
 
 LOADER = ROOT / "bootloader/build/hid_bootloader"
 STACK_RESERVE = 2048
@@ -34,6 +35,7 @@ def main():
     require((fw.RAM_BASE, fw.RAM_END) == (0x20000000, 0x20005000), "Unexpected SRAM range")
     check_image(LOADER, 0x08000000, 0x08003400)
     image = check_image(target, fw.APP_BASE, fw.APP_END)
+    check_image(target.with_name("wm150-factory"), fw.APP_BASE, fw.APP_END, factory=True)
     replay(image)
 
     # Fill the last page with real data, including its final halfword.
@@ -44,13 +46,14 @@ def main():
     replay(bytes(full))
 
 
-def check_image(path, base, limit):
+def check_image(path, base, limit, *, factory=False):
     """Cross-check the GNU map and ELF symbols against the installable bytes."""
     elf = path.with_suffix(".elf")
     binary = path.with_suffix(".bin")
     app = base == fw.APP_BASE
-    image = fw.load_image(binary) if app else binary.read_bytes()
+    image = fw.load_image(binary) if app and not factory else binary.read_bytes()
     require(0 < len(image) <= limit - base, f"{binary} outside flash budget")
+    require(read_image(path.with_suffix(".hex"), base, limit) == image, f"{path} HEX differs from BIN")
     with TemporaryDirectory(dir=path.parent) as tmp:
         extracted = Path(tmp) / "from-elf.bin"
         subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, extracted], check=True)
@@ -82,15 +85,24 @@ def check_image(path, base, limit):
     require(margin >= 0, f"{path} static RAM overlaps stack")
     check_vectors(image, symbols, regions[".text"], app)
 
-    print(f"{binary.name} at 0x{base:08X}, {len(image)} bytes, {limit-base-len(image)} free")
+    budget = 58212 if factory else limit - base
+    print(f"{binary.name} at 0x{base:08X}, {len(image)} bytes, {budget-len(image)} free")
     print(f"  RAM 8 boot request + {data_size} data + {bss_size} BSS + {bss-data-data_size} alignment, "
           f"{margin} free after {STACK_RESERVE} stack reserve")
     print(f"  SHA256 {sha256(image).hexdigest()}")
     if app:
         require(symbols["__stack_limit"] == fw.RAM_END - STACK_RESERVE, "Unexpected stack limit")
-        require(regions[".wm_image"] == (base + 0x104, 16) and image[0x104:0x10C] == b"WMF1W150",
-                "Unexpected HID header")
-        require(image[0x114:0x118] == b"PA8?", "Missing application PA8 release check marker")
+        if factory:
+            require(len(image) <= budget and (path.parent / "app.upg").read_bytes() == image,
+                    "Factory app.upg differs from BIN or exceeds the observed footprint")
+            require(struct.unpack_from("<I", image, 4)[0] == 0x08009105 and
+                    regions[".text"][0] == base + 0x104, "Unexpected factory reset entry")
+            require(b"WMF1W150" not in image and b"USB HID loader" not in image,
+                    "Factory image contains HID header or loader command")
+        else:
+            require(regions[".wm_image"] == (base + 0x104, 16) and image[0x104:0x10C] == b"WMF1W150",
+                    "Unexpected HID header")
+            require(image[0x114:0x118] == b"PA8?", "Missing application PA8 release check marker")
         require(symbols["__image_length"] == len(image), "Unexpected application length")
         dormant = {"start_notification_tones", "schedule_alert_tone", "notification_timer_event",
                    "load_meter_calibration", "service_factory_setup", "wm_periodic_tick",
@@ -104,7 +116,10 @@ def check_image(path, base, limit):
         require(required.issubset(symbols), f"Missing application paths: {required.difference(symbols)}")
         start = symbols["firmware_version"] - base
         version = image[start:image.index(0, start)].decode("ascii")
-        print(f"  {version}, CRC32 {struct.unpack_from('<I', image, 0x110)[0]:08X}")
+        if factory:
+            print(f"  {version}, raw app.upg layout verified")
+        else:
+            print(f"  {version}, CRC32 {struct.unpack_from('<I', image, 0x110)[0]:08X}")
     return image
 
 
