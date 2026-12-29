@@ -12,12 +12,6 @@ import time
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
-if __package__:
-    from .fast_stream_test import start_stream
-else:
-    from fast_stream_test import start_stream
-
-
 HISTORY = 60  # seconds of full-rate data retained for inspection
 DEFAULT_SPAN = 10.0
 TAGS = ["V_lo6", "V_hi6", "I_lo6", "I_hi6"]
@@ -36,6 +30,41 @@ def autodetect(ports):
     if len(matches) > 1:
         raise ValueError("Specify one of the matching ports: " + ", ".join(matches))
     return matches[0]
+
+
+def start_stream(port, cancelled):
+    """Complete the console handshake without consuming any binary samples."""
+    def receive(expected=None):
+        deadline = time.monotonic() + 5
+        reply = bytearray()
+        while len(reply) < 512:
+            if cancelled.is_set():
+                raise InterruptedError("Capture cancelled")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting for the WM150 console")
+            # The first sample byte can itself be LF. Stop at the header LF.
+            reply.extend(port.read(1))
+            if expected is None:
+                if reply.endswith(b"\n"):
+                    return json.loads(reply.decode("ascii"))
+            elif not expected.startswith(reply):
+                raise ValueError(f"Unexpected reply {bytes(reply)!r}. Check the port and --attach.")
+            elif reply == expected:
+                return
+        raise ValueError("Oversized WM150 stream header")
+
+    try:
+        receive(b"> ")
+    except TimeoutError:
+        # A serial driver may discard the initial prompt when opening the port.
+        port.dtr = False
+        port.dtr = True
+        receive(b"> ")
+    if cancelled.is_set():
+        raise InterruptedError("Capture cancelled")
+    port.write(b"start_fast\r")
+    receive(b"start_fast\r\nOK\r\n")
+    return receive()
 
 
 def calibration(header):

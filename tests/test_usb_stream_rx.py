@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -22,6 +23,23 @@ from tools import usb_stream_rx as rx
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_stream_handshake(self):
+        payload = b"\n\x40\x80\xc0"
+        wire = io.BytesIO(b"> start_fast\r\nOK\r\n" + json.dumps(rx.DEMO).encode() + b"\n" + payload)
+        commands = []
+        port = SimpleNamespace(read=wire.read, write=commands.append)
+        stop = Event()
+        # The first prompt times out. Toggling DTR obtains a fresh one.
+        with patch.object(rx.time, "monotonic", side_effect=iter([0, 6] + [7] * 600)):
+            self.assertEqual(rx.start_stream(port, stop), rx.DEMO)
+        self.assertTrue(port.dtr)
+        self.assertEqual(commands, [b"start_fast\r"])
+        self.assertEqual(wire.read(), payload)
+        stop.set()
+        with self.assertRaises(InterruptedError):
+            rx.start_stream(port, stop)
+        self.assertEqual(len(commands), 1)
+
     def test_port_selection(self):
         other = SimpleNamespace(device="COM1", vid=None, pid=None)
         meter = SimpleNamespace(device="COM3", vid=0x28E9, pid=0x018A)
