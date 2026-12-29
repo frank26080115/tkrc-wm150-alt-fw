@@ -10,7 +10,9 @@ set "IMAGE=%~f1"
 pushd "%~dp0" || exit /b 1
 if defined IMAGE goto :upload
 
-call build.bat all
+rem The no-argument path uploads build\wm150.bin. Ignore environment switches
+rem that would redirect make to a variant and leave that file stale.
+call build.bat WM_FAST_DUAL_ADC= WM_FAST_100KHZ= WM_FAST_200KHZ= WM_COMPACT_FONTS= all
 if errorlevel 1 goto :done
 set "IMAGE=build\wm150.bin"
 
