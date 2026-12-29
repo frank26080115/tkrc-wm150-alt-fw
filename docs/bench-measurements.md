@@ -186,3 +186,28 @@ These are starting values for other boards. Above 5 A the firmware extrapolates 
 1. Keep raw fast logging. Before fitting new current curves, test separating PA4 and PA6 across the two ADCs if the board and DMA routing allow it. First repeat the rate and preceding-channel checks. Any simultaneous conversion design also needs an updated header delay.
 2. Repeat no-load measurements at several stable input voltages and compare loaded readings to an independent current reference. The present tests cannot establish absolute current accuracy, polarity range or the physical amplifier gain.
 3. For precision logging, measure the initial transient and long-duration drift at each rate. Do not assume calibration captured in five-channel mode transfers to either two-channel mode.
+
+## Selectable dual ADC rates on 28 December 2026
+
+The 67,888-byte v2.0 application (CRC32 `4396260D`) ran on the same USB-powered WM150 with the supply, load and PWM output disconnected. Each run started from a fresh boot. The PC sent the command over USB CDC, checked the JSON header and recorded the raw binary stream. SWD readback at the end of each run confirmed the selected rate, TIMER2 period, dual mode, PA4 and PA6 ranks and 71.5-cycle sampling windows. No debugger halts were used during the timed interval.
+
+Each explicit rate had a 60-second timing window after one second of warm-up. A separate 10-second test of the bare command confirmed the 50 kHz default. The table uses host arrival times for throughput and counts four bytes per voltage/current pair. Payload excludes the handshake and USB overhead. DMA, PC, drop and queue totals cover the entire recording including warm-up and drain.
+
+| Start command | Elapsed (s) | Timed pairs | Pairs/s | Payload (kB/s) | DMA pairs | PC pairs | Dropped | Queued | In USB copy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `start_fast 10000` | 60.001227 | 600,030 | 10,000.30 | 40.001 | 610,155 | 610,155 | 0 | 0 | 0 |
+| `start_fast 20000` | 60.000475 | 1,200,045 | 20,000.59 | 80.002 | 1,220,220 | 1,220,220 | 0 | 0 | 0 |
+| `start_fast 25000` | 60.000570 | 1,500,060 | 25,000.76 | 100.003 | 1,525,335 | 1,525,320 | 0 | 0 | 15 |
+| `start_fast 40000` | 60.000065 | 2,400,075 | 40,001.21 | 160.005 | 2,440,455 | 2,440,455 | 0 | 0 | 0 |
+| `start_fast 50000` | 60.000055 | 3,000,090 | 50,001.45 | 200.006 | 3,050,625 | 3,050,625 | 0 | 0 | 0 |
+| `start_fast 100000` | 60.000167 | 6,000,195 | 100,002.97 | 400.012 | 6,101,070 | 6,101,070 | 0 | 0 | 0 |
+| `start_fast 25000` (repeat) | 60.000576 | 1,500,060 | 25,000.76 | 100.003 | 1,525,335 | 1,525,335 | 0 | 0 | 0 |
+| `start_fast` | 10.000530 | 500,025 | 49,999.85 | 199.999 | 550,485 | 550,485 | 0 | 0 | 0 |
+
+The first six runs delivered **14,947,845 pairs** (59,791,380 payload bytes) from 14,947,860 pairs produced. The largest absolute difference from nominal was 0.00305% relative to the PC clock.
+
+The firmware recorded zero drops, discards or ADC faults. Every byte had the expected tag. PC totals plus any pairs queued or being copied at the terminal halt matched the DMA totals. These measurements verify delivery under the tested host conditions. They do not establish analog accuracy or guarantee uninterrupted operation with other readers or PC workloads.
+
+On the first 25 kHz run the terminal halt occurred in the USB packet copy loop (`usbd_ep_data_write`, line 505 of `usbd_lld_core.c`). The producer had handed over 15 pairs (60 bytes) and the endpoint was still waiting to be marked valid. These pairs were outside the timing window. The repeat matched the producer count exactly.
+
+Final SWD readback matched the new application. The bootloader and both settings pages matched the previous flash backup. After reset the meter answered `slow_sample` and produced four CSV rows at 25 ms spacing before returning to its prompt.
