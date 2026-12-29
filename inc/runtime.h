@@ -63,7 +63,9 @@ bool runtime_set_pwm(int32_t width_us);
  * WM_FAST latches immediately. The caller must abandon further input parsing.
  * On session loss abandon pending transport buffers and notify the runtime. */
 wm_stream_t runtime_stream(void);
-bool runtime_start_stream(wm_stream_t stream);
+/* Pass zero for CSV or the build default, otherwise a supported pair rate. */
+bool runtime_start_stream(wm_stream_t stream, uint32_t fast_hz);
+uint32_t runtime_fast_hz(void);  /* Latched rate, zero before fast entry. */
 bool runtime_stop_stream(wm_stream_t stream);
 void runtime_session_lost(void);
 bool runtime_log_close(wm_log_window_t *window);

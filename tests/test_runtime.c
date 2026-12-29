@@ -99,7 +99,7 @@ static void test_boot(void)
         }
         early = bits & 2U;  /* DMA can preempt adc_start's return. */
         runtime_boot();
-        assert(!runtime_start_stream(WM_FAST) && !runtime_save(WM_SAVE_LAYOUT));
+        assert(!runtime_start_stream(WM_FAST, 0) && !runtime_save(WM_SAVE_LAYOUT));
         assert(!snapshot().ready && !writes && !cli_calls);
         if (!early)
         {
@@ -138,7 +138,7 @@ static void test_pa8_release(void)
     assert(snapshot().meter.fresh && !snapshot().pwm.fault && !snapshot().pwm.active);
     assert(ppm_mock_input() && !runtime_set_pwm(1500));
     panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
-    assert(runtime_start_stream(WM_LOG_CSV));
+    assert(runtime_start_stream(WM_LOG_CSV, 0));
     advance(25);
     wm_log_window_t window;
     assert(runtime_log_close(&window) && !window.pwm_us);
@@ -159,7 +159,7 @@ static void test_pa8_release(void)
     runtime_boot();
     complete();
     enter_meter();
-    assert(runtime_start_stream(WM_FAST));
+    assert(runtime_start_stream(WM_FAST, 0));
     ppm_mock_external_high = false;
     advance(25);
     runtime_poll();
@@ -177,7 +177,7 @@ static void test_meter_and_windows(void)
     assert(frame.fresh_mask == 31 && frame.ranks == 5 && frame.pwm.width_us == 1740);
     assert(!frame.large && settings().store.boot_main == WM_PAGE_ERASED && !writes);
     assert(wm_live_values(&frame.meter).current_ma == 40549);
-    assert(runtime_start_stream(WM_LOG_CSV));
+    assert(runtime_start_stream(WM_LOG_CSV, 0));
     assert(!runtime_capture(WM_CURRENT, WM_POINT_ZERO, 0) && !runtime_save(WM_SAVE_LAYOUT));
     assert(!runtime_stop_stream(WM_ADC_CSV));
 
@@ -201,12 +201,12 @@ static void test_meter_and_windows(void)
     frame = snapshot();
     assert(runtime_history(&frame.meter.history, 0, pair));
     assert(pair[WM_VOLTAGE] == scan[WM_RANK_VOLTAGE] * 16U);
-    assert(runtime_start_stream(WM_ADC_CSV) && !runtime_log_close(&w));
-    assert(!runtime_stop_stream(WM_LOG_CSV) && runtime_start_stream(WM_LOG_CSV));
+    assert(runtime_start_stream(WM_ADC_CSV, 0) && !runtime_log_close(&w));
+    assert(!runtime_stop_stream(WM_LOG_CSV) && runtime_start_stream(WM_LOG_CSV, 0));
     complete();
     assert(runtime_log_close(&w) && w.raw[WM_CURRENT].count == 1);
     assert(runtime_stop_stream(WM_LOG_CSV));
-    assert(runtime_start_stream(WM_ADC_CSV));
+    assert(runtime_start_stream(WM_ADC_CSV, 0));
     runtime_session_lost();
     assert(snapshot().stream == WM_INTERACTIVE && !runtime_stop_stream(WM_ADC_CSV));
     runtime_poll();
@@ -225,7 +225,7 @@ static void test_scan_time(void)
     /* Ten seconds with 25 ms window boundaries, then a half second with
      * no foreground work. Tick and scan callbacks are distinct clocks. */
     wm_runtime_snapshot_t start = snapshot();
-    assert(runtime_start_stream(WM_LOG_CSV));
+    assert(runtime_start_stream(WM_LOG_CSV, 0));
     uint32_t rows = 0, readings = 0;
     for (unsigned i = 1; i <= 100000; ++i)
     {
@@ -264,7 +264,7 @@ static void test_capture(void)
     assert(runtime_capture(WM_CURRENT, WM_POINT_B, 5000));
     assert(!runtime_capture(WM_CURRENT, WM_POINT_A, 10000));
     assert(!runtime_save(WM_SAVE_LAYOUT) && !runtime_layout(WM_FONT_LARGE));
-    assert(!runtime_cancel() && !runtime_start_stream(WM_FAST));
+    assert(!runtime_cancel() && !runtime_start_stream(WM_FAST, 0));
     assert(!runtime_clear(WM_CURRENT, WM_POINT_A));
     for (unsigned i = 0; i < 952; ++i)
     {
@@ -281,7 +281,7 @@ static void test_capture(void)
     advance(2);
     assert(settings().capture.count == 953);
     runtime_poll();
-    assert(!runtime_start_stream(WM_LOG_CSV));
+    assert(!runtime_start_stream(WM_LOG_CSV, 0));
     assert(runtime_take_completion(&event) && event.capture && event.ok);
     assert(!runtime_take_completion(&event) && snapshot().meter.revision == 1);
     assert(settings().working.channel[WM_CURRENT].b.adc_q4 == 900U * 16U + 8U);
@@ -354,7 +354,7 @@ static wm_completion_t save(wm_save_action_t action)
     assert(runtime_save(action));
     runtime_poll();
     advance(4);
-    assert(!runtime_take_completion(&event) && !runtime_start_stream(WM_FAST));
+    assert(!runtime_take_completion(&event) && !runtime_start_stream(WM_FAST, 0));
     assert(writes == before && ranks == 5);
     panel_hold = false;
     panel_shifting = true;
@@ -419,7 +419,7 @@ static void test_faults(void)
     assert(snapshot().adc_faults == 1 && ppm_mock_low() && !ranks);
 
     boot();
-    assert(runtime_start_stream(WM_LOG_CSV));
+    assert(runtime_start_stream(WM_LOG_CSV, 0));
     advance(80);
     assert(!snapshot().adc_faults && snapshot().pwm.active);
     unsigned seq = snapshot().meter.sequence;
@@ -451,7 +451,7 @@ static void test_faults(void)
     }
     assert(panel_pixels[0][200] == 0xAD55);
     panel_expect_text(262, 229, "PWM OFF", &wm_unscii_8, 1, 0xF800);
-    assert(runtime_start_stream(WM_FAST));
+    assert(runtime_start_stream(WM_FAST, 0));
     runtime_poll();
     finish_fast_image();
     complete();
@@ -502,8 +502,12 @@ static void test_fast_entry(void)
         boot();
         if (from != WM_INTERACTIVE)
         {
-            assert(runtime_start_stream(from));
+            assert(runtime_start_stream(from, 0));
         }
+        assert(!runtime_start_stream(WM_FAST, 125000));
+        assert(!runtime_start_stream(WM_FAST, 200000));
+        assert(!runtime_start_stream(WM_ADC_CSV, 50000));
+        assert(!runtime_fast_hz() && snapshot().stream == from);
         advance(100);
         runtime_poll();  /* Start a real plot window before the command. */
         assert(panel_busy);
@@ -513,7 +517,7 @@ static void test_fast_entry(void)
         unsigned calls = cli_calls, frames = screen_stats().frames, windows = panel_windows;
         runtime_poll();
         assert(snapshot().stream == WM_FAST && cli_calls == calls + 1);
-        assert(!runtime_start_stream(WM_LOG_CSV) && !runtime_stop_stream(WM_FAST));
+        assert(!runtime_start_stream(WM_LOG_CSV, 0) && !runtime_stop_stream(WM_FAST));
         assert(!runtime_layout(WM_FONT_LARGE) && !runtime_save(WM_SAVE_LAYOUT));
         assert(!runtime_capture(WM_VOLTAGE, WM_POINT_A, 10000));
         scan[WM_RANK_KNOB] = 4095;
@@ -528,6 +532,7 @@ static void test_fast_entry(void)
         assert(!ranks);
         runtime_poll();
         assert(ranks == 2 && starts == 2 && !snapshot().fresh_mask);
+        assert(runtime_fast_hz() == WM_FAST_DEFAULT_HZ);
         wm_log_window_t w;
         assert(!runtime_log_close(&w));
         uint8_t bytes[60];
@@ -538,7 +543,7 @@ static void test_fast_entry(void)
             scan[WM_RANK_VOLTAGE] = i % 2 ? 0 : 4095;
             scan[WM_RANK_CURRENT] = (i * 997U) & 4095U;
             complete();
-            elapsed_us += WM_FAST_BATCH_PAIRS * WM_FAST_PAIR_US;
+            elapsed_us += WM_FAST_BATCH_PAIRS * WM_FAST_DEFAULT_PAIR_US;
             if (elapsed_us >= 1000)
             {
                 elapsed_us -= 1000;
@@ -597,7 +602,7 @@ static void test_fast_entry(void)
 static void test_failed_display_handoff(void)
 {
     boot();
-    assert(runtime_start_stream(WM_FAST));
+    assert(runtime_start_stream(WM_FAST, 0));
     for (unsigned attempt = 0; attempt < 2; ++attempt)
     {
         runtime_poll();
@@ -727,7 +732,7 @@ static void advance(unsigned ms)
     for (unsigned t = 0; t < ms; ++t)
     {
         tick();
-        unsigned period = ranks == 2 ? WM_FAST_BATCH_PAIRS * WM_FAST_PAIR_US : WM_FULL_SCAN_US;
+        unsigned period = ranks == 2 ? WM_FAST_BATCH_PAIRS * WM_FAST_DEFAULT_PAIR_US : WM_FULL_SCAN_US;
         unsigned n = (t + 1U) * 1000U / period - t * 1000U / period;
         while (ranks && n--)
         {
@@ -754,7 +759,7 @@ void sync_tick_ms(void)
     flash_delay = 0;
 }
 
-bool adc_start(bool fast)
+bool adc_start(uint32_t fast_hz)
 {
     assert(!ranks && !irq_mask && !flash_delay && usb && panel && output_enabled);
     ++starts;
@@ -762,7 +767,8 @@ bool adc_start(bool fast)
     {
         return false;
     }
-    ranks = fast ? 2 : 5;
+    assert(!fast_hz || fast_hz == WM_FAST_DEFAULT_HZ);
+    ranks = fast_hz ? 2 : 5;
     if (early)
     {
         complete();
@@ -799,7 +805,7 @@ void cli_process(void)
     ++cli_calls;
     if (fast_command)
     {
-        assert(runtime_start_stream(WM_FAST));
+        assert(runtime_start_stream(WM_FAST, 0));
         fast_command = false;
     }
 }

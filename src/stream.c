@@ -79,9 +79,9 @@ void stream_fast_poll(void)
 // Command and session boundaries
 // -----------------------------------------------------------------------------
 
-bool stream_start(wm_stream_t mode, unsigned period_ms)
+bool stream_start_csv(wm_stream_t mode, unsigned period_ms)
 {
-    if (!period_ms || !runtime_start_stream(mode))
+    if (!period_ms || mode == WM_FAST || !runtime_start_stream(mode, 0))
     {
         return false;
     }

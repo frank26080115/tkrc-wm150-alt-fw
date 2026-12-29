@@ -45,7 +45,7 @@ static const command_t commands[] = {
     {"end_log", "Stop measurement CSV", END_LOG, 0, 0},
     {"start_adc", "ADC CSV, 100 ms", START_ADC, 0, 0},
     {"end_adc", "Stop ADC CSV", END_ADC, 0, 0},
-    {"start_fast", "Raw pairs until MCU reset", START_FAST, 0, 0},
+    {"start_fast", "[10000|20000|25000|40000|50000|100000] Hz until reset", START_FAST, 0, 0},
     {"layout", "[random|knob|small|large] Show or stage policy", LAYOUT, 0, 0},
     {"layout_save", "Save layout only", SAVE_LAYOUT, 0, 0},
     {"slow_sample", "One-second voltage and current averages", SLOW_SAMPLE, 0, 0},
@@ -107,7 +107,7 @@ static bool two_arguments(char *args, const char **first, const char **second);
 static void set_reference(const command_t *cmd, char *args);
 static bool clear_point(char *args);
 static void show_calibration(void);
-static void fast_header(void);
+static void fast_header(uint32_t rate_hz);
 static void fast_curve(const wm_session_t *s, wm_channel_t channel);
 static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal);
 static void show_storage(const wm_store_t *store);
@@ -365,7 +365,7 @@ static void csv_command(char *s)
 
 static bool select_stream(operation_t op, const char *args)
 {
-    if (args && op != START_LOG)
+    if (args && op != START_LOG && op != START_FAST)
     {
         return false;
     }
@@ -400,22 +400,30 @@ static bool select_stream(operation_t op, const char *args)
         mode = WM_ADC_CSV;
         break;
     case START_FAST:
-        mode = WM_FAST;
-        break;
+    {
+        uint32_t hz = 0;
+        if (args && (*args == '0' || !positive_decimal(args, &hz)))
+        {
+            return false;
+        }
+        if (!runtime_start_stream(WM_FAST, hz))
+        {
+            return false;
+        }
+        text("OK\r\n");
+        fast_header(runtime_fast_hz());
+        cli_detach();
+        return true;
+    }
     default:
         return false;
     }
 
-    if (!stream_start(mode, period))
+    if (!stream_start_csv(mode, period))
     {
         return false;
     }
     text("OK\r\n");
-    if (mode == WM_FAST)
-    {
-        fast_header();
-        cli_detach();
-    }
     return true;
 }
 
@@ -453,7 +461,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         return;
     }
     if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR &&
-        cmd->op != START_LOG && cmd->op != SET_PWM && cmd->op != SET_REFERENCE)
+        cmd->op != START_LOG && cmd->op != START_FAST && cmd->op != SET_PWM && cmd->op != SET_REFERENCE)
     {
         text("ERR no arguments expected\r\n");
         return;
@@ -470,6 +478,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         if (!select_stream(cmd->op, args))
         {
             text(cmd->op == START_LOG ? "ERR expected 25|50|100 ms\r\n" :
+                 cmd->op == START_FAST ? "ERR invalid rate or stream unavailable\r\n" :
                  "ERR stream unavailable\r\n");
         }
         return;
@@ -638,16 +647,16 @@ static bool clear_point(char *args)
 
 /* Queue one JSON line before detaching. The first byte after LF is binary.
  * Only fixed ASCII keys, the version token and decimal numbers go on wire. */
-static void fast_header(void)
+static void fast_header(uint32_t rate_hz)
 {
     wm_session_t s;
     runtime_session(&s);
     text("{\"format\":\"wm150-v1\",\"firmware\":\"");
     text(firmware_version);
     text("\",\"rate_hz\":");
-    number(1000000U / WM_FAST_PAIR_US);
+    number(rate_hz);
     text(",\"current_delay_ns\":");
-    number(WM_FAST_100KHZ ? 4500U : 7000U);
+    number(WM_FAST_CURRENT_DELAY_NS(rate_hz));
     text(",\"adc_bits\":12,\"bytes_per_pair\":4,\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"]");
     text(",\"voltage_mV\":");
     fast_curve(&s, WM_VOLTAGE);

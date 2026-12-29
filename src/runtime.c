@@ -18,7 +18,7 @@
 #include "wm_hardware.h"
 
 #define SPLASH_MS       2000U
-#define ADC_STALL_MS       3U  /* Longest DMA half is 300 us at 50 kHz. */
+#define ADC_STALL_MS       3U  /* Longest DMA half is 1.5 ms at 10 kHz. */
 #define ADC_RETRY_MS      10U
 
 typedef enum { WAIT_SEED, SHOW_SPLASH, METER, DRAW_FAST, ENTER_FAST, STREAMING } phase_t;
@@ -36,7 +36,7 @@ typedef struct
     volatile acquisition_t adc;
     volatile bool fast_table, stop_requested, seeded, discard_fast_block;
     volatile uint32_t progress_ms, faults;
-    uint32_t origin_ms, splash_ms;
+    uint32_t origin_ms, splash_ms, fast_hz;
     uint8_t seed;
     bool large, meter_drawn;
     job_t job;
@@ -301,7 +301,7 @@ static void start_table(bool fast)
     app.fast_table = fast;
     app.discard_fast_block = false;
     app.adc = STARTING;
-    bool armed = adc_start(fast);
+    bool armed = adc_start(fast ? app.fast_hz : 0U);
     uint32_t mask = lock();
     /* An early completion or DMA error can precede adc_start's return. */
     if (app.adc == STARTING)
@@ -385,10 +385,27 @@ wm_stream_t runtime_stream(void)
     return app.stream;
 }
 
-bool runtime_start_stream(wm_stream_t stream)
+bool runtime_start_stream(wm_stream_t stream, uint32_t fast_hz)
 {
-    if (app.phase != METER || app.job != IDLE ||
-        (stream != WM_LOG_CSV && stream != WM_ADC_CSV && stream != WM_FAST))
+    if (app.phase != METER || app.job != IDLE)
+    {
+        return false;
+    }
+    if (stream == WM_FAST)
+    {
+        /* Only a bare command can use the experimental 200 kHz default.
+         * All selectable rates divide TIMER2 into even periods exactly. */
+        if (!fast_hz)
+        {
+            fast_hz = WM_FAST_DEFAULT_HZ;
+        }
+        else if (fast_hz != 10000U && fast_hz != 20000U && fast_hz != 25000U &&
+                 fast_hz != 40000U && fast_hz != 50000U && fast_hz != 100000U)
+        {
+            return false;
+        }
+    }
+    else if (fast_hz || (stream != WM_LOG_CSV && stream != WM_ADC_CSV))
     {
         return false;
     }
@@ -412,10 +429,16 @@ bool runtime_start_stream(wm_stream_t stream)
     if (stream == WM_FAST)
     {
         /* Freeze PB0 and all meter work now, even if the LCD is still busy. */
+        app.fast_hz = fast_hz;
         app.phase = DRAW_FAST;
     }
     __set_PRIMASK(mask);
     return true;
+}
+
+uint32_t runtime_fast_hz(void)
+{
+    return app.fast_hz;
 }
 
 bool runtime_stop_stream(wm_stream_t stream)

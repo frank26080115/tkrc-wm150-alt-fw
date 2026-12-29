@@ -32,12 +32,19 @@
 #define WM_ADC_SAMPLE_TIME                ADC_SAMPLETIME_239POINT5
 #define WM_ADC_SCAN_LENGTH                5U
 
-/* TIMER2 CH0 reference drives ADC0 only in terminal fast mode. APB1 timers run
- * at 72 MHz. At 12 MHz ADC clock the two conversions take 14 or 9 us,
- * including 12.5 conversion cycles per channel. */
+/* The internal CH0 reference paces ADC0 at one rising edge per pair.
+ * The 72 MHz timer and 12 MHz ADC clocks are shared across all builds.
+ * At 200 kHz the parallel conversions leave 6 ADC clocks before the
+ * next trigger, before accounting for trigger latency. */
 #define WM_FAST_TIMER                     TIMER2
-#define WM_FAST_TIMER_RELOAD              (72U * WM_FAST_PAIR_US - 1U)
-#define WM_FAST_SAMPLE_TIME               (WM_FAST_100KHZ ? ADC_SAMPLETIME_41POINT5 : ADC_SAMPLETIME_71POINT5)
+#define WM_FAST_TIMER_HZ                  72000000U
+#define WM_FAST_SAMPLE_TIME(hz)           (WM_FAST_SHORT_SAMPLE(hz) ? ADC_SAMPLETIME_41POINT5 : ADC_SAMPLETIME_71POINT5)
+
+/* Check the shortest period for each acquisition window. */
+#define WM_FAST_SCAN_NS(hz) (WM_FAST_CURRENT_DELAY_NS(hz) + WM_FAST_CONVERSION_NS(hz))
+_Static_assert(WM_FAST_SCAN_NS(50000U) < 20000U && WM_FAST_SCAN_NS(100000U) < 10000U &&
+               (!WM_FAST_200KHZ || WM_FAST_SCAN_NS(200000U) < 5000U),
+               "Fast ADC conversions must finish within a timer period");
 
 /* PA3 failed the USB VBUS presence test. Raw ADC counts were about 3262
  * on USB alone, 3300 with USB and 24 V, and 3269 on 24 V alone. */

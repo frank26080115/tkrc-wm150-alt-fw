@@ -35,7 +35,7 @@ static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
 static bool factory_present;
 static uint16_t scan[WM_RANK_COUNT] = {10, 1000, 200, 30, 2000};
 static uint16_t fast_block[WM_FAST_DMA_WORDS];
-static unsigned fast_words;
+static unsigned fast_words, fast_pair_us;
 static bool scanning, fast_table, fail_write, fail_start, alternating;
 
 void USBD_LP_CAN0_RX0_IRQHandler(void);
@@ -53,6 +53,7 @@ static void test_csv_cadence(void);
 static void test_csv_windows(void);
 static void test_stream_switches(void);
 static void test_fast_usb(void);
+static void test_fast_rate(uint32_t requested);
 static void test_fast_delivery(void);
 static void test_fast_sessions(void);
 static void check_session_boundary(void);
@@ -92,6 +93,11 @@ int main(void)
     test_csv_cadence();
     test_csv_windows();
     test_stream_switches();
+    const uint32_t rates[] = {0, 10000, 20000, 25000, 40000, 50000, 100000};
+    for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; ++i)
+    {
+        test_fast_rate(rates[i]);
+    }
     test_fast_usb();
     test_pwm();
     test_deferred_calibration();
@@ -155,7 +161,9 @@ static void test_commands(void)
         "calib_curr_a_set 5000 150", "calib_volt_a_set 12000 18.375",
         "calib_destroy x", "calib_save x", "calib_cancel x",
         "start_log 20", "start_log 025", "start_log 50 100", "start_adc 25", "start_fast x",
-        "start_fast1", "end_fast", "end_adc", "end_log"
+        "start_fast 0", "start_fast -50000", "start_fast 050000", "start_fast 10",
+        "start_fast 50000 10000", "start_fast 25000Hz", "start_fast 125000", "start_fast 200000",
+        "start_fast 30000", "start_fast 4295017296", "start_fast1", "end_fast", "end_adc", "end_log"
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i)
     {
@@ -435,7 +443,7 @@ static void test_deferred_calibration(void)
     drain();
     assert(snapshot().busy && !strcmp(reply, "slow_sample\r\n"));
     assert(!runtime_set_reference(WM_CURRENT, WM_POINT_A, (wm_reference_t){900, 1800}));
-    assert(!runtime_start_stream(WM_LOG_CSV));
+    assert(!runtime_start_stream(WM_LOG_CSV, 0));
 
     /* Change both inputs halfway through, crossing the current zero.
      * Averaging calibrated readings or using the LPF would give different values. */
@@ -795,6 +803,10 @@ static void test_stream_switches(void)
     send_line("bootloader\r");
     exchange("help\rcalib_destroy\rreboot\rstart_log 026\rend_adc x\rstart_fastX\r");
     assert(!reply_len && snapshot().stream == WM_ADC_CSV);
+    send_line("start_fast 125000\rstart_fast 10000 x\rstart_fast 200000\r");
+    step(true);
+    step(true);
+    assert(!reply_len && snapshot().stream == WM_ADC_CSV);
     const char bad[] = "start_fast\0\rstart_fast                                         ";
     host_out(CDC_OUT_EP, bad, sizeof bad - 1, false);
     exchange("");
@@ -847,7 +859,7 @@ static void test_stream_switches(void)
     send_line("start_adc\r");
     send_line("start_fa");
     open_port(false);
-    assert(!runtime_start_stream(WM_FAST) && snapshot().stream == WM_ADC_CSV);
+    assert(!runtime_start_stream(WM_FAST, 0) && snapshot().stream == WM_ADC_CSV);
     open_port(true);
     exchange("st\r");
     assert(strstr(reply, "> st\r\nERR ") && snapshot().stream == WM_INTERACTIVE);
@@ -875,8 +887,15 @@ static void test_stream_switches(void)
 // Terminal mode through the real CDC endpoints and interrupt handlers
 // -----------------------------------------------------------------------------
 
-static void test_fast_usb(void)
+static void test_fast_rate(uint32_t requested)
 {
+    uint32_t rate = requested ? requested :
+                    WM_FAST_200KHZ ? 200000U : WM_FAST_100KHZ ? 100000U : 50000U;
+    char command[32] = "start_fast";
+    if (requested)
+    {
+        snprintf(command, sizeof command, "start_fast %u", requested);
+    }
     const char ignored[] = "reboot\rstart_adc\rstart_log 25\rend_fast\rhelp\rcalib_destroy\r";
     for (wm_stream_t from = WM_INTERACTIVE; from <= WM_ADC_CSV; ++from)
     {
@@ -919,7 +938,7 @@ static void test_fast_usb(void)
             }
             else
             {
-                snprintf(expected, sizeof expected, "start_fast\r\nOK\r\n");
+                snprintf(expected, sizeof expected, "%s\r\nOK\r\n", command);
             }
         }
 
@@ -929,7 +948,7 @@ static void test_fast_usb(void)
                  "\"current_delay_ns\":%u,\"adc_bits\":12,\"bytes_per_pair\":4,"
                  "\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"],"
                  "\"voltage_mV\":%s,\"current_mA\":%s}\n",
-                 firmware_version, WM_FAST_100KHZ ? 100000U : 50000U, WM_FAST_100KHZ ? 4500U : 7000U,
+                 firmware_version, rate, WM_FAST_DUAL_ADC ? 0U : rate == 100000U ? 4500U : 7000U,
                  from == WM_INTERACTIVE ? "{\"source\":\"measured\",\"points\":[[18.375,0],[1867.8125,24182]]}" :
                  from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,1000]]}" :
                                       "{\"source\":\"nominal\",\"points\":[[0,0],[1536,19875]]}",
@@ -939,8 +958,10 @@ static void test_fast_usb(void)
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
         unsigned calls = resets, saved = writes;
         wm_runtime_snapshot_t prior = snapshot();
-        send_line("start_fast\r\nbootloader\rreboot\rstart_adc\rcalib_destroy\r");
-        assert(snapshot().stream == WM_FAST && !fast_table);
+        char line[64];
+        snprintf(line, sizeof line, "%s\r\nbootloader\rreboot\rstart_adc\rcalib_destroy\r", command);
+        send_line(line);
+        assert(snapshot().stream == WM_FAST && !fast_table && runtime_fast_hz() == rate);
         scan[WM_RANK_KNOB] = 4095;
         send_line(ignored);
         for (unsigned i = 0; i < 1000 && !fast_table; ++i)
@@ -948,6 +969,7 @@ static void test_fast_usb(void)
             step(false);
         }
         assert(fast_table && scanning && snapshot().ranks == 2 && !snapshot().pairs);
+        assert(fast_pair_us * rate == 1000000U);
         panel_expect_fast();
         unsigned rows = panel_rows;
         drain();
@@ -969,17 +991,18 @@ static void test_fast_usb(void)
         runtime_adc_fault_isr();
         fail_start = true;
         send_line(ignored);
-        for (unsigned i = 0; i < 11000U / WM_FAST_PAIR_US; ++i)
+        for (unsigned i = 0; i < 11000U / fast_pair_us; ++i)
         {
             step(true);
         }
         assert(!reply_len && !fast_words && !scanning && snapshot().adc_faults == 2);
         fail_start = false;
-        for (unsigned i = 0; i < 11000U / WM_FAST_PAIR_US && !scanning; ++i)
+        for (unsigned i = 0; i < 11000U / fast_pair_us && !scanning; ++i)
         {
             step(true);
         }
-        assert(scanning && fast_table && !reply_len);
+        assert(scanning && fast_table && !reply_len && fast_pair_us * rate == 1000000U);
+        assert(runtime_fast_hz() == rate);
         send_line(ignored);
         expect_fresh_batch();
         if (from == WM_LOG_CSV)
@@ -998,7 +1021,10 @@ static void test_fast_usb(void)
         assert(after.meter.history.writes == prior.meter.history.writes);
         panel_expect_fast();
     }
+}
 
+static void test_fast_usb(void)
+{
     /* Header reflects unsaved edits and fractional ADC coordinates. */
     wm_settings_t working = {.font_policy = WM_FONT_SMALL};
     working.channel[WM_CURRENT].has_zero = true;
@@ -1060,7 +1086,7 @@ static void test_fast_delivery(void)
         }
     }
     assert(packets == 800 && reply_len == 48000);
-    assert(now_us - start_us == 12000U * WM_FAST_PAIR_US);
+    assert(now_us - start_us == 12000U * fast_pair_us);
     assert(!snapshot().dropped && snapshot().pairs == before + 12000);
     for (unsigned i = 0; i < 12000; ++i)
     {
@@ -1312,7 +1338,7 @@ static void settle(void)
 static void step(bool read_host)
 {
     unsigned previous = get_tick_ms();
-    unsigned duration = fast_table ? WM_FAST_PAIR_US : WM_FULL_SCAN_US;
+    unsigned duration = fast_table ? fast_pair_us : WM_FULL_SCAN_US;
     now_us += duration;
     ppm_mock_advance(duration);
     if (previous != get_tick_ms())
@@ -1507,11 +1533,12 @@ bool wm_settings_flash_write(uint32_t address, const uint8_t *data)
     return true;
 }
 
-bool adc_start(bool fast)
+bool adc_start(uint32_t fast_hz)
 {
     assert(!scanning);
     fast_words = 0;
-    fast_table = fast;
+    fast_table = fast_hz != 0;
+    fast_pair_us = fast_hz ? 1000000U / fast_hz : 0;
     scanning = !fail_start;
     return scanning;
 }

@@ -13,7 +13,27 @@ ifeq ($(WM_COMPACT_FONTS),1)
 BUILD_DIR := build/compact
 CONFIG_FLAGS += -DWM_COMPACT_FONTS=1
 endif
+# Keep experimental objects separate. A 200 kHz build always uses both ADCs.
+ifneq ($(filter-out 0 1,$(WM_FAST_DUAL_ADC) $(WM_FAST_100KHZ) $(WM_FAST_200KHZ)),)
+$(error Fast streaming switches must be 0 or 1)
+endif
+ifeq ($(WM_FAST_200KHZ),1)
 ifeq ($(WM_FAST_100KHZ),1)
+$(error Select only one fast streaming rate)
+endif
+ifeq ($(WM_FAST_DUAL_ADC),0)
+$(error 200 kHz requires dual ADC sampling)
+endif
+WM_FAST_DUAL_ADC := 1
+endif
+ifeq ($(WM_FAST_DUAL_ADC),1)
+BUILD_DIR := $(BUILD_DIR)/dual
+CONFIG_FLAGS += -DWM_FAST_DUAL_ADC=1
+endif
+ifeq ($(WM_FAST_200KHZ),1)
+BUILD_DIR := $(BUILD_DIR)/200khz
+CONFIG_FLAGS += -DWM_FAST_200KHZ=1
+else ifeq ($(WM_FAST_100KHZ),1)
 BUILD_DIR := $(BUILD_DIR)/100khz
 CONFIG_FLAGS += -DWM_FAST_100KHZ=1
 endif
