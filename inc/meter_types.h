@@ -52,10 +52,27 @@ typedef struct
     bool has_zero;        /* A measured zero code can itself be zero. */
 } wm_channel_cal_t;
 
+/* Both stream rates share the applied reference, independent of the normal
+ * scan. Paired codes are always [10 kHz, 100 kHz]. */
+typedef struct
+{
+    uint32_t value;
+    uint16_t adc_q4[2];
+} wm_fast_reference_t;
+
+typedef struct
+{
+    wm_fast_reference_t a, b;  /* Absent when value and both codes are zero. */
+    uint16_t zero_q4[2];
+    bool has_zero;
+} wm_fast_cal_t;
+
 typedef struct
 {
     wm_channel_cal_t channel[WM_CHANNEL_COUNT];
+    wm_fast_cal_t fast[WM_CHANNEL_COUNT];
     uint8_t font_policy;
+    bool fast_dual;  /* ADC arrangement for the stored stream samples. */
 } wm_settings_t;
 
 #endif /* WM150_METER_TYPES_H */

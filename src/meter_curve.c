@@ -22,22 +22,63 @@ static uint64_t fixed_slope(uint32_t rise, uint16_t span);
 // Public conversions
 // -----------------------------------------------------------------------------
 
+wm_channel_cal_t wm_calibration_points(const wm_settings_t *settings, wm_channel_t channel,
+                                       wm_cal_mode_t mode)
+{
+    if (mode == WM_CAL_METER)
+    {
+        return settings->channel[channel];
+    }
+    const wm_fast_cal_t *f = &settings->fast[channel];
+    unsigned i = mode - WM_CAL_LOW;
+    return (wm_channel_cal_t){
+        .has_zero = f->has_zero, .zero_q4 = f->zero_q4[i],
+        .a = {f->a.value, f->a.adc_q4[i]}, .b = {f->b.value, f->b.adc_q4[i]}
+    };
+}
+
+bool wm_has_fast_calibration(const wm_settings_t *settings)
+{
+    for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
+    {
+        const wm_fast_cal_t *f = &settings->fast[i];
+        if (f->has_zero || f->a.value || f->b.value)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool wm_curves_prepare(wm_curves_t *out, const wm_settings_t *settings)
 {
     wm_curves_t candidate = {0};
-    if (!settings || settings->font_policy > WM_FONT_LARGE)
+    if (!settings || settings->font_policy > WM_FONT_LARGE ||
+        (settings->fast_dual && !wm_has_fast_calibration(settings)))
     {
         return false;
     }
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
-        if (!prepare_channel(&candidate.channel[i], &settings->channel[i], (wm_channel_t)i))
+        if (!prepare_channel(&candidate.channel[i], &settings->channel[i], i))
         {
             return false;
         }
+        /* Validate the stream endpoints independently. The PC applies
+         * their curves, so retain only the normal scan coefficients. */
+        for (unsigned mode = WM_CAL_LOW; mode <= WM_CAL_HIGH; ++mode)
+        {
+            wm_channel_cal_t cal = wm_calibration_points(settings, i, mode);
+            wm_curve_t fast = {0};
+            if (cal.a.adc_q4 >= WM_ADC_Q4_MAX || cal.b.adc_q4 >= WM_ADC_Q4_MAX ||
+                !prepare_channel(&fast, &cal, i))
+            {
+                return false;
+            }
+        }
     }
 
-    /* Both curves are monotonic. Test the worst case before publication. */
+    /* Both meter curves are monotonic. Test the worst case before publication. */
     uint32_t ma = wm_convert_q4(&candidate.channel[WM_CURRENT], WM_ADC_Q4_MAX);
     uint32_t mv = wm_convert_q4(&candidate.channel[WM_VOLTAGE], WM_ADC_Q4_MAX);
     if ((uint64_t)mv * ma / 1000U > UINT32_MAX)

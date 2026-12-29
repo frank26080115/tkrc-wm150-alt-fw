@@ -46,12 +46,22 @@ static void test_lifecycle(void)
     assert(s.working.font_policy == WM_FONT_SMALL && !wm_session_calibration_dirty(&s));
     /* Five-channel bench captures, including the independent 3 A check. */
     const wm_curve_t *current = &s.curves.channel[WM_CURRENT];
+    const uint16_t check_q4 = WM_FAST_DUAL_ADC ? 2434 : 2449;
+    const uint32_t check_ma = WM_FAST_DUAL_ADC ? 3004 : 2998;
+#if WM_FAST_DUAL_ADC
+    assert(wm_convert_q4(current, 1584) == 0);
+    assert(wm_convert_q4(current, 1867) == 1000);
+    assert(wm_convert_q4(current, 2999) == 5000);
+    assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 301) == 0);
+    assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 29883) == 24186);
+#else
     assert(wm_convert_q4(current, 1597) == 0);
     assert(wm_convert_q4(current, 1882) == 1000);
-    assert(wm_convert_q4(current, 2449) == 2998);
     assert(wm_convert_q4(current, 3017) == 5000);
     assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 294) == 0);
     assert(wm_convert_q4(&s.curves.channel[WM_VOLTAGE], 29885) == 24182);
+#endif
+    assert(wm_convert_q4(current, check_q4) == check_ma);
     assert(wm_session_stage_layout(&s, WM_FONT_KNOB));
     assert(capture(&s, WM_VOLTAGE, WM_POINT_ZERO, 0, 0));
     assert(s.working.channel[WM_VOLTAGE].has_zero);
@@ -114,7 +124,7 @@ static void test_lifecycle(void)
     assert(wm_session_write(&s, WM_SAVE_LAYOUT) == WM_STORE_DESTROYED);
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_DESTROYED);
     assert(wm_session_boot(&s) == WM_STORE_OK && s.working.font_policy == WM_FONT_SMALL);
-    assert(wm_convert_q4(current, 2449) == 2998 && erases == 8);
+    assert(wm_convert_q4(current, check_q4) == check_ma && erases == 8);
 }
 
 static void test_zero_shift(void)
@@ -124,21 +134,25 @@ static void test_zero_shift(void)
     const wm_channel_cal_t *cal = &s.working.channel[WM_CURRENT];
     const wm_curve_t *curve = &s.curves.channel[WM_CURRENT];
     wm_curve_t initial = *curve;
+    const uint16_t span_a = cal->a.adc_q4 - cal->zero_q4;
+    const uint16_t span_b = cal->b.adc_q4 - cal->zero_q4;
+    const uint16_t shifted_b = cal->b.adc_q4 + 20 * 16;
+    const uint16_t voltage_zero = s.working.channel[WM_VOLTAGE].zero_q4;
     assert(!wm_capture_start(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 1));
     assert(!wm_session_clear(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT));
 
     /* The new zero can exceed the old A. Both spans move together even
      * across repeated shifts of the working copy before a save. */
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 120));
-    assert(cal->zero_q4 == 120 * 16 && cal->a.adc_q4 == 120 * 16 + 285);
-    assert(cal->b.adc_q4 == 120 * 16 + 1420);
+    assert(cal->zero_q4 == 120 * 16 && cal->a.adc_q4 == 120 * 16 + span_a);
+    assert(cal->b.adc_q4 == 120 * 16 + span_b);
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 0));
     assert(cal->has_zero && !cal->zero_q4);
-    assert(cal->a.adc_q4 == 285 && cal->b.adc_q4 == 1420);
+    assert(cal->a.adc_q4 == span_a && cal->b.adc_q4 == span_b);
     assert(curve->slope_q32[0] == initial.slope_q32[0]);
     assert(curve->slope_q32[1] == initial.slope_q32[1]);
-    assert(wm_convert_q4(curve, 852) == wm_convert_q4(&initial, 2449));
-    assert(s.working.channel[WM_VOLTAGE].zero_q4 == 294 && !erases);
+    assert(wm_convert_q4(curve, 2449 - initial.zero_q4) == wm_convert_q4(&initial, 2449));
+    assert(s.working.channel[WM_VOLTAGE].zero_q4 == voltage_zero && !erases);
     assert(wm_session_cancel(&s) && !wm_session_calibration_dirty(&s));
 
     /* A fits but B would wrap if narrowed before checking. Reject the
@@ -152,12 +166,12 @@ static void test_zero_shift(void)
     assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_A));
     assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_ZERO));
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 20));
-    assert(!cal->a.value && !cal->a.adc_q4 && cal->b.adc_q4 == 3017 + 20 * 16);
+    assert(!cal->a.value && !cal->a.adc_q4 && cal->b.adc_q4 == shifted_b);
     assert(wm_session_write(&s, WM_SAVE_CALIBRATION) == WM_STORE_OK);
     assert(wm_session_boot(&s) == WM_STORE_OK);
-    assert(cal->zero_q4 == 320 && cal->b.adc_q4 == 3337 && cal->b.value == 5000);
+    assert(cal->zero_q4 == 320 && cal->b.adc_q4 == shifted_b && cal->b.value == 5000);
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO, 0, 19));
-    assert(cal->zero_q4 == 304 && cal->b.adc_q4 == 3337);
+    assert(cal->zero_q4 == 304 && cal->b.adc_q4 == shifted_b);
     assert(wm_session_clear(&s, WM_CURRENT, WM_POINT_B));
     assert(capture(&s, WM_CURRENT, WM_POINT_ZERO_SHIFT, 0, 21));
     assert(cal->zero_q4 == 336 && !cal->a.value && !cal->b.value);

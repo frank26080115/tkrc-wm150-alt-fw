@@ -81,7 +81,13 @@ static void test_partial_and_two_point(void)
     check_segment(current, 17600, 5000, 8000, 5000, 65520);
 
     settings.channel[WM_CURRENT].b = (wm_reference_t){0};
+    /* A complete stream curve must never supply a missing meter segment. */
+    settings.fast[WM_CURRENT] = (wm_fast_cal_t){
+        .has_zero = true, .zero_q4 = {80, 100},
+        .a = {1200, {2300, 2400}}, .b = {3200, {3400, 3500}}
+    };
     assert(wm_curves_prepare(&curves, &settings));
+    assert(!current->span_q4[1]);
     check_segment(current, 1600, 0, 16000, 5000, 65520);
     settings.channel[WM_CURRENT] = two_points;
     settings.channel[WM_CURRENT].a = (wm_reference_t){0};

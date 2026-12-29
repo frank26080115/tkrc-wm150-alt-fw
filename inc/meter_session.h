@@ -44,6 +44,8 @@ typedef struct
     uint32_t value; /* mA or mV, zero only for a zero point */
     uint16_t count;
     wm_capture_stats_t raw[WM_CHANNEL_COUNT];
+    uint16_t fast_q4[2]; /* Filled by the runtime after the normal scan. */
+    bool has_fast;
 } wm_capture_t;
 
 typedef struct

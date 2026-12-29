@@ -48,7 +48,10 @@ bool runtime_history(const wm_history_cursor_t *cursor, unsigned age,
                      uint16_t pair_q4[WM_CHANNEL_COUNT]);
 
 /* A true request queues one operation. Take its completion exactly once.
- * Capture statistics remain in the session until the next capture. */
+ * Capture statistics remain in the session until the next capture.
+ * A/B and ordinary zero pause PWM, capture meter + both stream rates,
+ * and restore meter operation before publication. Zero shift and
+ * slow_sample use only the meter. A lost terminal discards its result. */
 bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value);
 bool runtime_slow_sample(void);
 bool runtime_save(wm_save_action_t action);

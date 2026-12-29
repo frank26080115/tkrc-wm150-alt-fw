@@ -163,7 +163,11 @@ static void test_factory_fallback(void)
     assert(wm_convert_q4(&curves.channel[WM_CURRENT], 1600) == 0);
     assert(wm_convert_q4(&curves.channel[WM_CURRENT], 3021) == 5000);
     assert(wm_convert_q4(&curves.channel[WM_CURRENT], 4441) == 10000);
-    assert(wm_convert_q4(&curves.channel[WM_VOLTAGE], 29885) == 24182);
+    assert(wm_convert_q4(&curves.channel[WM_VOLTAGE], WM_FAST_DUAL_ADC ? 29883 : 29885) ==
+           (WM_FAST_DUAL_ADC ? 24186 : 24182));
+    const wm_fast_cal_t *fast = &store.committed.fast[WM_CURRENT];
+    assert(!fast->has_zero && !fast->a.value && !fast->b.value);
+    assert(store.committed.fast[WM_VOLTAGE].has_zero == WM_FAST_DUAL_ADC);
 
     /* Incomplete stage, foreign ID, bad points and inconsistent redundant
      * fields must all fall back to the entire compiled current curve. */
@@ -176,7 +180,9 @@ static void test_factory_fallback(void)
         factory[bad[i].index] = bad[i].value;
         assert(wm_store_boot(&store) == WM_STORE_OK && !store.factory_current);
         const wm_channel_cal_t *current = &store.committed.channel[WM_CURRENT];
-        assert(current->zero_q4 == 1597 && current->a.value == 1000 && current->b.value == 5000);
+        assert(current->zero_q4 == (WM_FAST_DUAL_ADC ? 1584 : 1597));
+        assert(current->a.value == 1000 && current->b.value == 5000);
+        assert(store.committed.fast[WM_CURRENT].has_zero == WM_FAST_DUAL_ADC);
         factory[bad[i].index] = complete[bad[i].index];
     }
     flash[0] = 0;  /* An unreadable main mirror must still be reported. */

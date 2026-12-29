@@ -17,7 +17,6 @@
 #include "embedded_cli.h"
 
 #define LINE_MAX_BYTES  62U
-#define CSV_REPLY_SPACE 512U   /* Reserve OK and the complete fast header even during CSV. */
 
 typedef enum
 {
@@ -109,7 +108,9 @@ static bool clear_point(char *args);
 static void show_calibration(void);
 static void fast_header(uint32_t rate_hz);
 static void fast_curve(const wm_session_t *s, wm_channel_t channel);
-static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal);
+static void calibration_json(const wm_settings_t *settings, wm_channel_t channel);
+static void json_point(uint32_t q4, uint32_t value, bool present);
+static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool fast);
 static void show_storage(const wm_store_t *store);
 static void finish_request(void);
 static void show_sample(const wm_session_t *s, wm_channel_t channel);
@@ -159,8 +160,8 @@ void cli_process(void)
         input_pos = 0;
         input_len = usb_cdc_read(input);
     }
-    unsigned reserve = runtime_stream() == WM_INTERACTIVE ? WM_REPLY_SPACE : CSV_REPLY_SPACE;
-    while (input_pos < input_len && stream_space() >= reserve &&
+    /* A CSV command can also switch to the full fast header. */
+    while (input_pos < input_len && stream_space() >= WM_REPLY_SPACE &&
            !cli_session_changed())
     {
         uint8_t c = input[input_pos++];
@@ -662,7 +663,23 @@ static void fast_header(uint32_t rate_hz)
     fast_curve(&s, WM_VOLTAGE);
     text(",\"current_mA\":");
     fast_curve(&s, WM_CURRENT);
-    text("}\n");
+    text(",\"calibration\":{\"rates_hz\":[");
+    number(WM_CAL_LOW_HZ);
+    text(",");
+    number(WM_CAL_HIGH_HZ);
+    text("],\"slow_scan_us\":");
+    number(WM_FULL_SCAN_US);
+    text(",\"unsaved\":");
+    text(wm_session_calibration_dirty(&s) ? "true" : "false");
+    text(",\"dual\":");
+    text(WM_FAST_DUAL_ADC ? "true" : "false");
+    text(",\"fast_dual\":");
+    text(s.working.fast_dual ? "true" : "false");
+    text(",\"voltage_mV\":");
+    calibration_json(&s.working, WM_VOLTAGE);
+    text(",\"current_mA\":");
+    calibration_json(&s.working, WM_CURRENT);
+    text("}}\n");
 }
 
 /* Export the effective curve, including nominal fallbacks and unsaved edits.
@@ -674,20 +691,49 @@ static void fast_curve(const wm_session_t *s, wm_channel_t channel)
     uint32_t x = curve->zero_q4, y = 0;
     text("{\"source\":\"");
     text(cal->a.value || cal->b.value ? "measured" : "nominal");
-    text("\",\"points\":[[");
-    adc_code(x);
-    text(",0]");
+    text("\",\"points\":[");
+    json_point(x, 0, true);
     for (unsigned i = 0; i < 2 && curve->span_q4[i]; ++i)
     {
         x += curve->span_q4[i];
         y += curve->rise[i];
-        text(",[");
-        adc_code(x);
         text(",");
-        number(y);
-        text("]");
+        json_point(x, y, true);
     }
     text("]}");
+}
+
+/* Fixed slots preserve the difference between a missing point and a
+ * measured zero. Keep the original meter curve above as the fallback. */
+static void calibration_json(const wm_settings_t *settings, wm_channel_t channel)
+{
+    static const char *const keys[] = {"{\"slow\":[", ",\"low\":[", ",\"high\":["};
+    for (unsigned mode = 0; mode < WM_CAL_COUNT; ++mode)
+    {
+        wm_channel_cal_t c = wm_calibration_points(settings, channel, mode);
+        text(keys[mode]);
+        json_point(c.zero_q4, 0, c.has_zero);
+        text(",");
+        json_point(c.a.adc_q4, c.a.value, c.a.value != 0);
+        text(",");
+        json_point(c.b.adc_q4, c.b.value, c.b.value != 0);
+        text("]");
+    }
+    text("}");
+}
+
+static void json_point(uint32_t q4, uint32_t value, bool present)
+{
+    if (!present)
+    {
+        text("null");
+        return;
+    }
+    text("[");
+    adc_code(q4);
+    text(",");
+    number(value);
+    text("]");
 }
 
 static void show_calibration(void)
@@ -697,15 +743,37 @@ static void show_calibration(void)
     text("OK ADC in counts, calibration=");
     text(wm_session_calibration_dirty(&s) ? "unsaved" : "clean");
     text("\r\n");
-    show_channel(WM_VOLTAGE, &s.working.channel[WM_VOLTAGE]);
-    show_channel(WM_CURRENT, &s.working.channel[WM_CURRENT]);
+    for (unsigned mode = 0; mode < WM_CAL_COUNT; ++mode)
+    {
+        if (mode != WM_CAL_METER)
+        {
+            if (!wm_has_fast_calibration(&s.working))
+            {
+                break;
+            }
+            text(mode == WM_CAL_LOW ? "10 kHz " : "100 kHz ");
+            text(s.working.fast_dual ? "dual\r\n" : "sequential\r\n");
+        }
+        wm_channel_cal_t v = wm_calibration_points(&s.working, WM_VOLTAGE, mode);
+        wm_channel_cal_t i = wm_calibration_points(&s.working, WM_CURRENT, mode);
+        show_channel(WM_VOLTAGE, &v, mode != WM_CAL_METER);
+        show_channel(WM_CURRENT, &i, mode != WM_CAL_METER);
+    }
     show_storage(&s.store);
 }
 
-static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal)
+static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool fast)
 {
     text(channel == WM_VOLTAGE ? "volt " : "curr ");
-    text(cal->a.value || cal->b.value ? "measured" : "nominal");
+    bool measured = cal->a.value || cal->b.value;
+    if (fast)
+    {
+        text(cal->has_zero && measured ? "measured" : "incomplete");
+    }
+    else
+    {
+        text(measured ? "measured" : "nominal");
+    }
     text(" zero=");
     if (cal->has_zero)
     {
@@ -794,10 +862,17 @@ static void finish_request(void)
             show_value(cap->channel, wm_capture_mean_q4(cap, cap->channel), cap->value);
         }
         show_range(&cap->raw[cap->channel]);
+        if (event.ok && cap->has_fast)
+        {
+            text(" 10kHz=");
+            adc_code(cap->fast_q4[0]);
+            text(" 100kHz=");
+            adc_code(cap->fast_q4[1]);
+        }
         text("\r\n");
         if (event.ok && cap->point == WM_POINT_ZERO_SHIFT)
         {
-            show_channel(cap->channel, &s.working.channel[cap->channel]);
+            show_channel(cap->channel, &s.working.channel[cap->channel], false);
         }
     }
     else

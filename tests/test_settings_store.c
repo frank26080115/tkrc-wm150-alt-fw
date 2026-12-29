@@ -21,6 +21,13 @@ static const wm_settings_t calibrated = {
         [WM_CURRENT] = {.a = {5000, 17607}, .b = {100000, 62009}, .has_zero = true},
         [WM_VOLTAGE] = {.a = {12000, 14902}, .b = {32000, 39502}, .has_zero = true, .zero_q4 = 421}
     },
+    /* The slow and stream reference values may differ after manual edits. */
+    .fast = {
+        [WM_CURRENT] = {.a = {4000, {15555, 15500}}, .b = {90000, {63101, 63010}}, .has_zero = true},
+        [WM_VOLTAGE] = {.a = {12000, {14999, 14821}}, .b = {30000, {37106, 36925}},
+                        .has_zero = true, .zero_q4 = {400, 410}}
+    },
+    .fast_dual = true,
     .font_policy = WM_FONT_KNOB
 };
 
@@ -31,6 +38,7 @@ static bool corrupt_readback;
 static uint32_t fail_erase;
 
 static void test_codec_and_blank_boot(void);
+static void test_v1_migration(void);
 static void test_validation(void);
 static void test_selection(void);
 static void test_interrupted_save(void);
@@ -52,6 +60,7 @@ int main(void)
     assert(WM_SETTINGS_PAGE_SIZE == SIZE);
     assert(WM_SETTINGS_MAIN_ADDRESS == MAIN && WM_SETTINGS_BACKUP_ADDRESS == BACKUP);
     test_codec_and_blank_boot();
+    test_v1_migration();
     test_validation();
     test_selection();
     test_interrupted_save();
@@ -69,6 +78,15 @@ static void test_codec_and_blank_boot(void)
     assert(wm_store_boot(&store) == WM_STORE_OK && !store.has_record && writes == 0);
     assert(store.committed.font_policy == WM_FONT_SMALL);
     assert(store.committed.channel[WM_CURRENT].has_zero && store.committed.channel[WM_VOLTAGE].has_zero);
+    assert(store.committed.fast_dual == WM_FAST_DUAL_ADC);
+#if WM_FAST_DUAL_ADC
+    /* Generation 1 read back from both mirrors on the calibration board. */
+    assert(wm_store_save(&store, &store.committed) == WM_STORE_OK);
+    assert(!memcmp(main_page, backup_page, SIZE));
+    assert(wm_store_crc32(main_page, SIZE - 4) == 0x1F0E920CU);
+    blank();
+    assert(wm_store_boot(&store) == WM_STORE_OK && !store.has_record && writes == 0);
+#endif
     /* An explicit save with all points cleared must survive the next boot. */
     assert(wm_store_save(&store, &defaults) == WM_STORE_OK);
     assert(writes == 2 && operations[0] == BACKUP && operations[1] == MAIN);
@@ -82,9 +100,55 @@ static void test_codec_and_blank_boot(void)
         bool reserved = (i < 24 ? i % 4 == 2 || i % 4 == 3 : i % 8 >= 6);
         assert(main_page[i] == (reserved ? 0xFF : 0));
     }
+    assert(!store.committed.fast_dual && !store.committed.fast[WM_CURRENT].has_zero);
+    for (unsigned i = 56; i < 96; ++i)
+    {
+        assert(main_page[i] == 0);
+    }
     assert(wm_store_save(&store, &defaults) == WM_STORE_OK && writes == 2);
     assert(wm_store_save(&store, &calibrated) == WM_STORE_OK && writes == 4);
 
+    /* Independently packed with Python struct and zlib.crc32 over 1020 bytes. */
+    static const uint8_t fields[] = {
+        0x57, 0x4D, 0x31, 0x35, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+        0x01, 0x1F, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xA5, 0x01, 0xFF, 0xFF,
+        0x88, 0x13, 0x00, 0x00, 0xC7, 0x44, 0xFF, 0xFF, 0xA0, 0x86, 0x01, 0x00,
+        0x39, 0xF2, 0xFF, 0xFF, 0xE0, 0x2E, 0x00, 0x00, 0x36, 0x3A, 0xFF, 0xFF,
+        0x00, 0x7D, 0x00, 0x00, 0x4E, 0x9A, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+        0xA0, 0x0F, 0x00, 0x00, 0xC3, 0x3C, 0x8C, 0x3C, 0x90, 0x5F, 0x01, 0x00,
+        0x7D, 0xF6, 0x22, 0xF6, 0x90, 0x01, 0x9A, 0x01, 0xE0, 0x2E, 0x00, 0x00,
+        0x97, 0x3A, 0xE5, 0x39, 0x30, 0x75, 0x00, 0x00, 0xF2, 0x90, 0x3D, 0x90
+    };
+    assert(sizeof(fields) == 96 && !memcmp(main_page, fields, sizeof(fields)));
+    for (unsigned i = 96; i < 1020; ++i)
+    {
+        assert(main_page[i] == 0xFF);
+    }
+    assert(!memcmp(main_page + 1020, "\x0A\x51\xB5\x01", 4));
+    assert(!memcmp(main_page, backup_page, SIZE));
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.generation == 2 && writes == 4);
+    assert(store.committed.channel[WM_CURRENT].has_zero);
+    assert(store.committed.channel[WM_VOLTAGE].zero_q4 == 421);
+    const wm_fast_cal_t *current = &store.committed.fast[WM_CURRENT];
+    const wm_fast_cal_t *voltage = &store.committed.fast[WM_VOLTAGE];
+    assert(store.committed.fast_dual && current->has_zero && voltage->has_zero);
+    assert(current->zero_q4[0] == 0 && current->zero_q4[1] == 0);
+    assert(current->b.value == 90000 && current->b.adc_q4[1] == 63010);
+    assert(voltage->zero_q4[0] == 400 && voltage->zero_q4[1] == 410);
+    assert(voltage->a.value == 12000 && voltage->a.adc_q4[0] == 14999);
+    assert(wm_store_save(&store, &store.committed) == WM_STORE_OK && writes == 4);
+
+    wm_settings_t partial = defaults;
+    partial.fast[WM_VOLTAGE].a = voltage->a;
+    assert(wm_store_save(&store, &partial) == WM_STORE_OK && writes == 6);
+    assert(wm_store_boot(&store) == WM_STORE_OK && writes == 6);
+    assert(!store.committed.fast_dual && !voltage->has_zero && !current->has_zero);
+    assert(!current->a.value && voltage->a.value == 12000 && !voltage->b.value);
+    assert(voltage->a.adc_q4[0] == 14999 && voltage->a.adc_q4[1] == 14821);
+}
+
+static void test_v1_migration(void)
+{
     /* Independently packed with Python struct and zlib.crc32 over 1020 bytes. */
     static const uint8_t fields[] = {
         0x57, 0x4D, 0x31, 0x35, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
@@ -93,17 +157,43 @@ static void test_codec_and_blank_boot(void)
         0x39, 0xF2, 0xFF, 0xFF, 0xE0, 0x2E, 0x00, 0x00, 0x36, 0x3A, 0xFF, 0xFF,
         0x00, 0x7D, 0x00, 0x00, 0x4E, 0x9A, 0xFF, 0xFF
     };
-    assert(sizeof(fields) == 56 && !memcmp(main_page, fields, sizeof(fields)));
-    for (unsigned i = 56; i < 1020; ++i)
-    {
-        assert(main_page[i] == 0xFF);
-    }
-    assert(!memcmp(main_page + 1020, "\x63\xA1\xE5\x7C", 4));
-    assert(!memcmp(main_page, backup_page, SIZE));
-    assert(wm_store_boot(&store) == WM_STORE_OK && store.generation == 2 && writes == 4);
-    assert(store.committed.channel[WM_CURRENT].has_zero);
+    wm_store_t store;
+    blank();
+    memcpy(main_page, fields, sizeof(fields));
+    memcpy(main_page + 1020, "\x63\xA1\xE5\x7C", 4);
+    memcpy(backup_page, main_page, SIZE);
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.generation == 2 && writes == 0);
+    assert(store.committed.font_policy == WM_FONT_KNOB && !store.committed.fast_dual);
+    assert(store.committed.channel[WM_CURRENT].b.value == 100000);
     assert(store.committed.channel[WM_VOLTAGE].zero_q4 == 421);
+    for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
+    {
+        const wm_fast_cal_t *fast = &store.committed.fast[i];
+        assert(!fast->has_zero && !fast->a.value && !fast->b.value);
+    }
+
+    /* V2 flags and data are still reserved in v1. Repair the damaged
+     * mirror with an exact copy without upgrading the good page. */
+    main_page[13] |= 4;
+    seal(main_page);
+    assert(wm_store_boot(&store) == WM_STORE_OK && writes == 1 && operations[0] == MAIN);
+    backup_page[56] = 0;
+    seal(backup_page);
+    assert(wm_store_boot(&store) == WM_STORE_OK && writes == 2 && operations[1] == BACKUP);
+    assert(!memcmp(main_page, backup_page, SIZE) && !memcmp(main_page, fields, sizeof(fields)));
+
+    /* An explicit save preserves the calibration, with all new data absent.
+     * Recover via the v2 backup if main is still v1 after power loss. */
+    uint8_t old[SIZE];
+    memcpy(old, main_page, SIZE);
     assert(wm_store_save(&store, &store.committed) == WM_STORE_OK && writes == 4);
+    assert(main_page[4] == 2 && store.generation == 3);
+    assert(!memcmp(main_page + 12, fields + 12, sizeof(fields) - 12));
+    assert(!memcmp(main_page + 1020, "\xA2\x25\x7F\x5B", 4));
+    memcpy(main_page, old, SIZE);
+    assert(wm_store_boot(&store) == WM_STORE_OK && writes == 5 && operations[4] == MAIN);
+    assert(store.generation == 3 && !memcmp(main_page, backup_page, SIZE));
+    assert(wm_store_save(&store, &store.committed) == WM_STORE_OK && writes == 5);
 }
 
 static void test_validation(void)
@@ -113,6 +203,12 @@ static void test_validation(void)
     wm_store_boot(&store);
     wm_settings_t invalid = calibrated;
     invalid.channel[WM_CURRENT].b.value = 1;
+    assert(wm_store_save(&store, &invalid) == WM_STORE_INVALID && writes == 0);
+    invalid = defaults;
+    invalid.fast_dual = true;
+    assert(wm_store_save(&store, &invalid) == WM_STORE_INVALID && writes == 0);
+    invalid = calibrated;
+    invalid.fast[WM_CURRENT].a.adc_q4[1] = 0;
     assert(wm_store_save(&store, &invalid) == WM_STORE_INVALID && writes == 0);
     assert(wm_store_save(&store, &calibrated) == WM_STORE_OK);
     uint8_t good[SIZE];
@@ -130,8 +226,9 @@ static void test_validation(void)
     /* Corrupt magic, schema, flags, padding, zero presence and reference pairs
      * independently. Even a correct CRC must not make these records usable. */
     static const struct { unsigned offset; uint8_t byte; } bad[] = {
-        {0, 0}, {4, 0}, {13, 7}, {14, 0}, {18, 0}, {22, 0}, {30, 0},
-        {54, 0}, {56, 0}, {1019, 0}, {13, 1}, {29, 0xFF}, {37, 0}
+        {0, 0}, {4, 0}, {13, 0x3F}, {14, 0}, {18, 0}, {22, 0}, {30, 0},
+        {54, 0}, {96, 0}, {1019, 0}, {13, 0x1D}, {29, 0xFF}, {37, 0},
+        {13, 0x17}, {65, 0xFF}, {75, 0}, {95, 0}
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
     {
@@ -142,6 +239,10 @@ static void test_validation(void)
     }
     memcpy(main_page, good, SIZE);
     put32(main_page + 24, 0);
+    seal(main_page);
+    assert(wm_store_boot(&store) == WM_STORE_CORRUPT);
+    memcpy(main_page, good, SIZE);
+    put32(main_page + 60, 0);  /* Fast A codes without a value. */
     seal(main_page);
     assert(wm_store_boot(&store) == WM_STORE_CORRUPT);
     assert(writes == 0 && !store.has_record);
@@ -182,7 +283,7 @@ static void test_selection(void)
     assert(wm_store_save(&store, &defaults) == WM_STORE_OK && store.generation == 0);
 
     reset_faults();
-    main_page[4] = 2;
+    main_page[4] = 3;
     main_page[12] = 200;  /* New schema may use different field encodings. */
     seal(main_page);
     assert(wm_store_boot(&store) == WM_STORE_NEWER && store.has_record);

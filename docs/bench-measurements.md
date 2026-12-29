@@ -1,5 +1,7 @@
 # WM150 first-board measurements
 
+For the latest calibration table, see [dual ADC calibration](#dual-adc-calibration). The [earlier defaults](#default-calibration) apply to sequential builds.
+
 Bench session on 27 December 2026, one GD32F103CBT6 WM150. The meter was USB powered with the Black Magic Probe connected, servo unloaded and both settings pages erased. Unless otherwise stated the battery and load terminals were open. Open input is a useful operating condition but does not establish a precision zero at the terminals.
 
 **Result.** Changing the TIMER2 trigger restored fast acquisition. Both 50 and 100 kHz sustained the requested throughput. The main remaining error is analog. Changing the voltage sampled immediately before current changes the current code, even with the output unloaded. A fixed zero cannot correct this across the input range.
@@ -157,6 +159,8 @@ A least-squares fit to all 2,200 readings gave `code(t) ≈ 23.2 + 315.0 × exp(
 
 ## Default calibration
 
+These values remain the defaults for sequential builds. Dual ADC builds use the [29 December table](#dual-adc-calibration).
+
 ![Measured current response, deviations from the endpoint line and the zero shift with input voltage](bench-calibration.png)
 
 The line through the unrounded 0 and 5 A means has a slope of 17.7425 counts/A. Relative to that line the 1 A mean is high by 5.24 mA and the 3 A mean is high by 1.58 mA. Both deviations fall within the scatter of repeated captures. The firmware uses a separate segment above 1 A, so its 3 A result differs from this straight-line comparison. The two voltage references alone cannot reveal voltage nonlinearity.
@@ -183,7 +187,7 @@ These are starting values for other boards. Above 5 A the firmware extrapolates 
 
 ## Next measurement to prioritize
 
-1. Keep raw fast logging. Before fitting new current curves, test separating PA4 and PA6 across the two ADCs if the board and DMA routing allow it. First repeat the rate and preceding-channel checks. Any simultaneous conversion design also needs an updated header delay.
+1. Check loaded readings at intermediate dual ADC rates, especially 50 kHz. The receiver interpolates between 10 and 100 kHz.
 2. Repeat no-load measurements at several stable input voltages and compare loaded readings to an independent current reference. The present tests cannot establish absolute current accuracy, polarity range or the physical amplifier gain.
 3. For precision logging, measure the initial transient and long-duration drift at each rate. Do not assume calibration captured in five-channel mode transfers to either two-channel mode.
 
@@ -211,3 +215,61 @@ The firmware recorded zero drops, discards or ADC faults. Every byte had the exp
 On the first 25 kHz run the terminal halt occurred in the USB packet copy loop (`usbd_ep_data_write`, line 505 of `usbd_lld_core.c`). The producer had handed over 15 pairs (60 bytes) and the endpoint was still waiting to be marked valid. These pairs were outside the timing window. The repeat matched the producer count exactly.
 
 Final SWD readback matched the new application. The bootloader and both settings pages matched the previous flash backup. After reset the meter answered `slow_sample` and produced four CSV rows at 25 ms spacing before returning to its prompt.
+
+## Dual ADC calibration
+
+On 29 December 2026 the first board received the following calibration. The [dual ADC build](../src/settings_store.c) uses it when neither saved settings nor valid factory current data are available. Factory current replaces the meter current curve and leaves both fast current curves empty. Saved settings always take priority, including cleared points.
+
+The table gives absolute ADC counts. Multiply by 16 for the stored Q12.4 integers. The [50 kHz stream header](bench-dual-adc-50khz.json) contains the same points in receiver format.
+
+| Reference | Meter | 10 kHz | 100 kHz |
+| --- | ---: | ---: | ---: |
+| Voltage zero | 18.8125 | 2.0625 | 20.375 |
+| Voltage A, 24.186 V | 1867.6875 | 1864.8125 | 1848.4375 |
+| Current zero at 24 V | 99 | 95.125 | 114 |
+| Current A, 1 A | 116.6875 | 113 | 131.375 |
+| Current B, 5 A | 187.4375 | 184 | 200.75 |
+
+The WM150 had USB and the Black Magic Probe attached, with the servo output unloaded. Voltage zero used a shorted input with the supply disconnected. The voltmeter measured 24.186 V at the WM150 input with the Atorch DL24 off. Voltage B is empty. The small voltage drop under load gave useful checks but too little separation for a second gain segment.
+
+Each live command averaged 953 meter scans, 1,000 pairs at 10 kHz and 10,000 pairs at 100 kHz. The fast captures each skipped 10 ms for settling. Repeated captures checked stability. The table uses the last successful captures at each reference. After the 5 A run, the DL24 was turned off and current zero was recorded again with 24 V applied. A final `calib_curr_zero_shift` with PWM active moved all three meter current points up by 0.3125 count to match normal operation. Both fast curves stayed unchanged.
+
+### Load wiring and independent checks
+
+**The DL24 USB cable affected the measurement.** With the WM150 connected to the same PC, removing the DL24 data cable increased mean meter current codes from 115.361 to 116.398 at 1 A and from 148.403 to 151.840 at 3 A. These differences correspond to about 59 and 194 mA. The input voltmeter reading held steady at each load. A parallel ground return could explain the change. The return path was not measured.
+
+The loaded current points and 3 A check used the DL24 with its USB cable disconnected. Current references are CC setpoints. There was no independent ammeter. The normal current slopes are both 17.6875 counts/A. Accuracy above 5 A remains untested.
+
+| DL24 setting | Input voltmeter | Meter voltage from recorded ADC | Difference |
+| --- | ---: | ---: | ---: |
+| 1 A | 24.166 V | 24.168 V | +2 mV |
+| 3 A | 24.129 V | 24.129 V | 0 mV |
+| 5 A | 24.092 V | 24.089 V | −3 mV |
+
+The 3 A point was excluded from the fit. Applying the saved curves to the recorded ADC values gives the following results. The fast values come from the calibration sampler, with nine captures at each rate. The meter value is the median of 17 settled one-second readings with PWM active.
+
+| Mode | ADC counts | Calculated current |
+| --- | ---: | ---: |
+| Meter | 152.125 | 3.004 A |
+| 10 kHz | 148.4653 | 2.998 A |
+| 100 kHz | 166.0764 | 3.001 A |
+
+### Persistence and live streaming
+
+`calib_save` wrote generation 1 of settings format 2. Both 1 KiB pages matched byte for byte with CRC32 `1F0E920C` over the first 1,020 bytes. The same pages survived the HID update to v2.1, dual ADC, 50 kHz default (68,260 bytes, application CRC32 `54E34447`). Final SWD readback matched the application binary and confirmed that flash below `0x08009000` was unchanged. After reset, `calib_view` reported both copies valid and `current_source=saved`. Three one-second meter readings were 24.177–24.178 V and 0 mA.
+
+With the 24 V supply connected and DL24 off, each v2.1 stream ran from a fresh boot. The [receiver](../tools/usb_stream_rx.py) selected `fast` for both channels. Each row averages the converted samples over three seconds after a one-second warm-up. It clamps negative readings to zero before averaging. There was no concurrent voltmeter reading.
+
+| Rate | Timed pairs | Mean V | Mean mA |
+| ---: | ---: | ---: | ---: |
+| 10 kHz | 30,015 | 24.180 | 4.1 |
+| 20 kHz | 60,015 | 24.201 | 3.1 |
+| 25 kHz | 75,015 | 24.199 | 40.7 |
+| 40 kHz | 120,015 | 24.231 | 10.7 |
+| 50 kHz | 150,015 | 24.205 | 18.3 |
+| 100 kHz | 300,015 | 24.176 | 0.9 |
+| 100 kHz repeat | 300,015 | 24.173 | 2.0 |
+
+There were no bad tags, firmware drops, discards or ADC faults. The first 100 kHz halt caught `wm_fast_push` encoding 15 pairs after incrementing the total and before publishing them. The repeat accounted for 400,995 received and 15 queued out of 401,010 produced, including warm-up and drain.
+
+No-load readings vary across boots. Before installing the compiled defaults, identical saved points gave 41.7, 8.4 and 2.5 mA at 10, 50 and 100 kHz respectively. At the measured gain, one ADC count is about 57 mA. The no-load tests check offset and delivery. Loaded gain at intermediate rates remains unverified.

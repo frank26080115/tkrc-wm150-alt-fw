@@ -45,6 +45,16 @@ typedef struct
 } runtime_state_t;
 
 static runtime_state_t app;
+/* A calibration is still an interactive command. Its temporary DMA
+ * blocks never enter the PC queue or the normal five-rank meter model.
+ * Only the ISR changes the counters while the ADC is running. */
+static struct
+{
+    bool active, abandoned;
+    wm_cal_mode_t mode;  /* WM_CAL_COUNT while restoring normal scans. */
+    uint32_t skip, remaining, sum;
+} cal;
+
 static wm_session_t session;
 static wm_model_t model;
 static wm_fast_stream_t pairs;
@@ -53,8 +63,12 @@ static bool present_splash(void);
 static void service_fast(void);
 static void service_save(void);
 static void finish_capture(void);
+static void sample_fast_calibration(const uint16_t *scan);
+static bool advance_calibration(void);
+static uint32_t calibration_hz(void);
+static void end_capture(void);
 static void request_stop(void);
-static void start_table(bool fast);
+static void start_table(uint32_t hz);
 static void retry_table(void);
 static bool editable(void);
 static void publish_curves(void);
@@ -68,6 +82,7 @@ void runtime_boot(void)
 {
     /* Only called at reset. PA8 is an input and TIMER0 is stopped. */
     app = (runtime_state_t){0};
+    cal.active = false;
     cli_init();
     wm_session_boot(&session);
     sync_tick_ms();
@@ -75,7 +90,7 @@ void runtime_boot(void)
     enable_startup_output();
     wm_fast_init(&pairs);
     wm_model_init(&model, &session.curves, get_tick_ms());
-    start_table(false);
+    start_table(0);
 }
 
 void runtime_poll(void)
@@ -91,7 +106,10 @@ void runtime_poll(void)
         service_save();
         return;
     }
-    retry_table();
+    if (!cal.active)
+    {
+        retry_table();
+    }
     if (app.phase != METER && !present_splash())
     {
         return;
@@ -107,6 +125,10 @@ void runtime_poll(void)
     if (app.job == CAPTURE)
     {
         finish_capture();
+        if (cal.active)
+        {
+            return;
+        }
     }
     screen_meter(!app.meter_drawn);
     app.meter_drawn = true;
@@ -161,7 +183,7 @@ static void service_fast(void)
         if (app.adc == STOPPED)
         {
             app.phase = STREAMING;
-            start_table(true);
+            start_table(app.fast_hz);
         }
     }
     if (app.phase == STREAMING)
@@ -190,7 +212,11 @@ void runtime_scan_isr(const uint16_t *scan, unsigned count)
     }
     if (app.fast_table)
     {
-        if (app.discard_fast_block)
+        if (cal.active)
+        {
+            sample_fast_calibration(scan);
+        }
+        else if (app.discard_fast_block)
         {
             app.discard_fast_block = false;
             pairs.total += WM_FAST_BATCH_PAIRS;
@@ -227,7 +253,18 @@ void runtime_scan_isr(const uint16_t *scan, unsigned count)
             app.origin_ms = now;
             app.seeded = true;
         }
-        wm_capture_sample(&session, scan);
+        if (cal.active && cal.skip)
+        {
+            --cal.skip;
+        }
+        else
+        {
+            wm_capture_sample(&session, scan);
+            if (cal.active && cal.mode == WM_CAL_METER && session.capture.state == WM_CAPTURE_READY)
+            {
+                app.stop_requested = true;
+            }
+        }
         ppm_sample(wm_filtered_q4(&model.latest, WM_RANK_KNOB));
     }
 
@@ -289,8 +326,9 @@ static void request_stop(void)
     __set_PRIMASK(mask);
 }
 
-static void start_table(bool fast)
+static void start_table(uint32_t hz)
 {
+    bool fast = hz != 0;
     if (!fast && app.seeded)
     {
         ppm_scan_gap();
@@ -301,7 +339,7 @@ static void start_table(bool fast)
     app.fast_table = fast;
     app.discard_fast_block = false;
     app.adc = STARTING;
-    bool armed = adc_start(fast ? app.fast_hz : 0U);
+    bool armed = adc_start(hz);
     uint32_t mask = lock();
     /* An early completion or DMA error can precede adc_start's return. */
     if (app.adc == STARTING)
@@ -323,7 +361,7 @@ static void retry_table(void)
 {
     if (app.adc == FAILED && get_tick_ms() - app.progress_ms >= ADC_RETRY_MS)
     {
-        start_table(app.fast_table);
+        start_table(app.fast_table ? app.fast_hz : 0U);
     }
 }
 
@@ -469,7 +507,21 @@ void runtime_session_lost(void)
     if (app.job == CAPTURE)
     {
         uint32_t mask = lock();
-        wm_capture_abort(&session);
+        /* Discard a partial block. Stay busy and keep PWM paused until
+         * normal scans resume, with no reply owed to the new terminal. */
+        if (cal.active && (app.fast_table || app.adc == STOPPED || cal.mode == WM_CAL_COUNT))
+        {
+            cal.abandoned = true;
+            session.capture.state = WM_CAPTURE_FAILED;
+            if (app.fast_table)
+            {
+                adc_stop();
+                app.adc = STOPPED;
+            }
+            __set_PRIMASK(mask);
+            return;
+        }
+        end_capture();
         __set_PRIMASK(mask);
         app.result = (wm_completion_t){.capture = true};
         app.job = COMPLETE;
@@ -518,6 +570,15 @@ bool runtime_capture(wm_channel_t channel, wm_point_t point, uint32_t value)
     }
     uint32_t mask = lock();
     bool ok = app.adc == RUNNING && wm_capture_start(&session, channel, point, value);
+    if (ok && point != WM_POINT_ZERO_SHIFT)
+    {
+        ppm_pause();
+        cal.active = true;
+        cal.abandoned = false;
+        cal.mode = WM_CAL_METER;
+        /* Let an in-flight servo pulse finish before taking any samples. */
+        cal.skip = 32U;  /* At least 3 ms, even with a pending scan. */
+    }
     __set_PRIMASK(mask);
     if (ok)
     {
@@ -542,6 +603,93 @@ bool runtime_slow_sample(void)
     return ok;
 }
 
+_Static_assert((WM_CAL_HIGH_HZ / 10U) <= UINT32_MAX / (WM_ADC_Q4_MAX + 1U),
+               "Fast calibration sum must fit, including Q4 rounding");
+
+/* Discard 10 ms after each table change, then integrate exactly 100 ms
+ * of the requested channel. Both ADC layouts deliver [V,I] pairs. */
+static void sample_fast_calibration(const uint16_t *scan)
+{
+    unsigned offset = session.capture.channel == WM_CURRENT;
+    for (unsigned i = offset; i < WM_FAST_DMA_WORDS; i += 2)
+    {
+        if (cal.skip)
+        {
+            --cal.skip;
+            continue;
+        }
+        if (scan[i] >= WM_ADC_FULL_SCALE)
+        {
+            session.capture.state = WM_CAPTURE_FAILED;
+            app.stop_requested = true;
+            return;
+        }
+        cal.sum += scan[i];
+        if (!--cal.remaining)
+        {
+            app.stop_requested = true;
+            return;
+        }
+    }
+}
+
+static uint32_t calibration_hz(void)
+{
+    return cal.mode == WM_CAL_LOW ? WM_CAL_LOW_HZ : WM_CAL_HIGH_HZ;
+}
+
+/* Called only after the normal capture is frozen. Do all ADC setup and
+ * division in the foreground with interrupts enabled. An ADC error, even
+ * on the final restart, rejects the entire calibration transaction. */
+static bool advance_calibration(void)
+{
+    acquisition_t state = app.adc;
+    if (cal.mode == WM_CAL_COUNT)
+    {
+        return state == RUNNING || state == FAILED;
+    }
+    if (cal.mode == WM_CAL_METER && state != STOPPED && session.capture.state == WM_CAPTURE_FAILED)
+    {
+        return true; /* No table change on a clipped normal scan. */
+    }
+    if (state != STOPPED && state != FAILED)
+    {
+        return false;
+    }
+    if (session.capture.state == WM_CAPTURE_READY)
+    {
+        if (cal.mode != WM_CAL_METER)
+        {
+            uint32_t n = calibration_hz() / 10U;
+            session.capture.fast_q4[cal.mode - WM_CAL_LOW] = (cal.sum * 16U + n / 2U) / n;
+        }
+        if (++cal.mode < WM_CAL_COUNT)
+        {
+            uint32_t hz = calibration_hz();
+            cal.skip = hz / 100U;
+            cal.remaining = hz / 10U;
+            cal.sum = 0;
+            start_table(hz);
+            return false;
+        }
+        session.capture.has_fast = true;
+    }
+    cal.mode = WM_CAL_COUNT;
+    cal.skip = 0;
+    start_table(0);
+    return false;
+}
+
+static void end_capture(void)
+{
+    wm_capture_abort(&session);
+    if (cal.active)
+    {
+        cal.active = false;
+        ppm_resume();
+    }
+}
+
 static void finish_capture(void)
 {
     /* The DMA writer freezes the completed sample set. Validate a private
@@ -552,6 +700,12 @@ static void finish_capture(void)
         __set_PRIMASK(mask);
         return;
     }
+    __set_PRIMASK(mask);
+    if (cal.active && !advance_calibration())
+    {
+        return;
+    }
+    mask = lock();
     wm_session_t candidate = session;
     __set_PRIMASK(mask);
 
@@ -565,10 +719,11 @@ static void finish_capture(void)
         session.curves = candidate.curves;
         wm_model_apply(&model, &session.curves);
     }
-    wm_capture_abort(&session);
+    bool abandoned = cal.active && cal.abandoned;
+    end_capture();
     __set_PRIMASK(mask);
     app.result = (wm_completion_t){.capture = true, .ok = valid};
-    app.job = COMPLETE;
+    app.job = abandoned ? IDLE : COMPLETE;
 }
 
 bool runtime_save(wm_save_action_t action)
@@ -604,7 +759,7 @@ static void service_save(void)
         app.result = (wm_completion_t){.storage = wm_session_write(&session, app.action)};
         sync_tick_ms();
         app.job = WAIT_RESTART;
-        start_table(false);
+        start_table(0);
     }
     acquisition_t state = app.adc;
     if (state == RUNNING || state == FAILED)

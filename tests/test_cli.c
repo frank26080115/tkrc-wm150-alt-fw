@@ -53,6 +53,7 @@ static void test_csv_cadence(void);
 static void test_csv_windows(void);
 static void test_stream_switches(void);
 static void test_fast_usb(void);
+static void test_multirate(void);
 static void test_fast_rate(uint32_t requested);
 static void test_fast_delivery(void);
 static void test_fast_sessions(void);
@@ -98,6 +99,7 @@ int main(void)
     {
         test_fast_rate(rates[i]);
     }
+    test_multirate();
     test_fast_usb();
     test_pwm();
     test_deferred_calibration();
@@ -282,13 +284,20 @@ static void test_stalls(void)
 // Independent layout and calibration lifecycle
 // -----------------------------------------------------------------------------
 
+#if WM_FAST_DUAL_ADC
+static const char default_voltage[] = "volt measured zero=18.8125 A=1867.6875/24186mV B=-";
+static const char default_current[] = "curr measured zero=99 A=116.6875/1000mA B=187.4375/5000mA";
+#else
+static const char default_voltage[] = "volt measured zero=18.375 A=1867.8125/24182mV B=-";
+static const char default_current[] = "curr measured zero=99.8125 A=117.625/1000mA B=188.5625/5000mA";
+#endif
+
 static void test_lifecycle(void)
 {
     exchange("layout\r");
     assert(strstr(reply, "active=small pending=small saved=none"));
     exchange("calib_view\r");
-    assert(strstr(reply, "volt measured zero=18.375 A=1867.8125/24182mV B=-"));
-    assert(strstr(reply, "curr measured zero=99.8125 A=117.625/1000mA B=188.5625/5000mA"));
+    assert(strstr(reply, default_voltage) && strstr(reply, default_current));
     wm_channel_cal_t initial_current = settings().working.channel[WM_CURRENT];
     assert(strstr(reply, "main=erased backup=erased"));
     assert(strstr(reply, "current_source=defaults"));
@@ -372,6 +381,11 @@ static void test_lifecycle(void)
     assert(s.store.committed.channel[WM_CURRENT].a.value == initial_current.a.value);
     assert(s.store.committed.channel[WM_CURRENT].a.adc_q4 == initial_current.a.adc_q4);
     assert(wm_session_calibration_dirty(&s));
+    assert(wm_has_fast_calibration(&s.store.committed) == WM_FAST_DUAL_ADC);
+    assert(s.working.fast[WM_CURRENT].has_zero && s.working.fast[WM_VOLTAGE].has_zero);
+    assert(s.working.fast[WM_CURRENT].zero_q4[0] == 1608 && s.working.fast[WM_CURRENT].zero_q4[1] == 1608);
+    assert(s.working.fast[WM_VOLTAGE].zero_q4[0] == 0 && s.working.fast[WM_VOLTAGE].b.value == 25000);
+    assert(s.working.fast_dual == WM_FAST_DUAL_ADC);
     assert(s.store.committed.font_policy == WM_FONT_KNOB);
     exchange("layout small\r");
     exchange("calib_save\r");
@@ -382,6 +396,8 @@ static void test_lifecycle(void)
     exchange("calib_clear curr b\rcalib_clear curr a\rcalib_clear curr zero\r");
     exchange("calib_view\r");
     assert(strstr(reply, "curr nominal zero=- A=- B=-"));
+    assert(!settings().working.fast[WM_CURRENT].has_zero && !settings().working.fast[WM_CURRENT].a.value);
+    assert(!settings().working.fast[WM_CURRENT].b.value && settings().working.fast[WM_VOLTAGE].b.value);
     exchange("calib_cancel\r");
     assert(strstr(reply, "OK") && !snapshot().large);
     s = settings();
@@ -393,6 +409,9 @@ static void test_lifecycle(void)
     assert(strstr(reply, "active=large pending=knob saved=knob"));
     exchange("calib_view\r");
     assert(strstr(reply, "curr measured zero=100.5") && strstr(reply, "calibration=clean"));
+    assert(strstr(reply, "10 kHz ") && strstr(reply, "100 kHz "));
+    assert(settings().working.fast[WM_CURRENT].b.value == 10000);
+    assert(settings().working.fast[WM_VOLTAGE].b.adc_q4[1] == 2000 * 16);
     exchange("calib_clear volt b\rcalib_save\r");
     settle();
     assert(writes == 6 && !settings().store.committed.channel[WM_VOLTAGE].b.value);
@@ -414,7 +433,7 @@ static void test_factory_current(void)
     exchange("calib_view\r");
     assert(strstr(reply, "current_source=factory") && strstr(reply, "calibration=clean"));
     assert(strstr(reply, "curr measured zero=100 A=188.8125/5000mA B=277.5625/10000mA"));
-    assert(strstr(reply, "volt measured zero=18.375 A=1867.8125/24182mV B=-"));
+    assert(strstr(reply, default_voltage));
     assert(writes == before);
     exchange("calib_clear curr b\rcalib_cancel\r");
     assert(settings().working.channel[WM_CURRENT].b.value == 10000);
@@ -462,9 +481,11 @@ static void test_deferred_calibration(void)
     assert(panel_rows > rows && snapshot().pwm.active);
     set_scan(1500, 300);
     exchange("");
-    assert(!strcmp(reply, "OK scans=9524\r\n"
-                          "volt ADC=900.5 value=11534mV min=900 max=901\r\n"
-                          "curr ADC=117.5 value=993mA min=90 max=145\r\n> "));
+    char expected[160];
+    snprintf(expected, sizeof expected, "OK scans=9524\r\n"
+             "volt ADC=900.5 value=11534mV min=900 max=901\r\n"
+             "curr ADC=117.5 value=%umA min=90 max=145\r\n> ", WM_FAST_DUAL_ADC ? 1046U : 993U);
+    assert(!strcmp(reply, expected));
     assert(!snapshot().busy && !snapshot().meter.revision && writes == before);
 
     exchange("calib_volt_a_set 12000 900.5\r");
@@ -514,16 +535,20 @@ static void test_zero_shift(void)
     settle();
     alternating = false;
     assert(strstr(reply, "OK curr zero_shift ADC=100.5 value=0mA min=100 max=101"));
-    assert(strstr(reply, "curr measured zero=100.5 A=118.3125/1000mA B=189.25/5000mA"));
+    assert(strstr(reply, WM_FAST_DUAL_ADC ?
+                  "curr measured zero=100.5 A=118.1875/1000mA B=188.9375/5000mA" :
+                  "curr measured zero=100.5 A=118.3125/1000mA B=189.25/5000mA"));
     exchange("calib_volt_zero_shift\r");
     settle();
-    assert(strstr(reply, "volt measured zero=15 A=1864.4375/24182mV B=-"));
+    assert(strstr(reply, WM_FAST_DUAL_ADC ?
+                  "volt measured zero=15 A=1863.875/24186mV B=-" :
+                  "volt measured zero=15 A=1864.4375/24182mV B=-"));
     wm_runtime_snapshot_t frame = snapshot();
     assert(frame.meter.revision == 2 && writes == before);
-    assert(wm_convert_q4(&frame.meter.curves.channel[WM_CURRENT], 3028) == 5000);
+    assert(wm_convert_q4(&frame.meter.curves.channel[WM_CURRENT], WM_FAST_DUAL_ADC ? 3023 : 3028) == 5000);
     exchange("calib_cancel\r");
     exchange("calib_view\r");
-    assert(strstr(reply, "calibration=clean") && strstr(reply, "zero=99.8125 A=117.625/1000mA"));
+    assert(strstr(reply, "calibration=clean") && strstr(reply, default_current));
 }
 
 // -----------------------------------------------------------------------------
@@ -584,6 +609,23 @@ static void test_interruptions(void)
     USBD_LP_CAN0_RX0_IRQHandler();
     exchange("");
     assert(usb_cdc_online() && !strcmp(reply, "> "));
+
+    /* Drop DTR with a partial 10 kHz DMA block pending. The new
+     * terminal must not receive a completion or inherit a busy request. */
+    exchange("calib_volt_zero\r");
+    for (unsigned i = 0; i < 1000 && !fast_table; ++i)
+    {
+        step(true);
+    }
+    assert(fast_table && !snapshot().pwm.active);
+    step(true);
+    open_port(false);
+    exchange("");
+    assert(!fast_table && !snapshot().busy && !snapshot().meter.revision && !*reply);
+    assert(snapshot().pwm.active && !snapshot().pairs);
+    open_port(true);
+    exchange("version\r");
+    assert(strstr(reply, firmware_version) && !strstr(reply, "capture"));
 
     scan[WM_RANK_CURRENT] = 4095;
     exchange("calib_curr_a 3000\r");
@@ -899,7 +941,7 @@ static void test_fast_rate(uint32_t requested)
     const char ignored[] = "reboot\rstart_adc\rstart_log 25\rend_fast\rhelp\rcalib_destroy\r";
     for (wm_stream_t from = WM_INTERACTIVE; from <= WM_ADC_CSV; ++from)
     {
-        char expected[640] = "";
+        char expected[1536] = "";
         if (from == WM_LOG_CSV)
         {
             /* Synthetic limits force a row longer than one bulk packet. */
@@ -942,19 +984,39 @@ static void test_fast_rate(uint32_t requested)
             }
         }
 
+        const bool dual_defaults = WM_FAST_DUAL_ADC && from == WM_INTERACTIVE;
+        const char *empty_rates = "\"low\":[null,null,null],\"high\":[null,null,null]";
         size_t prefix = strlen(expected);
         snprintf(expected + prefix, sizeof expected - prefix,
                  "{\"format\":\"wm150-v1\",\"firmware\":\"%s\",\"rate_hz\":%u,"
                  "\"current_delay_ns\":%u,\"adc_bits\":12,\"bytes_per_pair\":4,"
                  "\"tags\":[\"V_lo6\",\"V_hi6\",\"I_lo6\",\"I_hi6\"],"
-                 "\"voltage_mV\":%s,\"current_mA\":%s}\n",
+                 "\"voltage_mV\":%s,\"current_mA\":%s,"
+                 "\"calibration\":{\"rates_hz\":[10000,100000],\"slow_scan_us\":105,"
+                 "\"unsaved\":false,\"dual\":%s,\"fast_dual\":%s,"
+                 "\"voltage_mV\":{\"slow\":%s,%s},"
+                 "\"current_mA\":{\"slow\":%s,%s}}}\n",
                  firmware_version, rate, WM_FAST_DUAL_ADC ? 0U : rate == 100000U ? 4500U : 7000U,
+                 dual_defaults ? "{\"source\":\"measured\",\"points\":[[18.8125,0],[1867.6875,24186]]}" :
                  from == WM_INTERACTIVE ? "{\"source\":\"measured\",\"points\":[[18.375,0],[1867.8125,24182]]}" :
                  from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,1000]]}" :
                                       "{\"source\":\"nominal\",\"points\":[[0,0],[1536,19875]]}",
+                 dual_defaults ? "{\"source\":\"measured\",\"points\":[[99,0],[116.6875,1000],[187.4375,5000]]}" :
                  from == WM_INTERACTIVE ? "{\"source\":\"measured\",\"points\":[[99.8125,0],[117.625,1000],[188.5625,5000]]}" :
                  from == WM_LOG_CSV ? "{\"source\":\"measured\",\"points\":[[0,0],[4095,4000000000]]}" :
-                                      "{\"source\":\"nominal\",\"points\":[[0,0],[4095,160000]]}");
+                                      "{\"source\":\"nominal\",\"points\":[[0,0],[4095,160000]]}",
+                 WM_FAST_DUAL_ADC ? "true" : "false", dual_defaults ? "true" : "false",
+                 dual_defaults ? "[[18.8125,0],[1867.6875,24186],null]" :
+                 from == WM_INTERACTIVE ? "[[18.375,0],[1867.8125,24182],null]" :
+                 from == WM_LOG_CSV ? "[null,[4095,1000],null]" : "[null,null,null]",
+                 dual_defaults ? "\"low\":[[2.0625,0],[1864.8125,24186],null],"
+                                 "\"high\":[[20.375,0],[1848.4375,24186],null]" : empty_rates,
+                 dual_defaults ? "[[99,0],[116.6875,1000],[187.4375,5000]]" :
+                 from == WM_INTERACTIVE ? "[[99.8125,0],[117.625,1000],[188.5625,5000]]" :
+                 from == WM_LOG_CSV ? "[null,[4095,4000000000],null]" : "[null,null,null]",
+                 dual_defaults ? "\"low\":[[95.125,0],[113,1000],[184,5000]],"
+                                 "\"high\":[[114,0],[131.375,1000],[200.75,5000]]" : empty_rates);
+        assert(strlen(expected) - prefix <= 1280);
         assert(snapshot().stream == from && snapshot().pwm.width_us == 1740);
         unsigned calls = resets, saved = writes;
         wm_runtime_snapshot_t prior = snapshot();
@@ -1023,6 +1085,79 @@ static void test_fast_rate(uint32_t requested)
     }
 }
 
+static void capture_current_a(unsigned low, unsigned high)
+{
+    set_scan(4095, 160);
+    exchange("calib_curr_a 2000\r");
+    assert(snapshot().busy && !snapshot().pwm.active);
+    for (unsigned i = 0; i < 1000 && !fast_table; ++i)
+    {
+        step(true);
+    }
+    for (unsigned mode = 0; mode < 2; ++mode)
+    {
+        /* Rail samples just outside the integration window, including
+         * the final partial block, must not contribute or fail capture. */
+        unsigned skip = mode ? 1000 : 100;
+        unsigned code = mode ? high : low;
+        unsigned pairs = (11 * skip + 14) / 15 * 15;
+        assert(fast_table && fast_pair_us == (mode ? 10U : 100U));
+        for (unsigned i = 0; i < pairs; ++i)
+        {
+            scan[WM_RANK_CURRENT] = i < skip || i >= 11 * skip ? 4095 : code + (i & 1U);
+            step(true);
+        }
+    }
+    assert(scanning && !fast_table && !snapshot().pwm.active);
+    set_scan(1200, 160);
+    settle();
+    assert(snapshot().pwm.active && !snapshot().pairs && !snapshot().dropped);
+    assert(strstr(reply, "OK curr a ADC=160 value=2000mA"));
+}
+
+static void test_multirate(void)
+{
+    /* An incompatible bank can be inspected and saved across builds.
+     * Only a successful direct capture starts a new bank. */
+    wm_settings_t other = {.fast_dual = !WM_FAST_DUAL_ADC};
+    other.fast[WM_VOLTAGE].a = (wm_fast_reference_t){1000, {101, 102}};
+    preset(&other);
+    set_scan(1200, 10);
+    boot();
+    exchange("calib_volt_a_set 12000 910\r");
+    assert(settings().working.fast[WM_VOLTAGE].a.value == 1000);
+    exchange("calib_curr_zero\r");
+    settle();
+    assert(settings().working.fast_dual == WM_FAST_DUAL_ADC);
+    assert(!settings().working.fast[WM_VOLTAGE].a.value);
+    capture_current_a(180, 201);
+    assert(strstr(reply, "10kHz=180.5 100kHz=201.5"));
+    exchange("calib_save\r");
+    settle();
+    boot();
+    capture_current_a(182, 205);
+    wm_session_t s = settings();
+    assert(s.store.committed.channel[WM_CURRENT].a.adc_q4 == s.working.channel[WM_CURRENT].a.adc_q4);
+    assert(wm_session_calibration_dirty(&s));
+    exchange("calib_cancel\r");
+    assert(settings().working.fast[WM_CURRENT].a.adc_q4[1] == 201 * 16 + 8);
+    exchange("calib_curr_a_set 3000 190.125\r");
+    set_scan(1200, 11);
+    exchange("calib_curr_zero_shift\r");
+    settle();
+    assert(settings().working.channel[WM_CURRENT].a.value == 3000);
+    assert(settings().working.fast[WM_CURRENT].a.value == 2000);
+    exchange("calib_save\r");
+    settle();
+    boot();
+    send_line("start_fast 40000\r");
+    drain();
+    assert(strstr(reply, "\"current_mA\":{\"slow\":[[11,0],[191.125,3000],null],"
+                         "\"low\":[[10,0],[180.5,2000],null],"
+                         "\"high\":[[10,0],[201.5,2000],null]}}}\n"));
+    assert(reply_len < 1280);
+}
+
 static void test_fast_usb(void)
 {
     /* Header reflects unsaved edits and fractional ADC coordinates. */
@@ -1038,7 +1173,9 @@ static void test_fast_usb(void)
     send_line("start_fast\r");
     drain();
     assert(strstr(reply, "\"current_mA\":{\"source\":\"measured\","
-                         "\"points\":[[100.5,0],[1100,5000],[1600,10000]]}}\n"));
+                         "\"points\":[[100.5,0],[1100,5000],[1600,10000]]},"));
+    assert(strstr(reply, "\"unsaved\":true,"));
+    assert(strstr(reply, "\"low\":[null,null,[1600,10000]],\"high\":[null,null,[1600,10000]]}}}\n"));
 
     /* Reset the USB bus before the first OK has left the device. */
     preset(NULL);
@@ -1323,7 +1460,7 @@ static void exchange(const char *text)
 
 static void settle(void)
 {
-    for (unsigned i = 0; i < 10000 && snapshot().busy; ++i)
+    for (unsigned i = 0; i < 20000 && snapshot().busy; ++i)
     {
         step(true);
     }

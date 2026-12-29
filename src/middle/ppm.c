@@ -32,6 +32,7 @@ _Static_assert(KNOB_HIGH_SEED_Q4 > KNOB_LOW_SEED_Q4 && KNOB_HIGH_SEED_Q4 <= WM_A
 
 static ppm_status_t output;
 static bool manual;
+static bool paused;
 static unsigned low_scans;
 
 // -----------------------------------------------------------------------------
@@ -63,11 +64,12 @@ void setup_pulse_timer0(void)
     TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) = PWM_CONFIG;
     output = (ppm_status_t){.low_q4 = KNOB_LOW_SEED_Q4, .high_q4 = KNOB_HIGH_SEED_Q4};
     manual = false;
+    paused = false;
 }
 
 void ppm_sample(uint16_t knob_q4)
 {
-    if (output.fault || manual)
+    if (output.fault || manual || paused)
     {
         return;
     }
@@ -109,9 +111,30 @@ void ppm_scan_gap(void)
     }
 }
 
+void ppm_pause(void)
+{
+    ppm_scan_gap();
+    paused = true;
+    if (output.active)
+    {
+        /* Both compare writes take effect on rollover. Keep PA8 assigned
+         * to TIMER0 so a high pulse is never clipped or restarted. */
+        TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = 0;
+    }
+}
+
+void ppm_resume(void)
+{
+    paused = false;
+    if (output.active) /* A fault during the pause clears active. */
+    {
+        TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
+    }
+}
+
 bool ppm_override(int32_t width_us, uint16_t knob_q4)
 {
-    if (!output.active || output.fault)
+    if (!output.active || output.fault || paused)
     {
         return false;
     }
@@ -152,6 +175,11 @@ ppm_status_t ppm_status(void)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     ppm_status_t status = output;
+    if (paused)
+    {
+        status.active = false;
+        status.width_us = 0;
+    }
     __set_PRIMASK(mask);
     return status;
 }

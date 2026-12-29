@@ -26,6 +26,7 @@ static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
 static uint16_t scan[WM_RANK_COUNT];
 static uint32_t now, flash_delay;
 static unsigned ranks, writes, starts, cli_calls, draws;
+static uint32_t table_hz;
 static bool fail_start, fail_write, early, fast_command, output_enabled;
 static bool usb, panel, seeded, presented;
 static uint8_t first_seed;
@@ -37,6 +38,8 @@ static void test_pa8_release(void);
 static void test_meter_and_windows(void);
 static void test_scan_time(void);
 static void test_capture(void);
+static void test_calibration_failures(void);
+static void finish_calibration(void);
 static void test_saves(void);
 static void test_faults(void);
 static void test_fast_entry(void);
@@ -66,6 +69,7 @@ int main(void)
     test_meter_and_windows();
     test_scan_time();
     test_capture();
+    test_calibration_failures();
     test_saves();
     test_faults();
     test_fast_entry();
@@ -176,7 +180,7 @@ static void test_meter_and_windows(void)
     wm_runtime_snapshot_t frame = snapshot();
     assert(frame.fresh_mask == 31 && frame.ranks == 5 && frame.pwm.width_us == 1740);
     assert(!frame.large && settings().store.boot_main == WM_PAGE_ERASED && !writes);
-    assert(wm_live_values(&frame.meter).current_ma == 40549);
+    assert(wm_live_values(&frame.meter).current_ma == (WM_FAST_DUAL_ADC ? 40707 : 40549));
     assert(runtime_start_stream(WM_LOG_CSV, 0));
     assert(!runtime_capture(WM_CURRENT, WM_POINT_ZERO, 0) && !runtime_save(WM_SAVE_LAYOUT));
     assert(!runtime_stop_stream(WM_ADC_CSV));
@@ -217,8 +221,8 @@ static void test_scan_time(void)
 {
     boot();
     assert(runtime_capture(WM_CURRENT, WM_POINT_B, 12000));
-    advance(101);
-    runtime_poll();
+    advance(105);
+    finish_calibration();
     wm_completion_t event;
     assert(runtime_take_completion(&event) && event.ok);
 
@@ -266,6 +270,12 @@ static void test_capture(void)
     assert(!runtime_save(WM_SAVE_LAYOUT) && !runtime_layout(WM_FONT_LARGE));
     assert(!runtime_cancel() && !runtime_start_stream(WM_FAST, 0));
     assert(!runtime_clear(WM_CURRENT, WM_POINT_A));
+    assert(!snapshot().pwm.active);
+    for (unsigned i = 0; i < 32; ++i)
+    {
+        complete();
+    }
+    assert(!settings().capture.count);
     for (unsigned i = 0; i < 952; ++i)
     {
         if (i % 10U == 0)
@@ -280,12 +290,17 @@ static void test_capture(void)
     complete();
     advance(2);
     assert(settings().capture.count == 953);
-    runtime_poll();
+    early = true; /* Each adc_start may deliver its first DMA half immediately. */
+    finish_calibration();
     assert(!runtime_start_stream(WM_LOG_CSV, 0));
     assert(runtime_take_completion(&event) && event.capture && event.ok);
     assert(!runtime_take_completion(&event) && snapshot().meter.revision == 1);
     assert(settings().working.channel[WM_CURRENT].b.adc_q4 == 900U * 16U + 8U);
+    wm_fast_cal_t f = settings().working.fast[WM_CURRENT];
+    assert(f.b.value == 5000 && f.b.adc_q4[0] == 901 * 16 && f.b.adc_q4[1] == 901 * 16);
     assert(runtime_clear(WM_CURRENT, WM_POINT_B) && snapshot().meter.revision == 2);
+    assert(!settings().working.fast[WM_CURRENT].b.value);
+    assert(settings().working.fast_dual == WM_FAST_DUAL_ADC);
     assert(runtime_cancel() && snapshot().meter.revision == 3);
 
     assert(runtime_capture(WM_VOLTAGE, WM_POINT_ZERO, 0));
@@ -294,7 +309,7 @@ static void test_capture(void)
     assert(runtime_take_completion(&event) && !event.ok && event.capture);
     assert(runtime_capture(WM_CURRENT, WM_POINT_ZERO, 0));
     scan[WM_RANK_CURRENT] = 4095;
-    complete();
+    advance(5);
     runtime_poll();
     assert(runtime_take_completion(&event) && !event.ok);
     assert(runtime_capture(WM_VOLTAGE, WM_POINT_A, 12000));
@@ -303,6 +318,104 @@ static void test_capture(void)
     runtime_poll();
     assert(runtime_take_completion(&event) && !event.ok && snapshot().pwm.fault);
     assert(snapshot().meter.revision == 3 && !writes);
+}
+
+/* A stopped table stays frozen until foreground service switches it.
+ * Advance time well past the requested sample counts at each rate. */
+static void finish_calibration(void)
+{
+    assert(!ranks && !snapshot().pwm.active);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        runtime_poll();
+        assert(ranks == 2 && table_hz == (i ? 100000U : 10000U));
+        assert(!snapshot().pwm.active && !runtime_fast_hz() && !runtime_fast_available());
+        advance(115);
+        assert(!ranks && !snapshot().pairs);
+    }
+    runtime_poll();
+    assert(ranks == 5 && !table_hz);
+    complete();
+    runtime_poll();
+    assert(snapshot().pwm.active && !snapshot().adc_faults && snapshot().meter.fresh);
+}
+
+static void test_calibration_failures(void)
+{
+    for (unsigned fault = 0; fault < 6; ++fault)
+    {
+        boot();
+        assert(runtime_set_pwm(1525) && runtime_capture(WM_CURRENT, WM_POINT_A, 2000));
+        scan[WM_RANK_CURRENT] = 135;
+        advance(105);
+        runtime_poll();
+        assert(table_hz == 10000U && !snapshot().pwm.active);
+        scan[WM_RANK_CURRENT] = 145;
+        advance(115);
+        fail_start = fault == 3;
+        runtime_poll();
+        if (!fail_start)
+        {
+            assert(table_hz == 100000U);
+        }
+        switch (fault)
+        {
+        case 0:
+            runtime_session_lost();
+            break;
+        case 1:
+            scan[WM_RANK_CURRENT] = 4095;
+            advance(20);
+            break;
+        case 2:
+            dma_error();
+            break;
+        case 3: /* Failed switch to high rate. */
+            fail_start = false;
+            break;
+        case 4: /* Failed restoration of the normal scan. */
+            advance(115);
+            fail_start = true;
+            break;
+        case 5: /* Zero ADC cannot define a nonzero reference. */
+            scan[WM_RANK_CURRENT] = 0;
+            advance(115);
+            break;
+        }
+        runtime_poll();
+        if (fault == 4)
+        {
+            assert(!ranks);
+            fail_start = false;
+            runtime_poll();
+            advance(10);
+            runtime_poll();
+        }
+        assert(ranks == 5 && !table_hz && !snapshot().pwm.active);
+        complete();
+        runtime_poll();
+        wm_completion_t event;
+        if (!fault)
+        {
+            assert(!runtime_take_completion(&event) && !snapshot().busy);
+        }
+        else
+        {
+            assert(runtime_take_completion(&event) && !event.ok && event.capture);
+        }
+        assert(!snapshot().pairs && !snapshot().meter.revision && !writes);
+        wm_session_t s = settings();
+        assert(!wm_session_calibration_dirty(&s));
+        assert(wm_has_fast_calibration(&s.working) == WM_FAST_DUAL_ADC);
+        if (fault >= 2 && fault <= 4)
+        {
+            assert(snapshot().pwm.fault && ppm_mock_low());
+        }
+        else
+        {
+            assert(snapshot().pwm.active && snapshot().pwm.width_us == 1525);
+        }
+    }
 }
 
 static void test_saves(void)
@@ -316,8 +429,8 @@ static void test_saves(void)
     assert(runtime_layout(WM_FONT_SMALL) && !snapshot().large);
     assert(runtime_clear(WM_CURRENT, WM_POINT_B));
     assert(runtime_capture(WM_CURRENT, WM_POINT_A, 5000));
-    advance(102);
-    runtime_poll();
+    advance(105);
+    finish_calibration();
     wm_completion_t event;
     assert(runtime_take_completion(&event) && event.ok);
     assert(save(WM_SAVE_CALIBRATION).ok && writes == 4);
@@ -732,7 +845,7 @@ static void advance(unsigned ms)
     for (unsigned t = 0; t < ms; ++t)
     {
         tick();
-        unsigned period = ranks == 2 ? WM_FAST_BATCH_PAIRS * WM_FAST_DEFAULT_PAIR_US : WM_FULL_SCAN_US;
+        unsigned period = ranks == 2 ? WM_FAST_BATCH_PAIRS * (1000000U / table_hz) : WM_FULL_SCAN_US;
         unsigned n = (t + 1U) * 1000U / period - t * 1000U / period;
         while (ranks && n--)
         {
@@ -767,7 +880,8 @@ bool adc_start(uint32_t fast_hz)
     {
         return false;
     }
-    assert(!fast_hz || fast_hz == WM_FAST_DEFAULT_HZ);
+    assert(!fast_hz || fast_hz == WM_FAST_DEFAULT_HZ || fast_hz == 10000 || fast_hz == 100000);
+    table_hz = fast_hz;
     ranks = fast_hz ? 2 : 5;
     if (early)
     {

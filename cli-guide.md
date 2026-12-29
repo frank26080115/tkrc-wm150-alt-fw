@@ -67,6 +67,8 @@ The override survives USB disconnection and clears on reboot. **Check the knob p
 
 The meter selects the first available source in that order. Without saved settings it uses the built-in voltage calibration. Factory data survives a settings reset but a full chip erase removes it.
 
+Dual ADC builds include [first-board meter and stream points](docs/bench-measurements.md#dual-adc-calibration). If the meter imports factory current points, the PC uses that factory curve for current until you capture fast current points. Saved settings take priority even when some points are empty.
+
 Hold the input steady during each capture and wait for the prompt before issuing another command. Enter reference readings in whole millivolts or milliamps without unit suffixes.
 
 | Reference | Voltage example | Current example |
@@ -75,9 +77,15 @@ Hold the input steady during each capture and wait for the prompt before issuing
 | Lower point A | `calib_volt_a 12000` at 12 V | `calib_curr_a 1000` at 1 A |
 | Higher point B | `calib_volt_b 24000` at 24 V | `calib_curr_b 5000` at 5 A |
 
+Each of these six commands measures the normal scan, 10 kHz and 100 kHz automatically. **Servo pulses pause during capture.** Hold the reference steady until the prompt returns, typically a little over a third of a second. The reply shows the normal ADC average and range followed by both fast averages. The meter resumes automatically. A failed capture leaves all three previous points intact.
+
+For the [PC receiver](docs/fast-data-streaming.md#optional-conversion-to-engineering-units), capture **ordinary zero and at least one live reference** per channel. Start with zero, then A, then B if available. The receiver uses the two fast measurements directly at 10 and 100 kHz and interpolates ADC counts between them. It falls back to the meter curve for each channel missing a complete calibration. Check the labels on the plot for the active source.
+
+Use the same ADC build for calibration and streaming. Switching between sequential and dual ADC firmware makes the previous fast points inapplicable. The first successful live capture with the new build replaces the previous fast set for both channels in RAM. Use `calib_cancel` to undo this before saving.
+
 ### Adjust zero while keeping the calibrated slopes
 
-Use `calib_volt_zero_shift` at verified 0 V or `calib_curr_zero_shift` with the load off. Both take no arguments. For current, keep the input near the normal operating voltage because the offset varies with input voltage.
+Use `calib_volt_zero_shift` at verified 0 V or `calib_curr_zero_shift` with the load off. Both affect only the normal meter curve and take no arguments. For current, keep the input near the normal operating voltage because the offset varies with input voltage.
 
 If zero increases by 2.5 ADC counts, each existing reference also moves up by 2.5 counts. The mV or mA values stay fixed. The command reports the updated points. Use `calib_save` to keep them.
 
@@ -100,7 +108,7 @@ curr ADC=117.5 value=993mA min=117 max=118
 | A | `calib_volt_a_set 12000 900.5` | `calib_curr_a_set 1000 117.5` |
 | B | `calib_volt_b_set 24182 1867.8125` | `calib_curr_b_set 5000 188.5625` |
 
-The `_set` commands work with the equipment disconnected. They take no new sample. ADC counts accept up to four decimal places and round to the nearest 1/16 count.
+The `_set` commands work with the equipment disconnected. They take no new sample and leave all fast points and their physical reference values unchanged. ADC counts accept up to four decimal places and round to the nearest 1/16 count.
 
 ### Review and save
 
@@ -108,11 +116,13 @@ Changes take effect immediately. If a new A would equal or exceed the existing B
 
 | Command | Description |
 | --- | --- |
-| `calib_view` | Shows calibration points, unsaved changes and storage status. |
-| `calib_clear curr b` | Removes one point. The first argument is `volt` or `curr`, the second is `zero`, `a` or `b`. |
+| `calib_view` | Shows meter points, any 10 and 100 kHz points, unsaved changes and storage status. |
+| `calib_clear curr b` | Removes one point at all three speeds. The first argument is `volt` or `curr`, the second is `zero`, `a` or `b`. |
 | `calib_cancel` | Discards unsaved calibration changes. |
 | `calib_save` | Saves calibration without changing the saved layout. |
 | `calib_destroy` | **Erases both application settings pages, including the layout.** Reboot to use factory current calibration if valid, otherwise the built-in defaults. |
+
+The first explicit calibration or layout save upgrades older application settings to version 2. Firmware that only understands version 1 cannot load the upgraded pages. Save before starting a stream if you want to retain changes after reboot.
 
 ## Restart and firmware updates
 

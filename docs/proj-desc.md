@@ -41,7 +41,7 @@ images available before starting.
 3. Boot from main flash. With a valid image and PA8 released, expect a
    versioned splash, the small meter layout and a CDC port. After the
    two-second splash, run `version` and `calib_view`. Both channels should
-   show the [first-board references](docs/bench-measurements.md#default-calibration)
+   show the [first-board references](bench-measurements.md#default-calibration)
    as measured, with both pages erased. Continue with the [first-board checks](#first-board-checks).
 
 ## Later updates and recovery
@@ -128,8 +128,12 @@ The next pulse can jump to the current filtered position. Stop CSV before
 sending `pwm`. Both forms are blocked while `PWM OFF` is visible. Fast mode
 holds the last command until reboot, including an output that is still off.
 
-Wait for completion after a capture or save. Direct calibration captures
-use 953 new scans. For [deferred calibration](cli-guide.md#record-a-sample-and-enter-the-reference-later),
+Wait for completion after a capture or save. Ordinary zero, A and B pause
+servo pulses and collect 953 normal scans, 1,000 pairs at 10 kHz and
+10,000 at 100 kHz. The meter resumes before replying. The PC receiver
+uses fast calibration on channels with a captured zero and A or B.
+Zero shift and manual references change only the normal meter points.
+For [deferred calibration](cli-guide.md#record-a-sample-and-enter-the-reference-later),
 `slow_sample` averages 9,524 scans without editing any points. Enter the
 external reading in whole mV or mA followed by the corresponding ADC count.
 Accepted edits apply immediately. Use `calib_save` to keep them after reboot.
@@ -368,8 +372,10 @@ The firmware can write two pages outside the application when it runs.
 
 A valid saved record always wins, including points you cleared. Boot can repair
 a damaged mirror from a valid one. Without a usable record, the meter uses
-the small layout and the [first-board voltage references](bench-measurements.md#default-calibration)
-of 0 and 24.182 V. It reads the original 0, 5 and 10 A points from
+the small layout and the first-board voltage references at zero and
+[24.182 V for sequential builds](bench-measurements.md#default-calibration)
+or [24.186 V for dual ADC builds](bench-measurements.md#dual-adc-calibration).
+It reads the original 0, 5 and 10 A points from
 `0x08003400` if the record is complete and valid for this board. Otherwise
 it uses the built-in 0, 1 and 5 A points. Values above the highest references
 are extrapolated. These selections stay in RAM until an explicit save.

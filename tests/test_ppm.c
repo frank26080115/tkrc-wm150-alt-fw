@@ -14,6 +14,7 @@ static void test_first_pulse(void);
 static void test_release(void);
 static void test_travel(void);
 static void test_override(void);
+static void test_pause(void);
 static void test_hold_and_reboot(void);
 static void test_shutdown(void);
 static void boot(void);
@@ -31,6 +32,7 @@ int main(void)
     test_release();
     test_travel();
     test_override();
+    test_pause();
     test_hold_and_reboot();
     test_shutdown();
     puts("WM150 servo output tests passed");
@@ -124,6 +126,59 @@ static void test_override(void)
     assert(TIMER_CNT(TIMER0) == 1234 && !TIMER_SWEVG(TIMER0) && ppm_mock_starts == 1);
     ppm_sample(0);
     assert(TIMER_CH0CV(TIMER0) == 2100);
+}
+
+static void test_pause(void)
+{
+    /* A partial PA8 release interval cannot straddle calibration. */
+    boot();
+    ppm_pause();
+    for (unsigned i = 0; i < 300; ++i)
+    {
+        ppm_sample(0);
+    }
+    ppm_resume();
+    for (unsigned i = 0; i < 191; ++i)
+    {
+        ppm_sample(0);
+    }
+    assert(ppm_mock_input() && !ppm_mock_starts);
+    ppm_sample(123);
+    assert(ppm_status().active && ppm_status().low_q4 == 123);
+
+    /* Pause by changing only the shadow compare, even during a pulse. */
+    TIMER_SWEVG(TIMER0) = 0;
+    TIMER_CNT(TIMER0) = 1234;
+    ppm_pause();
+    ppm_sample(WM_ADC_Q4_MAX);
+    assert(!ppm_override(1456, 0));
+    assert(!ppm_status().active && !ppm_status().width_us && !ppm_status().fault);
+    assert(!TIMER_CH0CV(TIMER0) && TIMER_CTL0(TIMER0) == TIMER_CTL0_CEN);
+    ppm_mock_advance(100000);
+    ppm_resume();
+    assert(TIMER_CH0CV(TIMER0) == 2100 && ppm_status().active);
+    assert(ppm_status().high_q4 == 3686 * 16 && ppm_status().low_q4 == 123);
+    assert(TIMER_CNT(TIMER0) == 1234 && !TIMER_SWEVG(TIMER0) && ppm_mock_starts == 1);
+    ppm_sample(WM_ADC_Q4_MAX);
+    assert(TIMER_CH0CV(TIMER0) == 900);
+
+    assert(ppm_override(1701, 0));
+    ppm_pause();
+    assert(!TIMER_CH0CV(TIMER0) && !ppm_override(-1, 0));
+    ppm_resume();
+    ppm_sample(0);
+    assert(TIMER_CH0CV(TIMER0) == 1701 && ppm_status().low_q4 == 123);
+
+    ppm_pause();
+    ppm_fault();
+    ppm_resume();
+    check_fault_latched();
+    boot();
+    ppm_mock_external_high = true;
+    ppm_fault();
+    ppm_pause();
+    ppm_resume();
+    assert(ppm_mock_input() && !ppm_mock_starts && ppm_status().fault);
 }
 
 static void test_hold_and_reboot(void)

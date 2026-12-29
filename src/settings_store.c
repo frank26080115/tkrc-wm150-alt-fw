@@ -11,11 +11,18 @@
 #include <string.h>
 
 // -----------------------------------------------------------------------------
-// Version 1 byte layout
+// Page format
 // -----------------------------------------------------------------------------
 
 #define SETTINGS_MAGIC    0x35314D57U
-#define SETTINGS_VERSION  1U
+#define SETTINGS_VERSION  2U
+/* V2 extends the zero flags and appends two channel records to the v1
+ * payload. Each contains zero, A and B in [10 kHz, 100 kHz] order. */
+#define FAST_ZERO_BIT     2U
+#define FAST_DUAL_FLAG    (1U << 4)
+#define FAST_OFFSET       0x38U
+#define FAST_STRIDE       20U
+#define V2_END            (FAST_OFFSET + WM_CHANNEL_COUNT * FAST_STRIDE)
 #define CRC_OFFSET        0x3FCU
 #define MAIN_PAGE         WM_SETTINGS_MAIN_ADDRESS
 #define BACKUP_PAGE       WM_SETTINGS_BACKUP_ADDRESS
@@ -27,10 +34,36 @@ _Static_assert(WM_CURRENT == 0 && WM_VOLTAGE == 1 && WM_CHANNEL_COUNT == 2,
 /* One foreground writer. Keep the page off the interruptible call stack. */
 static uint8_t image[WM_SETTINGS_PAGE_SIZE];
 
-/* First-board, five-channel captures. See docs/bench-measurements.md.
- * Use the unloaded current offset at the same input voltage as the load
- * tests. ADC coordinates are absolute counts multiplied by 16. */
+/* First-board measurements in docs/bench-measurements.md. ADC coordinates
+ * are absolute counts multiplied by 16. Each build uses the meter curve
+ * from the same bench session as its stream calibration, if available. */
 static const wm_settings_t board_defaults = {
+#if WM_FAST_DUAL_ADC
+    .channel = {
+        [WM_CURRENT] = {
+            .has_zero = true, .zero_q4 = 1584U,
+            .a = {.value = 1000U, .adc_q4 = 1867U},
+            .b = {.value = 5000U, .adc_q4 = 2999U},
+        },
+        [WM_VOLTAGE] = {
+            .has_zero = true, .zero_q4 = 301U,
+            .a = {.value = 24186U, .adc_q4 = 29883U},
+        },
+    },
+    /* Paired codes are ordered 10 kHz, 100 kHz. */
+    .fast = {
+        [WM_CURRENT] = {
+            .has_zero = true, .zero_q4 = {1522U, 1824U},
+            .a = {.value = 1000U, .adc_q4 = {1808U, 2102U}},
+            .b = {.value = 5000U, .adc_q4 = {2944U, 3212U}},
+        },
+        [WM_VOLTAGE] = {
+            .has_zero = true, .zero_q4 = {33U, 326U},
+            .a = {.value = 24186U, .adc_q4 = {29837U, 29575U}},
+        },
+    },
+    .fast_dual = true,
+#else
     .channel = {
         [WM_CURRENT] = {
             .has_zero = true, .zero_q4 = 1597U,
@@ -42,6 +75,7 @@ static const wm_settings_t board_defaults = {
             .a = {.value = 24182U, .adc_q4 = 29885U},
         },
     },
+#endif
     .font_policy = WM_FONT_SMALL
 };
 
@@ -152,10 +186,12 @@ static uint32_t select_pages(wm_store_t *store)
 {
     const uint8_t *main = wm_settings_flash_page(MAIN_PAGE);
     const uint8_t *backup = wm_settings_flash_page(BACKUP_PAGE);
-    wm_settings_t a, b;
+    /* Acquisition is paused and saves have already copied their candidate.
+     * Decode main in place to keep only one spare settings record on stack. */
+    wm_settings_t alternate;
     store->health = WM_STORE_OK;
-    store->main = decode(main, &a);
-    store->backup = decode(backup, &b);
+    store->main = decode(main, &store->committed);
+    store->backup = decode(backup, &alternate);
     bool main_valid = store->main == WM_PAGE_VALID;
     bool backup_valid = store->backup == WM_PAGE_VALID;
     bool use_backup = !main_valid && backup_valid;
@@ -190,12 +226,18 @@ static uint32_t select_pages(wm_store_t *store)
     }
     if (!store->has_record)
     {
-        store->committed = board_defaults;
         store->factory_current = import_factory_current(&store->committed);
+        if (!store->factory_current)
+        {
+            store->committed = board_defaults;
+        }
         store->generation = 0;
         return 0;
     }
-    store->committed = use_backup ? b : a;
+    if (use_backup)
+    {
+        store->committed = alternate;
+    }
     store->generation = read32((use_backup ? backup : main) + 8);
     return use_backup ? BACKUP_PAGE : MAIN_PAGE;
 }
@@ -232,18 +274,16 @@ static bool import_factory_current(wm_settings_t *settings)
     }
 
     /* Q12.4 is 16 times the mean, so round each absolute sum / 4 once. */
-    wm_settings_t candidate = *settings;
-    candidate.channel[WM_CURRENT] = (wm_channel_cal_t){
+    *settings = board_defaults;
+    /* The factory fixture did not measure fast streams. Let the receiver
+     * use this unit's factory current curve until it gets matching points. */
+    settings->fast[WM_CURRENT] = (wm_fast_cal_t){0};
+    settings->channel[WM_CURRENT] = (wm_channel_cal_t){
         .has_zero = true, .zero_q4 = (zero + 2U) / 4U,
         .a = {.value = 5000U, .adc_q4 = (a + 2U) / 4U},
         .b = {.value = 10000U, .adc_q4 = (b + 2U) / 4U}
     };
-    if (!wm_curves_prepare(NULL, &candidate))
-    {
-        return false;
-    }
-    *settings = candidate;
-    return true;
+    return wm_curves_prepare(NULL, settings);
 }
 
 static uint32_t factory_estimate_ma(uint32_t delta)
@@ -294,7 +334,7 @@ static void encode(const wm_settings_t *settings, uint32_t generation)
     write32(image + 4, SETTINGS_VERSION);
     write32(image + 8, generation);
     image[12] = settings->font_policy;
-    image[13] = 0;
+    image[13] = settings->fast_dual ? FAST_DUAL_FLAG : 0;
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
         const wm_channel_cal_t *channel = &settings->channel[i];
@@ -305,6 +345,18 @@ static void encode(const wm_settings_t *settings, uint32_t generation)
         write16(points + 4, channel->a.adc_q4);
         write32(points + 8, channel->b.value);
         write16(points + 12, channel->b.adc_q4);
+
+        const wm_fast_cal_t *fast = &settings->fast[i];
+        uint8_t *stream = image + FAST_OFFSET + FAST_STRIDE * i;
+        image[13] |= (unsigned)fast->has_zero << (FAST_ZERO_BIT + i);
+        write32(stream + 4, fast->a.value);
+        write32(stream + 12, fast->b.value);
+        for (unsigned j = 0; j < 2; ++j)
+        {
+            write16(stream + 2 * j, fast->zero_q4[j]);
+            write16(stream + 8 + 2 * j, fast->a.adc_q4[j]);
+            write16(stream + 16 + 2 * j, fast->b.adc_q4[j]);
+        }
     }
     write32(image + CRC_OFFSET, wm_store_crc32(image, CRC_OFFSET));
 }
@@ -320,16 +372,21 @@ static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings)
     {
         return WM_PAGE_INVALID;
     }
-    if (read32(page + 4) > SETTINGS_VERSION)
+    uint32_t version = read32(page + 4);
+    if (version > SETTINGS_VERSION)
     {
         return WM_PAGE_NEWER;
     }
-    if (read32(page + 4) != SETTINGS_VERSION || (page[13] & ~3U) ||
-        !erased(page + 14, 2) || !erased(page + 0x38, CRC_OFFSET - 0x38))
+    /* A valid v1 page stays v1 through boot and mirror repair. Only an
+     * explicit save emits the upgraded image and advances the generation. */
+    unsigned end = version == 1 ? FAST_OFFSET : V2_END;
+    if (!version || (page[13] & ~(version == 1 ? 3U : 31U)) ||
+        !erased(page + 14, 2) || !erased(page + end, CRC_OFFSET - end))
     {
         return WM_PAGE_INVALID;
     }
     settings->font_policy = page[12];
+    settings->fast_dual = (page[13] & FAST_DUAL_FLAG) != 0;
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
         const uint8_t *zero = page + 0x10 + 4 * i;
@@ -343,6 +400,23 @@ static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings)
         channel->zero_q4 = read16(zero);
         channel->a = (wm_reference_t){read32(points), read16(points + 4)};
         channel->b = (wm_reference_t){read32(points + 8), read16(points + 12)};
+
+        wm_fast_cal_t *fast = &settings->fast[i];
+        if (version == 1)
+        {
+            *fast = (wm_fast_cal_t){0};
+            continue;
+        }
+        const uint8_t *stream = page + FAST_OFFSET + FAST_STRIDE * i;
+        fast->has_zero = (page[13] & (1U << (FAST_ZERO_BIT + i))) != 0;
+        fast->a.value = read32(stream + 4);
+        fast->b.value = read32(stream + 12);
+        for (unsigned j = 0; j < 2; ++j)
+        {
+            fast->zero_q4[j] = read16(stream + 2 * j);
+            fast->a.adc_q4[j] = read16(stream + 8 + 2 * j);
+            fast->b.adc_q4[j] = read16(stream + 16 + 2 * j);
+        }
     }
     return wm_curves_prepare(NULL, settings) ? WM_PAGE_VALID : WM_PAGE_INVALID;
 }

@@ -91,7 +91,7 @@ With this encoding, a solid screen needs 2,400 run bytes plus 20 header bytes. T
 
 A conversion is one ADC reading. A scan, also called a DMA round, is one pass through the active channel table. A history entry pairs two filtered values from one scan. A measurement log window groups raw samples from multiple complete scans.
 
-**D5 — Two tables with one-way selection.** Keep the 12 MHz ADC clock. Each conversion takes the selected sampling time plus 12.5 ADC cycles. Ranks below are one-based. Pass zero-based indices to the GD32 driver. Bind filter state and calibration to physical channels so a change of rank never changes their meaning.
+**D5 — Two acquisition tables.** Keep the 12 MHz ADC clock. Each conversion takes the selected sampling time plus 12.5 ADC cycles. Ranks below are one-based. Pass zero-based indices to the GD32 driver. Bind filter state and calibration to physical channels so a change of rank never changes their meaning.
 
 **Full table** — normal meter operation, power-on default. Continuous scans use 239.5 sampling cycles per input. Each conversion takes 21 µs, so five conversions take 105 µs per round, about 9,524 samples/s per channel. Current follows voltage by 21 µs.
 
@@ -137,7 +137,7 @@ Conversion times exclude trigger latency. See the [dual ADC bench test](fast-dat
 | Dual, 100 kHz | 15 | 30 | 0 and 15 | 150 µs |
 | Dual, 200 kHz | 15 | 30 | 0 and 15 | 75 µs |
 
-**One-way transition.** Every application boot begins on the full table. Interactive metering, measurement CSV and ADC diagnostic CSV use that table. The only runtime table change is full → fast. Once `start_fast` is accepted, **only an MCU reboot can restore normal operation**. The mode lives in RAM and is independent of the USB session.
+**One-way transition.** Every application boot begins on the full table. Interactive metering, measurement CSV and ADC diagnostic CSV use that table. Direct calibration temporarily selects both fast rates and restores the full scan before replying. This leaves the USB console in interactive mode. Once `start_fast` is accepted, **only an MCU reboot can restore normal operation**. The mode lives in RAM and is independent of the USB session.
 
 1. Accept the command after normal startup and while calibration capture and flash writes are idle. If a previous ADC failure has disabled PWM, entering fast mode must leave it disabled. Immediately latch fast mode, freeze the commanded pulse width, stop normal stream production and disable command processing. Discard unread command bytes, even if they follow the command terminator in the same USB packet.
 2. Finish any in-flight LCD transfer, cancel all ordinary redraws and paint `PC STREAM MODE` once. Finish any started CSV line before sending binary data as specified in section 7. A stalled USB transmitter must not delay the ADC transition.
@@ -190,7 +190,7 @@ Each of voltage and current must support an optional zero and two optional refer
 
 **D2 — Units.** Use integer mV and mA in unsigned 32-bit fields for voltage and current references respectively. **ADC encoding.** Represent each persisted ADC value as unsigned Q12.4, the same format as history. A stored value of 16,000 means 1,000 ADC counts. A presence bit per zero point distinguishes measured zero from absent zero. Debug CSV reports ordinary integer ADC counts.
 
-**D3 — First boot.** Without saved settings, use the [first-board calibration](bench-measurements.md#default-calibration) for voltage at 0 and 24,182 mV. Prefer the meter's factory current points at 0, 5,000 and 10,000 mA. If unavailable or invalid, use the first-board unloaded, 1,000 mA and 5,000 mA points at 24 V. The 3 A check is independent. Values above the highest references are extrapolated. Enable current, power, charge and measurement CSV immediately. Use the nominal rules below when a channel has no A or B reference.
+**D3 — First boot.** Without saved settings, use the first-board voltage references at zero and [24,182 mV for sequential builds](bench-measurements.md#default-calibration) or [24,186 mV for dual ADC builds](bench-measurements.md#dual-adc-calibration). Prefer the meter's factory current points at 0, 5,000 and 10,000 mA. If unavailable or invalid, use the first-board unloaded, 1,000 mA and 5,000 mA points at 24 V. Dual ADC defaults include matching 10 and 100 kHz points for each channel using first-board data. Leave fast current points empty on factory import. The 3 A check is independent. Values above the highest references are extrapolated. Enable current, power, charge and measurement CSV immediately. Use the nominal rules below when a channel has no A or B reference.
 
 **Partial calibration.** Resolve each channel independently. Let `x` be its ADC value and `z` its recorded zero, or zero counts when no zero is present. Use ordinary counts including any fractional part. Reject a zero at the upper rail.
 
@@ -503,17 +503,21 @@ Operate on a RAM working copy with a separate last-committed copy. Commands run 
 
 **Deferred calibration.** `slow_sample` uses 9,524 consecutive full scans (1,000,020 µs nominal) for both channels. Freeze the raw sums and extrema at that boundary even if the console stalls. Report ADC means rounded to 1/16 count, calibrated mV and mA from the unrounded raw means, and raw minimum and maximum. Flag each channel that reaches 4,095 as clipped. Abort on a scan failure or USB session loss. The command leaves the working points and curve revision unchanged.
 
-The four `_set` commands accept the positive integer reference followed by the absolute ADC count with up to four decimal places. Round once to the nearest 1/16 count and reject codes at either rail. Apply the same ordering and curve validation as a capture. No new sample or flash write occurs.
+The four `_set` commands accept the positive integer reference followed by the absolute ADC count with up to four decimal places. Round once to the nearest 1/16 count and reject codes at either rail. Apply the same ordering and curve validation as a capture. No new sample or flash write occurs. Manual edits and zero shifts leave the fast points and their reference values untouched.
 
-**Zero shift.** Use the same 953 scans as a normal zero capture. In signed sixteenths of a count, add the new zero minus the working zero (zero counts if absent) to the ADC coordinate of each populated reference on that channel. Keep physical values and missing references unchanged. Reject the whole change if either coordinate would leave the ADC range or the curve fails validation. With no references, use the normal zero-only rules, including the fixed 160 A full-scale endpoint for current. Report the resulting channel and leave persistence to `calib_save`.
+**Zero shift.** Use only the 953 normal scans. In signed sixteenths of a count, add the new zero minus the working zero (zero counts if absent) to the ADC coordinate of each populated reference on that channel. Keep physical values and missing references unchanged. Reject the whole change if either coordinate would leave the ADC range or the curve fails validation. With no references, use the normal zero-only rules, including the fixed 160 A full-scale endpoint for current. Report the resulting channel and leave persistence to `calib_save`.
 
 **Direct capture procedure**
 
-1. The operator establishes a stable known input and submits the command. Capture a fresh 100 ms of raw codes for the requested rank, using a nonblocking request to the acquisition task. Reject changes, saves and stream starts while capture is pending. Abort on scan failure or USB session loss.
-2. Compute `round(16 × sum / count)` in wide arithmetic. Reject missing or faulty scans, saturation at the upper rail, invalid units, overflow and inconsistent points. Code zero is allowed for a zero capture. Report the observed minimum and maximum so the operator can assess stability. Establish an acceptable noise span from bench measurements before adding an automatic rejection threshold.
+Ordinary voltage and current zero, A and B use the same transaction. Pause servo pulses at the next frame boundary and ignore 32 normal scans to let an active pulse finish. Take 953 fresh normal scans. At a DMA boundary stop the meter, select the streaming ADC arrangement at 10 kHz, then repeat at 100 kHz. At each rate discard the first 10 ms and average exactly 100 ms (1,000 and 10,000 pairs). Ignore unused pairs in the final DMA half. Do not enqueue calibration data for USB. The display can pause and charge integration skips the gap.
+
+On completion or interruption, restore the five-rank table before resuming pulses. A real ADC fault leaves PWM disabled as usual. Capture the same physical value for both fast endpoints independently of the editable meter reference. Only one ADC arrangement is stored. The first successful capture with a different arrangement starts a fresh pair of fast curves in the working copy.
+
+1. The operator establishes a stable known input and submits the command. Keep the reference fixed for all three acquisitions. Reject changes, saves and stream starts while capture is pending. Abort on scan failure or USB session loss.
+2. Compute `round(16 × sum / count)` in wide arithmetic. Reject missing or faulty scans, saturation at the upper rail, invalid units, overflow and inconsistent points. Code zero is allowed for a zero capture. Report all three means and the normal scan minimum and maximum so the operator can assess stability. Establish an acceptable noise span from bench measurements before adding an automatic rejection threshold.
 3. Apply the candidate coefficients together at the next scan boundary, then report the accepted values. On failure retain the previous working copy. Let the operator check the screen or start and stop a log before saving. The calibration path must write only through the settings backend.
 
-**Clearing an individual point.** For example, `calib_clear curr b` removes current reference B, leaving zero and A intact. Clear both the ADC and physical fields of an A or B reference. Clearing a zero removes its presence flag and stored code. Recompute the curve using section 4, including the zero-only rule when the last reference is cleared. Reject invalid arguments without changing the working copy. `calib_cancel` undoes pending edits and `calib_save` persists them. Clearing a point requires neither an ADC capture nor a flash erase.
+**Clearing an individual point.** For example, `calib_clear curr b` removes current reference B from all three sets, leaving zero and A intact. Clear both the ADC and physical fields of an A or B reference. Clearing a zero removes its presence flag and stored code. Recompute the curve using section 4, including the zero-only rule when the last reference is cleared. Reject invalid arguments without changing the working copy. `calib_cancel` undoes pending edits and `calib_save` persists them. Clearing a point requires neither an ADC capture nor a flash erase.
 
 After successful destruction, invalidate the committed RAM copy, keep the current measurement coefficients only until reboot, and reject subsequent save attempts until reboot. Report the partial outcome if either erase fails. A surviving valid page will restore its peer on reboot. A reset during destruction may therefore preserve the old settings.
 
@@ -556,17 +560,17 @@ The first expansion adds 33 KiB. Relocating adds another 23 KiB, including page 
 - Update `bootloader/py_tool/fw_update.py`, its validation shared with `stamp_image.py`, size reporting, loader notes and tests that assume a fixed page count. Test exact-limit images, one byte over, reset vectors, CRC and a last-page write that stops before page 126.
 - Select the layout before first installation if possible. The currently built loader enforces its compiled range. An expanded build requires a matching loader installed separately. The application-only HID update cannot replace the loader.
 
-### Proposed version 1 page layout
+### Version 2 page layout
 
 Both pages must be byte-for-byte mirrors after a successful save. Encode little-endian fields explicitly. Use `0xFF` for all reserved bytes. The generation counter resolves interrupted saves where both pages are valid but different. It changes independently of the schema version.
 
 | Offset | Size | Encoding and meaning |
 | --- | ---: | --- |
 | `0x000` | 4 | `uint32_t` magic `0x35314D57`, ASCII `WM15` in byte order |
-| `0x004` | 4 | `uint32_t` configuration version, initially 1 |
+| `0x004` | 4 | `uint32_t` configuration version, 2 for new writes |
 | `0x008` | 4 | `uint32_t` generation, initially 1, incremented on each changed save |
 | `0x00C` | 1 | `uint8_t` [boot font policy](#layout-selection-and-text), 0 random, 1 knob, 2 always small, 3 always large |
-| `0x00D` | 1 | Zero presence flags, bit 0 current, bit 1 voltage, other bits zero |
+| `0x00D` | 1 | Zero flags for meter current and voltage in bits 0 and 1, fast current and voltage in bits 2 and 3. Bit 4 indicates dual ADC fast samples. Bits 5-7 are zero. |
 | `0x00E` | 2 | Reserved |
 | `0x010` | 2 | Current zero, `uint16_t` Q12.4 ADC value |
 | `0x012` | 2 | Reserved |
@@ -576,8 +580,14 @@ Both pages must be byte-for-byte mirrors after a successful save. Encode little-
 | `0x020` | 8 | Current B |
 | `0x028` | 8 | Voltage A |
 | `0x030` | 8 | Voltage B |
-| `0x038` | 964 | Reserved through `0x3FB` |
+| `0x038` | 20 | Fast current |
+| `0x04C` | 20 | Fast voltage |
+| `0x060` | 924 | Reserved through `0x3FB` |
 | `0x3FC` | 4 | `uint32_t` CRC-32 over the preceding 1,020 bytes |
+
+Each fast channel stores a pair of Q12.4 zero codes at +0, the A reference in mA or mV at +4 and its codes at +8, then the B reference at +12 and its codes at +16. Code pairs are two unsigned 16-bit integers in 10 kHz, 100 kHz order. Physical references are unsigned 32-bit integers. A missing fast reference has a zero value and two zero codes. Clear bit 4 if neither fast channel contains a point.
+
+Version 1 has only bits 0 and 1 in the flags byte and reserves the range from `0x038` through `0x3FB`. Read those pages with empty fast points. Mirror repair preserves the original bytes. The next explicit save writes version 2, which older firmware treats as an unsupported newer schema.
 
 Each eight-byte point contains `uint32_t` mA or mV at +0, `uint16_t` Q12.4 ADC value at +4 and two reserved bytes at +6. Encode absent data fields as zero. Preserve reserved bytes as specified. Assert byte offsets and lengths in tests. Do not serialize compiler padding.
 

@@ -14,6 +14,10 @@
 #define WM_FAST_CONVERSION_NS(hz)    (WM_FAST_SHORT_SAMPLE(hz) ? 4500U : 7000U)
 #define WM_FAST_CURRENT_DELAY_NS(hz) (WM_FAST_DUAL_ADC ? 0U : WM_FAST_CONVERSION_NS(hz))
 
+/* Measured endpoints for the PC receiver's frequency interpolation. */
+#define WM_CAL_LOW_HZ            10000U
+#define WM_CAL_HIGH_HZ          100000U
+
 /* One short USB packet per completed half. WORDS always counts 16-bit
  * codes passed to the runtime, even for packed 32-bit DMA transfers. */
 #define WM_FAST_BATCH_PAIRS      15U

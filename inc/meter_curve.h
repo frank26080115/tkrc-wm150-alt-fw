@@ -20,6 +20,13 @@ typedef struct
     wm_curve_t channel[WM_CHANNEL_COUNT];
 } wm_curves_t;
 
+/* Expose the three measured sets in zero/A/B order. Fast codes share
+ * their own reference values, independent of manual meter edits. */
+typedef enum { WM_CAL_METER, WM_CAL_LOW, WM_CAL_HIGH, WM_CAL_COUNT } wm_cal_mode_t;
+wm_channel_cal_t wm_calibration_points(const wm_settings_t *settings, wm_channel_t channel,
+                                       wm_cal_mode_t mode);
+bool wm_has_fast_calibration(const wm_settings_t *settings);
+
 /* Foreground only. On failure leave out unchanged. Pass NULL to validate only. */
 bool wm_curves_prepare(wm_curves_t *out, const wm_settings_t *settings);
 

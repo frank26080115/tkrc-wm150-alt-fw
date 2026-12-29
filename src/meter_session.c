@@ -20,7 +20,7 @@ static void accumulate(wm_capture_stats_t *stats, uint16_t code);
 static bool editable(const wm_session_t *s);
 static bool valid_point(wm_channel_t channel, wm_point_t point);
 static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
-                      uint32_t value, uint16_t adc_q4, bool present);
+                      uint32_t value, uint16_t adc_q4, bool present, const uint16_t *fast_q4);
 static bool shift_reference(wm_reference_t *ref, int32_t delta_q4);
 static bool preview(wm_session_t *s, const wm_settings_t *candidate);
 
@@ -167,7 +167,8 @@ bool wm_capture_finish(wm_session_t *s)
         return true;
     }
     return set_point(s, capture->channel, capture->point, capture->value,
-                     wm_capture_mean_q4(capture, capture->channel), true);
+                     wm_capture_mean_q4(capture, capture->channel), true,
+                     capture->has_fast ? capture->fast_q4 : NULL);
 }
 
 void wm_capture_abort(wm_session_t *s)
@@ -184,12 +185,12 @@ bool wm_session_set_reference(wm_session_t *s, wm_channel_t channel, wm_point_t 
 {
     return editable(s) && valid_point(channel, point) && point != WM_POINT_ZERO &&
            reference.value && reference.adc_q4 && reference.adc_q4 < WM_ADC_Q4_MAX &&
-           set_point(s, channel, point, reference.value, reference.adc_q4, true);
+           set_point(s, channel, point, reference.value, reference.adc_q4, true, NULL);
 }
 
 bool wm_session_clear(wm_session_t *s, wm_channel_t channel, wm_point_t point)
 {
-    return editable(s) && valid_point(channel, point) && set_point(s, channel, point, 0, 0, false);
+    return editable(s) && valid_point(channel, point) && set_point(s, channel, point, 0, 0, false, NULL);
 }
 
 bool wm_session_cancel(wm_session_t *s)
@@ -208,16 +209,19 @@ bool wm_session_calibration_dirty(const wm_session_t *s)
     /* Compare values only. RAM structs may contain padding. */
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
-        const wm_channel_cal_t *a = &s->working.channel[i];
-        const wm_channel_cal_t *b = &s->store.committed.channel[i];
-        if (a->has_zero != b->has_zero || a->zero_q4 != b->zero_q4 ||
-            a->a.value != b->a.value || a->a.adc_q4 != b->a.adc_q4 ||
-            a->b.value != b->b.value || a->b.adc_q4 != b->b.adc_q4)
+        for (unsigned mode = 0; mode < WM_CAL_COUNT; ++mode)
         {
-            return true;
+            wm_channel_cal_t a = wm_calibration_points(&s->working, i, mode);
+            wm_channel_cal_t b = wm_calibration_points(&s->store.committed, i, mode);
+            if (a.has_zero != b.has_zero || a.zero_q4 != b.zero_q4 ||
+                a.a.value != b.a.value || a.a.adc_q4 != b.a.adc_q4 ||
+                a.b.value != b.b.value || a.b.adc_q4 != b.b.adc_q4)
+            {
+                return true;
+            }
         }
     }
-    return false;
+    return s->working.fast_dual != s->store.committed.fast_dual;
 }
 
 bool wm_session_stage_layout(wm_session_t *s, wm_font_policy_t policy)
@@ -245,7 +249,7 @@ static bool valid_point(wm_channel_t channel, wm_point_t point)
 }
 
 static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
-                      uint32_t value, uint16_t adc_q4, bool present)
+                      uint32_t value, uint16_t adc_q4, bool present, const uint16_t *fast_q4)
 {
     wm_settings_t candidate = s->working;
     wm_channel_cal_t *cal = &candidate.channel[channel];
@@ -268,6 +272,35 @@ static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
     {
         wm_reference_t *ref = point == WM_POINT_A ? &cal->a : &cal->b;
         *ref = (wm_reference_t){value, adc_q4};
+    }
+    /* A live capture replaces one matched pair. Never mix sequential
+     * and simultaneous acquisition in the same bank. Manual references
+     * and zero_shift affect the meter only, even across firmware changes. */
+    if (fast_q4 || !present)
+    {
+        if (fast_q4 && candidate.fast_dual != WM_FAST_DUAL_ADC)
+        {
+            for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
+            {
+                candidate.fast[i] = (wm_fast_cal_t){0};
+            }
+        }
+        wm_fast_cal_t *f = &candidate.fast[channel];
+        uint16_t *codes = f->zero_q4;
+        if (point == WM_POINT_ZERO)
+        {
+            f->has_zero = present;
+        }
+        else
+        {
+            wm_fast_reference_t *ref = point == WM_POINT_A ? &f->a : &f->b;
+            ref->value = value;
+            codes = ref->adc_q4;
+        }
+        codes[0] = present ? fast_q4[0] : 0;
+        codes[1] = present ? fast_q4[1] : 0;
+        candidate.fast_dual = present ? WM_FAST_DUAL_ADC :
+                              candidate.fast_dual && wm_has_fast_calibration(&candidate);
     }
     return preview(s, &candidate);
 }

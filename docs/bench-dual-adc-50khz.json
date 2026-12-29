@@ -1,0 +1,34 @@
+{
+  "format": "wm150-v1",
+  "firmware": "v2.1",
+  "rate_hz": 50000,
+  "current_delay_ns": 0,
+  "adc_bits": 12,
+  "bytes_per_pair": 4,
+  "tags": ["V_lo6", "V_hi6", "I_lo6", "I_hi6"],
+  "voltage_mV": {
+    "source": "measured",
+    "points": [[18.8125, 0], [1867.6875, 24186]]
+  },
+  "current_mA": {
+    "source": "measured",
+    "points": [[99, 0], [116.6875, 1000], [187.4375, 5000]]
+  },
+  "calibration": {
+    "rates_hz": [10000, 100000],
+    "slow_scan_us": 105,
+    "unsaved": false,
+    "dual": true,
+    "fast_dual": true,
+    "voltage_mV": {
+      "slow": [[18.8125, 0], [1867.6875, 24186], null],
+      "low": [[2.0625, 0], [1864.8125, 24186], null],
+      "high": [[20.375, 0], [1848.4375, 24186], null]
+    },
+    "current_mA": {
+      "slow": [[99, 0], [116.6875, 1000], [187.4375, 5000]],
+      "low": [[95.125, 0], [113, 1000], [184, 5000]],
+      "high": [[114, 0], [131.375, 1000], [200.75, 5000]]
+    }
+  }
+}
