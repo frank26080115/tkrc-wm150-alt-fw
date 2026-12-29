@@ -12,6 +12,8 @@ import time
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
+SAMPLE_RATES = (10000, 20000, 25000, 40000, 50000, 100000)
+HEADER_RATES = SAMPLE_RATES + (200000,)  # Also read existing experimental streams.
 HISTORY = 60  # seconds of full-rate data retained for inspection
 DEFAULT_SPAN = 10.0
 TAGS = ["V_lo6", "V_hi6", "I_lo6", "I_hi6"]
@@ -32,7 +34,7 @@ def autodetect(ports):
     return matches[0]
 
 
-def start_stream(port, cancelled):
+def start_stream(port, cancelled, sample_rate=None):
     """Complete the console handshake without consuming any binary samples."""
     def receive(expected=None):
         deadline = time.monotonic() + 5
@@ -53,6 +55,9 @@ def start_stream(port, cancelled):
                 return
         raise ValueError("Oversized WM150 stream header")
 
+    if sample_rate is not None and (type(sample_rate) is not int or sample_rate not in SAMPLE_RATES):
+        raise ValueError("Unsupported sample rate")
+    command = b"start_fast" if sample_rate is None else f"start_fast {sample_rate}".encode("ascii")
     try:
         receive(b"> ")
     except TimeoutError:
@@ -62,15 +67,20 @@ def start_stream(port, cancelled):
         receive(b"> ")
     if cancelled.is_set():
         raise InterruptedError("Capture cancelled")
-    port.write(b"start_fast\r")
-    receive(b"start_fast\r\nOK\r\n")
-    return receive()
+    port.write(command + b"\r")
+    receive(command + b"\r\nOK\r\n")
+    header = receive()
+    if not isinstance(header, dict) or "rate_hz" not in header:
+        raise ValueError("Unsupported WM150 stream header")
+    if sample_rate is not None and header["rate_hz"] != sample_rate:
+        raise ValueError(f"Requested {sample_rate} Hz, meter reported {header['rate_hz']} Hz")
+    return header
 
 
 def calibration(header):
     """Build monotonic code-to-SI lookups, including last-segment extrapolation."""
     if (not isinstance(header, dict) or header.get("format") != "wm150-v1"
-            or header.get("rate_hz") not in (50000, 100000)
+            or type(header.get("rate_hz")) is not int or header["rate_hz"] not in HEADER_RATES
             or header.get("tags") != TAGS or header.get("bytes_per_pair") != 4
             or header.get("adc_bits") != 12 or type(header.get("current_delay_ns")) is not int
             or not 0 <= header["current_delay_ns"] < 1e9 / header["rate_hz"]):
@@ -250,7 +260,7 @@ class Capture(C.QThread):
                 return
             import serial
             with serial.Serial(args.port, 115200, timeout=.05, write_timeout=1) as port:
-                # On Windows request room for scheduler jitter at 400 kB/s.
+                # On Windows request room for scheduler jitter at up to 800 kB/s.
                 if hasattr(port, "set_buffer_size"):
                     try:
                         port.set_buffer_size(rx_size=256 * 1024)
@@ -260,7 +270,7 @@ class Capture(C.QThread):
                 if args.attach:
                     header = json.loads(args.attach.read_text(encoding="utf-8"))
                 else:
-                    header = start_stream(port, self.stop)
+                    header = start_stream(port, self.stop, args.sample_rate)
                 self.receive(header, port)
         except InterruptedError:
             if not self.stop.is_set():
@@ -690,6 +700,8 @@ def arguments(argv=None):
     parser.add_argument("-p", "--port", dest="explicit", metavar="PORT", help="alternative to the positional port")
     parser.add_argument("-l", "--log", type=Path, help="new CSV or .bin file plus .json metadata")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sample-rate", type=int, choices=SAMPLE_RATES,
+                       help="request a pair rate in Hz (omit for the firmware default)")
     group.add_argument("--fake", action="store_true", help="simulate a pulsed load without USB")
     group.add_argument("--attach", type=Path, metavar="HEADER.json",
                        help="join a running stream using its previously saved header")

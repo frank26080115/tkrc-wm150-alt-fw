@@ -5,6 +5,9 @@ import json
 import math
 from time import monotonic
 
+SAMPLE_RATES = (10000, 20000, 25000, 40000, 50000, 100000)
+HEADER_RATES = SAMPLE_RATES + (200000,)  # Also read existing experimental streams.
+
 
 class PairCounter:
     """Only tag order matters for counting. All 12-bit values are valid."""
@@ -54,14 +57,17 @@ def read_header(port, cancelled=None):
         if line.endswith(b"\n"):
             header = json.loads(line.decode("ascii"))
             if (not isinstance(header, dict) or header.get("format") != "wm150-v1"
-                    or header.get("rate_hz") not in (50000, 100000)):
+                    or type(header.get("rate_hz")) is not int or header["rate_hz"] not in HEADER_RATES):
                 raise ValueError("Unsupported WM150 header")
             return header
     raise ValueError("Oversized WM150 stream header")
 
 
-def start_stream(port, cancelled=None):
+def start_stream(port, cancelled=None, sample_rate=None):
     """Enter terminal fast mode from a fresh console and read its metadata."""
+    if sample_rate is not None and (type(sample_rate) is not int or sample_rate not in SAMPLE_RATES):
+        raise ValueError("Unsupported sample rate")
+    command = b"start_fast" if sample_rate is None else f"start_fast {sample_rate}".encode("ascii")
     try:
         expect(port, b"> ", cancelled)
     except TimeoutError:
@@ -72,14 +78,25 @@ def start_stream(port, cancelled=None):
         expect(port, b"> ", cancelled)
     if cancelled and cancelled.is_set():
         raise InterruptedError("Capture cancelled")
-    port.write(b"start_fast\r")
-    expect(port, b"start_fast\r\nOK\r\n", cancelled)
-    return read_header(port, cancelled)
+    port.write(command + b"\r")
+    expect(port, command + b"\r\nOK\r\n", cancelled)
+    header = read_header(port, cancelled)
+    if sample_rate is not None and header["rate_hz"] != sample_rate:
+        raise ValueError(f"Requested {sample_rate} Hz, meter reported {header['rate_hz']} Hz")
+    return header
 
 
-def measure(port, seconds, attach=False):
+def measure(port, seconds, attach=False, sample_rate=None):
+    if attach and sample_rate is not None:
+        raise ValueError("Cannot select a sample rate on an active stream")
+    # At 200 kHz a 4 KiB receive buffer covers just over 5 ms of Windows jitter.
+    if hasattr(port, "set_buffer_size"):
+        try:
+            port.set_buffer_size(rx_size=256 * 1024)
+        except OSError:
+            pass  # Some CDC drivers manage their own buffers.
     port.dtr = True
-    header = None if attach else start_stream(port)
+    header = None if attach else start_stream(port, sample_rate=sample_rate)
 
     counter = PairCounter()
     deadline = monotonic() + 5
@@ -101,31 +118,41 @@ def measure(port, seconds, attach=False):
     return counter, end - start, header
 
 
-def main():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
         epilog="Check the servo first. The meter holds PWM and ignores the knob until MCU reset.")
     parser.add_argument("port", help="CDC port, e.g. COM5 or /dev/ttyACM0")
     parser.add_argument("--seconds", type=float, default=60, help="measurement duration (default 60)")
     parser.add_argument("--rate", type=float, help="override header rate for comparison, or supply it on attach")
-    parser.add_argument("--attach", action="store_true", help="already streaming, send no command")
-    args = parser.parse_args()
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sample-rate", type=int, choices=SAMPLE_RATES,
+                       help="request a pair rate in Hz (omit for the firmware default)")
+    group.add_argument("--attach", action="store_true", help="already streaming, send no command")
+    args = parser.parse_args(argv)
     if not all(math.isfinite(n) and n > 0 for n in (args.seconds, args.rate) if n is not None):
         parser.error("--seconds and --rate must be finite and positive")
+    return args
 
+
+def main():
+    args = arguments()
     try:
         import serial
     except ImportError:
-        parser.error("Install pySerial with python -m pip install pyserial")
+        raise SystemExit("Install pySerial with python -m pip install pyserial") from None
 
     print(f"Measuring {args.seconds:g} s after 1 s warm-up. PWM stays held until MCU reset.",
           flush=True)
     try:
         with serial.Serial(args.port, 115200, timeout=0.05, write_timeout=1,
                            xonxoff=False, rtscts=False, dsrdtr=False) as port:
-            count, elapsed, header = measure(port, args.seconds, args.attach)
+            count, elapsed, header = measure(port, args.seconds, args.attach, args.sample_rate)
     except (OSError, ValueError) as error:
         raise SystemExit(f"Capture failed. {error}") from error
 
+    if header:
+        print(f"Header reports {header['rate_hz']:,} pairs/s, "
+              f"current delay {header.get('current_delay_ns', 'unknown')} ns")
     actual = count.pairs / elapsed
     print(f"{count.pairs:,} pairs in {elapsed:.6f} s = {actual:,.3f} pairs/s")
     rate = args.rate or (header and header["rate_hz"])

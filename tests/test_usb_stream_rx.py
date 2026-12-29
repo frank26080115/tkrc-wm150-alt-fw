@@ -40,6 +40,19 @@ class ReceiverTests(unittest.TestCase):
             rx.start_stream(port, stop)
         self.assertEqual(len(commands), 1)
 
+    def test_invalid_sample_rate(self):
+        for options in (["125000"], ["200000"], ["50000", "--attach", "log.json"], ["50000", "--fake"]):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                rx.arguments(["--sample-rate", *options])
+        wire = io.BytesIO(b"> start_fast 25000\r\nOK\r\n" + json.dumps(rx.DEMO).encode() + b"\n")
+        commands = []
+        port = SimpleNamespace(read=wire.read, write=commands.append)
+        with self.assertRaises(ValueError):
+            rx.start_stream(port, Event(), 125000)
+        self.assertFalse(commands)
+        with self.assertRaisesRegex(ValueError, "50000"):
+            rx.start_stream(port, Event(), 25000)
+
     def test_port_selection(self):
         other = SimpleNamespace(device="COM1", vid=None, pid=None)
         meter = SimpleNamespace(device="COM3", vid=0x28E9, pid=0x018A)
@@ -89,9 +102,20 @@ class ReceiverTests(unittest.TestCase):
         np.testing.assert_array_equal(view, codes[:, -50000:])
 
     def test_serial_and_logs(self):
-        header = dict(rx.DEMO, rate_hz=100000, current_delay_ns=4500)
+        for rate, delay in ((50000, 7000), (100000, 4500), (50000, 0), (100000, 0), (200000, 0)):
+            with self.subTest(rate=rate, delay=delay):
+                self.check_serial_and_logs(rate, delay)
+
+    def test_selected_rate_and_logs(self):
+        for rate in (10000, 20000, 25000, 40000, 50000, 100000):
+            with self.subTest(rate=rate):
+                self.check_serial_and_logs(rate, 0, sample_rate=rate)
+
+    def check_serial_and_logs(self, rate, delay, sample_rate=None):
+        header = dict(rx.DEMO, rate_hz=rate, current_delay_ns=delay)
         payload = bytes.fromhex("0a 40 80 c0 00 58 bf ff")
-        wire = b"start_fast\r\nOK\r\n" + json.dumps(header).encode() + b"\n" + payload
+        command = b"start_fast\r" if sample_rate is None else f"start_fast {sample_rate}\r".encode()
+        wire = command + b"\nOK\r\n" + json.dumps(header).encode() + b"\n" + payload
 
         class Port:
             data = None
@@ -116,7 +140,9 @@ class ReceiverTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             for ext in ("csv", "bin"):
                 path = Path(tmp) / ("run." + ext)
-                args = SimpleNamespace(fake=False, port="COM3", log=path, attach=None)
+                options = [] if sample_rate is None else ["--sample-rate", str(sample_rate)]
+                with patch.dict("sys.modules", {"serial.tools": SimpleNamespace(list_ports=None)}):
+                    args = rx.arguments(["COM3", "--log", str(path), *options])
                 capture = rx.Capture(args)
                 errors, histories = [], []
                 capture.failed.connect(errors.append)
@@ -125,8 +151,10 @@ class ReceiverTests(unittest.TestCase):
                 with patch.dict("sys.modules", serial=SimpleNamespace(Serial=lambda *a, **kw: device)):
                     capture.run()
                 self.assertEqual(errors, [])
-                self.assertEqual(device.command, b"start_fast\r")
+                self.assertEqual(device.command, command)
                 self.assertEqual(histories[0].total, 2)
+                self.assertEqual(histories[0].rate, rate)
+                self.assertAlmostEqual(histories[0].delay, delay * 1e-9)
                 self.assertEqual(json.loads(Path(str(path) + ".json").read_text()), header)
                 if ext == "bin":
                     self.assertEqual(path.read_bytes(), payload)
@@ -137,7 +165,8 @@ class ReceiverTests(unittest.TestCase):
                     self.assertEqual(rows[0]["voltage_raw"], "10")
                     self.assertEqual(rows[1]["voltage_V"], "19.875000")
                     self.assertEqual(rows[1]["current_A"], "160.000000")
-                    self.assertEqual(rows[1]["current_time_s"], "0.000014500")
+                    self.assertEqual(rows[1]["voltage_time_s"], f"{1 / rate:.9f}")
+                    self.assertEqual(rows[1]["current_time_s"], f"{1 / rate + delay * 1e-9:.9f}")
                 capture.run()
                 self.assertIn("new file", errors[-1])
 
