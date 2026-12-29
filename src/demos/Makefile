@@ -2,6 +2,7 @@
 # application linker script, USB stack, toolchain and HID image stamp.
 override BUILD_DIR := build/demos
 override TARGET := $(BUILD_DIR)/wm150-demo
+PHOTO_DEMO := 1
 override C_SOURCES = src/demos/main.c src/demos/demo_cli.c src/demos/demo_screens.c \
     src/platform/system_clock.c src/init.c src/sys_utils.c src/version.c \
     src/middle/io_utils.c src/middle/ppm.c src/middle/spi.c src/middle/usb_cdc.c \
@@ -12,7 +13,7 @@ override C_SOURCES = src/demos/main.c src/demos/demo_cli.c src/demos/demo_screen
 include Makefile
 
 CPPFLAGS += -I$(BUILD_DIR)
-PICTURES := $(addprefix docs/pics/,new-meter-small.png new-meter-large.png old-meter.png new-pc-stream.png)
+PICTURES := $(addprefix src/demos/screens/,new-meter-small.png new-meter-large.png old-meter.png new-pc-stream.png)
 
 $(OBJECTS) $(TARGET).elf: src/demos/Makefile
 $(BUILD_DIR)/src/demos/demo_screens.o: $(BUILD_DIR)/screens.h

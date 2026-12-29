@@ -5,8 +5,9 @@ or reset. The readings are still images. The demo leaves the servo output
 disabled and does not sample the ADC or write settings.
 
 From the repository root, run `src\demos\build.bat` to build
-`build\demos\wm150-demo.bin`. The build uses the regular toolchain and
-Python with Pillow.
+`build\demos\wm150-demo.bin` for HID and `build\demos\wm150-demo.hex`
+for a programmer. The build uses the regular toolchain and Python with
+Pillow. Screens 5–8 use the original LCD captures in [screens](screens/).
 
 Run `src\demos\flash.bat` to build and upload through the HID bootloader.
 It detects the COM port automatically. Use `src\demos\flash.bat --port COM21`
