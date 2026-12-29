@@ -8,7 +8,7 @@
 void setup_display_spi1(void);
 void spi_transfer_word(uint16_t word);
 void spi_begin_transfer(void);
-bool spi_send_row(const uint16_t *pixels, unsigned count);
+bool spi_send_row(const uint16_t* pixels, unsigned count);
 bool spi_row_done(void);
 bool spi_bus_idle(void);
 bool spi_transfer_failed(void);

@@ -11,7 +11,7 @@ extern const uint32_t __vector_table[];
 
 uint32_t SystemCoreClock;
 
-static int wm150_clock_ready(void);
+static int  wm150_clock_ready(void);
 static void start_system_clock(void);
 static void start_oscillator(rcu_osci_type_enum source);
 
@@ -27,12 +27,12 @@ void SystemInit(void)
 
     /* Clear interrupt and sleep state inherited from the bootloader. */
     SysTick->CTRL = 0U;
-    SCB->SCR = 0U;
+    SCB->SCR      = 0U;
     NVIC->ICER[0] = UINT32_MAX;
     NVIC->ICER[1] = 0x0001FFFFU;
     NVIC->ICPR[0] = UINT32_MAX;
     NVIC->ICPR[1] = 0x0001FFFFU;
-    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    SCB->ICSR     = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
 
     /* Normal entry is from bootloader/Src/board.c with the PLL running.
      * Inspect the hardware BEFORE any rcu_deinit() or PLL reconfiguration.
@@ -65,18 +65,16 @@ static int wm150_clock_ready(void)
      * Require both to select PLL with HXTAL /1 x9.
      * AHB/APB1/APB2 = 72/36/72 MHz, ADC = 12 MHz, USB = 48 MHz.
      * APB1 timers still run at 72 MHz because APB1 is divided by two. */
-    const uint32_t ready = RCU_CTL_HXTALEN | RCU_CTL_HXTALSTB | RCU_CTL_PLLEN | RCU_CTL_PLLSTB;
-    const uint32_t fields = RCU_CFG0_SCS | RCU_CFG0_SCSS | RCU_CFG0_PLLSEL |
-                            RCU_CFG0_PREDV0 | RCU_CFG0_PLLMF | RCU_CFG0_PLLMF_4 |
-                            RCU_CFG0_AHBPSC | RCU_CFG0_APB1PSC | RCU_CFG0_APB2PSC |
-                            RCU_CFG0_ADCPSC | RCU_CFG0_ADCPSC_2 | RCU_CFG0_USBDPSC;
+    const uint32_t ready  = RCU_CTL_HXTALEN | RCU_CTL_HXTALSTB | RCU_CTL_PLLEN | RCU_CTL_PLLSTB;
+    const uint32_t fields = RCU_CFG0_SCS | RCU_CFG0_SCSS | RCU_CFG0_PLLSEL | RCU_CFG0_PREDV0 | RCU_CFG0_PLLMF |
+                            RCU_CFG0_PLLMF_4 | RCU_CFG0_AHBPSC | RCU_CFG0_APB1PSC | RCU_CFG0_APB2PSC | RCU_CFG0_ADCPSC |
+                            RCU_CFG0_ADCPSC_2 | RCU_CFG0_USBDPSC;
     /* The SDK supplies the ADC divisor unshifted, unlike the bus divisors. */
-    const uint32_t expected = RCU_CKSYSSRC_PLL | RCU_SCSS_PLL | RCU_PLLSRC_HXTAL |
-                              RCU_PLL_MUL9 | RCU_AHB_CKSYS_DIV1 | RCU_APB1_CKAHB_DIV2 |
-                              RCU_APB2_CKAHB_DIV1 | (RCU_CKADC_CKAPB2_DIV6 << 14) |
+    const uint32_t expected = RCU_CKSYSSRC_PLL | RCU_SCSS_PLL | RCU_PLLSRC_HXTAL | RCU_PLL_MUL9 | RCU_AHB_CKSYS_DIV1 |
+                              RCU_APB1_CKAHB_DIV2 | RCU_APB2_CKAHB_DIV1 | (RCU_CKADC_CKAPB2_DIV6 << 14) |
                               RCU_CKUSB_CKPLL_DIV1_5;
-    return (RCU_CTL & (ready | RCU_CTL_HXTALBPS)) == ready &&
-           (RCU_CFG0 & fields) == expected && (FMC_WS & FMC_WS_WSCNT) == WS_WSCNT_2;
+    return (RCU_CTL & (ready | RCU_CTL_HXTALBPS)) == ready && (RCU_CFG0 & fields) == expected &&
+           (FMC_WS & FMC_WS_WSCNT) == WS_WSCNT_2;
 }
 
 static void start_system_clock(void)

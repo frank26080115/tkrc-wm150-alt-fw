@@ -14,18 +14,18 @@
 // Page format
 // -----------------------------------------------------------------------------
 
-#define SETTINGS_MAGIC    0x35314D57U
-#define SETTINGS_VERSION  2U
+#define SETTINGS_MAGIC   0x35314D57U
+#define SETTINGS_VERSION 2U
 /* V2 extends the zero flags and appends two channel records to the v1
  * payload. Each contains zero, A and B in [10 kHz, 100 kHz] order. */
-#define FAST_ZERO_BIT     2U
-#define FAST_DUAL_FLAG    (1U << 4)
-#define FAST_OFFSET       0x38U
-#define FAST_STRIDE       20U
-#define V2_END            (FAST_OFFSET + WM_CHANNEL_COUNT * FAST_STRIDE)
-#define CRC_OFFSET        0x3FCU
-#define MAIN_PAGE         WM_SETTINGS_MAIN_ADDRESS
-#define BACKUP_PAGE       WM_SETTINGS_BACKUP_ADDRESS
+#define FAST_ZERO_BIT  2U
+#define FAST_DUAL_FLAG (1U << 4)
+#define FAST_OFFSET    0x38U
+#define FAST_STRIDE    20U
+#define V2_END         (FAST_OFFSET + WM_CHANNEL_COUNT * FAST_STRIDE)
+#define CRC_OFFSET     0x3FCU
+#define MAIN_PAGE      WM_SETTINGS_MAIN_ADDRESS
+#define BACKUP_PAGE    WM_SETTINGS_BACKUP_ADDRESS
 
 _Static_assert(CRC_OFFSET + 4 == WM_SETTINGS_PAGE_SIZE, "Settings CRC must be last");
 _Static_assert(WM_CURRENT == 0 && WM_VOLTAGE == 1 && WM_CHANNEL_COUNT == 2,
@@ -39,73 +39,87 @@ static uint8_t image[WM_SETTINGS_PAGE_SIZE];
  * from the same bench session as its stream calibration, if available. */
 static const wm_settings_t board_defaults = {
 #if WM_FAST_DUAL_ADC
-    .channel = {
-        [WM_CURRENT] = {
-            .has_zero = true, .zero_q4 = 1584U,
-            .a = {.value = 1000U, .adc_q4 = 1867U},
-            .b = {.value = 5000U, .adc_q4 = 2999U},
+    .channel =
+        {
+            [WM_CURRENT] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = 1584U,
+                    .a        = {.value = 1000U, .adc_q4 = 1867U},
+                    .b        = {.value = 5000U, .adc_q4 = 2999U},
+                },
+            [WM_VOLTAGE] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = 301U,
+                    .a        = {.value = 24186U, .adc_q4 = 29883U},
+                },
         },
-        [WM_VOLTAGE] = {
-            .has_zero = true, .zero_q4 = 301U,
-            .a = {.value = 24186U, .adc_q4 = 29883U},
-        },
-    },
     /* Paired codes are ordered 10 kHz, 100 kHz. */
-    .fast = {
-        [WM_CURRENT] = {
-            .has_zero = true, .zero_q4 = {1522U, 1824U},
-            .a = {.value = 1000U, .adc_q4 = {1808U, 2102U}},
-            .b = {.value = 5000U, .adc_q4 = {2944U, 3212U}},
+    .fast =
+        {
+            [WM_CURRENT] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = {1522U, 1824U},
+                    .a        = {.value = 1000U, .adc_q4 = {1808U, 2102U}},
+                    .b        = {.value = 5000U, .adc_q4 = {2944U, 3212U}},
+                },
+            [WM_VOLTAGE] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = {33U, 326U},
+                    .a        = {.value = 24186U, .adc_q4 = {29837U, 29575U}},
+                },
         },
-        [WM_VOLTAGE] = {
-            .has_zero = true, .zero_q4 = {33U, 326U},
-            .a = {.value = 24186U, .adc_q4 = {29837U, 29575U}},
-        },
-    },
     .fast_dual = true,
 #else
-    .channel = {
-        [WM_CURRENT] = {
-            .has_zero = true, .zero_q4 = 1597U,
-            .a = {.value = 1000U, .adc_q4 = 1882U},
-            .b = {.value = 5000U, .adc_q4 = 3017U},
+    .channel =
+        {
+            [WM_CURRENT] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = 1597U,
+                    .a        = {.value = 1000U, .adc_q4 = 1882U},
+                    .b        = {.value = 5000U, .adc_q4 = 3017U},
+                },
+            [WM_VOLTAGE] =
+                {
+                    .has_zero = true,
+                    .zero_q4  = 294U,
+                    .a        = {.value = 24182U, .adc_q4 = 29885U},
+                },
         },
-        [WM_VOLTAGE] = {
-            .has_zero = true, .zero_q4 = 294U,
-            .a = {.value = 24182U, .adc_q4 = 29885U},
-        },
-    },
 #endif
-    .font_policy = WM_FONT_SMALL
-};
+    .font_policy = WM_FONT_SMALL};
 
 // -----------------------------------------------------------------------------
 // Function prototypes
 // -----------------------------------------------------------------------------
 
-static uint32_t select_pages(wm_store_t *store);
-static bool import_factory_current(wm_settings_t *settings);
-static uint32_t factory_estimate_ma(uint32_t delta);
-static wm_store_result_t repair(wm_store_t *store, uint32_t source);
-static wm_store_result_t write_failed(wm_store_t *store);
-static bool write_verified(uint32_t target, const uint8_t *page);
-static void encode(const wm_settings_t *settings, uint32_t generation);
-static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings);
-static bool erased(const uint8_t *bytes, size_t size);
-static uint16_t read16(const uint8_t *p);
-static uint32_t read32(const uint8_t *p);
-static void write16(uint8_t *p, uint16_t value);
-static void write32(uint8_t *p, uint32_t value);
+static uint32_t          select_pages(wm_store_t* store);
+static bool              import_factory_current(wm_settings_t* settings);
+static uint32_t          factory_estimate_ma(uint32_t delta);
+static wm_store_result_t repair(wm_store_t* store, uint32_t source);
+static wm_store_result_t write_failed(wm_store_t* store);
+static bool              write_verified(uint32_t target, const uint8_t* page);
+static void              encode(const wm_settings_t* settings, uint32_t generation);
+static wm_page_state_t   decode(const uint8_t* page, wm_settings_t* settings);
+static bool              erased(const uint8_t* bytes, size_t size);
+static uint16_t          read16(const uint8_t* p);
+static uint32_t          read32(const uint8_t* p);
+static void              write16(uint8_t* p, uint16_t value);
+static void              write32(uint8_t* p, uint32_t value);
 
 // -----------------------------------------------------------------------------
 // Public operations
 // -----------------------------------------------------------------------------
 
-wm_store_result_t wm_store_boot(wm_store_t *store)
+wm_store_result_t wm_store_boot(wm_store_t* store)
 {
-    *store = (wm_store_t){0};
-    uint32_t source = select_pages(store);
-    store->boot_main = store->main;
+    *store             = (wm_store_t){0};
+    uint32_t source    = select_pages(store);
+    store->boot_main   = store->main;
     store->boot_backup = store->backup;
     if (store->health == WM_STORE_DEGRADED)
     {
@@ -114,7 +128,7 @@ wm_store_result_t wm_store_boot(wm_store_t *store)
     return store->health;
 }
 
-wm_store_result_t wm_store_save(wm_store_t *store, const wm_settings_t *candidate)
+wm_store_result_t wm_store_save(wm_store_t* store, const wm_settings_t* candidate)
 {
     if (store->destroyed)
     {
@@ -128,7 +142,7 @@ wm_store_result_t wm_store_save(wm_store_t *store, const wm_settings_t *candidat
     /* A caller may pass &store->committed. Recheck both pages before
      * deciding which copy can safely be erased, even on a retry. */
     wm_settings_t requested = *candidate;
-    uint32_t source = select_pages(store);
+    uint32_t      source    = select_pages(store);
     if (store->health == WM_STORE_NEWER || store->health == WM_STORE_CONFLICT)
     {
         return store->health;
@@ -161,18 +175,18 @@ wm_store_result_t wm_store_save(wm_store_t *store, const wm_settings_t *candidat
     return store->health;
 }
 
-wm_store_result_t wm_store_destroy(wm_store_t *store)
+wm_store_result_t wm_store_destroy(wm_store_t* store)
 {
     /* Attempt both erases. A surviving page remains recoverable on reboot. */
     bool backup_ok = wm_settings_flash_erase(BACKUP_PAGE);
-    bool main_ok = wm_settings_flash_erase(MAIN_PAGE);
+    bool main_ok   = wm_settings_flash_erase(MAIN_PAGE);
     select_pages(store);
     if (store->main != WM_PAGE_ERASED || store->backup != WM_PAGE_ERASED)
     {
         return WM_STORE_IO_ERROR;
     }
     store->destroyed = true;
-    store->health = WM_STORE_DESTROYED;
+    store->health    = WM_STORE_DESTROYED;
     return main_ok && backup_ok ? WM_STORE_OK : WM_STORE_IO_ERROR;
 }
 
@@ -182,20 +196,20 @@ wm_store_result_t wm_store_destroy(wm_store_t *store)
 
 /* Return the chosen mirror address, or zero for a RAM-only fallback.
  * Keep physical page status separate from the chosen RAM values. */
-static uint32_t select_pages(wm_store_t *store)
+static uint32_t select_pages(wm_store_t* store)
 {
-    const uint8_t *main = wm_settings_flash_page(MAIN_PAGE);
-    const uint8_t *backup = wm_settings_flash_page(BACKUP_PAGE);
+    const uint8_t* main   = wm_settings_flash_page(MAIN_PAGE);
+    const uint8_t* backup = wm_settings_flash_page(BACKUP_PAGE);
     /* Acquisition is paused and saves have already copied their candidate.
      * Decode main in place to keep only one spare settings record on stack. */
     wm_settings_t alternate;
-    store->health = WM_STORE_OK;
-    store->main = decode(main, &store->committed);
-    store->backup = decode(backup, &alternate);
-    bool main_valid = store->main == WM_PAGE_VALID;
-    bool backup_valid = store->backup == WM_PAGE_VALID;
-    bool use_backup = !main_valid && backup_valid;
-    store->has_record = main_valid || backup_valid;
+    store->health          = WM_STORE_OK;
+    store->main            = decode(main, &store->committed);
+    store->backup          = decode(backup, &alternate);
+    bool main_valid        = store->main == WM_PAGE_VALID;
+    bool backup_valid      = store->backup == WM_PAGE_VALID;
+    bool use_backup        = !main_valid && backup_valid;
+    store->has_record      = main_valid || backup_valid;
     store->factory_current = false;
 
     if (store->main == WM_PAGE_NEWER || store->backup == WM_PAGE_NEWER)
@@ -204,8 +218,8 @@ static uint32_t select_pages(wm_store_t *store)
     }
     else if (!store->has_record)
     {
-        store->health = (store->main == WM_PAGE_ERASED && store->backup == WM_PAGE_ERASED)
-                      ? WM_STORE_OK : WM_STORE_CORRUPT;
+        store->health =
+            (store->main == WM_PAGE_ERASED && store->backup == WM_PAGE_ERASED) ? WM_STORE_OK : WM_STORE_CORRUPT;
     }
     else if (!main_valid || !backup_valid)
     {
@@ -220,7 +234,7 @@ static uint32_t select_pages(wm_store_t *store)
         }
         else
         {
-            use_backup = delta < 0x80000000U;
+            use_backup    = delta < 0x80000000U;
             store->health = WM_STORE_DEGRADED;
         }
     }
@@ -242,9 +256,9 @@ static uint32_t select_pages(wm_store_t *store)
     return use_backup ? BACKUP_PAGE : MAIN_PAGE;
 }
 
-static bool import_factory_current(wm_settings_t *settings)
+static bool import_factory_current(wm_settings_t* settings)
 {
-    const uint8_t *record = wm_settings_factory_record();
+    const uint8_t* record = wm_settings_factory_record();
     if (!record)
     {
         return false;
@@ -254,8 +268,8 @@ static bool import_factory_current(wm_settings_t *settings)
      * also recorded voltage during the 5 A step, without a reference mV
      * value. Leave voltage and layout at their compiled defaults. */
     uint32_t zero = read32(record);
-    uint32_t a = read32(record + 0x04);
-    uint32_t b = read32(record + 0x0C);
+    uint32_t a    = read32(record + 0x04);
+    uint32_t b    = read32(record + 0x0C);
     if (zero >= 20000U || zero >= a || a >= b || b > 64U * WM_ADC_FULL_SCALE)
     {
         return false;
@@ -264,10 +278,9 @@ static bool import_factory_current(wm_settings_t *settings)
     /* No CRC. Check the original load acceptance windows and the two
      * redundant upper-segment fields written at 0x0800D672. The intercept
      * is stored modulo 2^32 and can represent a negative number. */
-    uint32_t low = factory_estimate_ma(a - zero);
+    uint32_t low  = factory_estimate_ma(a - zero);
     uint32_t high = factory_estimate_ma(b - zero);
-    if (low <= 4000U || low >= 6500U || high <= 8000U || high >= 12000U ||
-        read32(record + 0x1C) != b - a ||
+    if (low <= 4000U || low >= 6500U || high <= 8000U || high >= 12000U || read32(record + 0x1C) != b - a ||
         read32(record + 0x24) != 5000U - a * 5000U / (b - a))
     {
         return false;
@@ -277,12 +290,11 @@ static bool import_factory_current(wm_settings_t *settings)
     *settings = board_defaults;
     /* The factory fixture did not measure fast streams. Let the receiver
      * use this unit's factory current curve until it gets matching points. */
-    settings->fast[WM_CURRENT] = (wm_fast_cal_t){0};
-    settings->channel[WM_CURRENT] = (wm_channel_cal_t){
-        .has_zero = true, .zero_q4 = (zero + 2U) / 4U,
-        .a = {.value = 5000U, .adc_q4 = (a + 2U) / 4U},
-        .b = {.value = 10000U, .adc_q4 = (b + 2U) / 4U}
-    };
+    settings->fast[WM_CURRENT]    = (wm_fast_cal_t){0};
+    settings->channel[WM_CURRENT] = (wm_channel_cal_t){.has_zero = true,
+                                                       .zero_q4  = (zero + 2U) / 4U,
+                                                       .a        = {.value = 5000U, .adc_q4 = (a + 2U) / 4U},
+                                                       .b        = {.value = 10000U, .adc_q4 = (b + 2U) / 4U}};
     return wm_curves_prepare(NULL, settings);
 }
 
@@ -292,7 +304,7 @@ static uint32_t factory_estimate_ma(uint32_t delta)
     return ((delta * 9375U / 130U) * 25U) >> 11;
 }
 
-static wm_store_result_t repair(wm_store_t *store, uint32_t source)
+static wm_store_result_t repair(wm_store_t* store, uint32_t source)
 {
     uint32_t target = source == MAIN_PAGE ? BACKUP_PAGE : MAIN_PAGE;
     if (!write_verified(target, wm_settings_flash_page(source)))
@@ -303,7 +315,7 @@ static wm_store_result_t repair(wm_store_t *store, uint32_t source)
     return store->health;
 }
 
-static wm_store_result_t write_failed(wm_store_t *store)
+static wm_store_result_t write_failed(wm_store_t* store)
 {
     /* A write can fail after the CRC reaches flash. Reflect the newest
      * recoverable settings now, without a second automatic repair attempt. */
@@ -311,23 +323,22 @@ static wm_store_result_t write_failed(wm_store_t *store)
     return store->health == WM_STORE_DEGRADED ? WM_STORE_DEGRADED : WM_STORE_IO_ERROR;
 }
 
-static bool write_verified(uint32_t target, const uint8_t *page)
+static bool write_verified(uint32_t target, const uint8_t* page)
 {
     wm_settings_t check;
     if (!wm_settings_flash_write(target, page))
     {
         return false;
     }
-    const uint8_t *actual = wm_settings_flash_page(target);
-    return memcmp(actual, page, WM_SETTINGS_PAGE_SIZE) == 0 &&
-           decode(actual, &check) == WM_PAGE_VALID;
+    const uint8_t* actual = wm_settings_flash_page(target);
+    return memcmp(actual, page, WM_SETTINGS_PAGE_SIZE) == 0 && decode(actual, &check) == WM_PAGE_VALID;
 }
 
 // -----------------------------------------------------------------------------
 // Explicit little-endian codec
 // -----------------------------------------------------------------------------
 
-static void encode(const wm_settings_t *settings, uint32_t generation)
+static void encode(const wm_settings_t* settings, uint32_t generation)
 {
     memset(image, 0xFF, sizeof(image));
     write32(image, SETTINGS_MAGIC);
@@ -337,17 +348,17 @@ static void encode(const wm_settings_t *settings, uint32_t generation)
     image[13] = settings->fast_dual ? FAST_DUAL_FLAG : 0;
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
-        const wm_channel_cal_t *channel = &settings->channel[i];
+        const wm_channel_cal_t* channel = &settings->channel[i];
         image[13] |= (unsigned)channel->has_zero << i;
         write16(image + 0x10 + 4 * i, channel->zero_q4);
-        uint8_t *points = image + 0x18 + 16 * i;
+        uint8_t* points = image + 0x18 + 16 * i;
         write32(points, channel->a.value);
         write16(points + 4, channel->a.adc_q4);
         write32(points + 8, channel->b.value);
         write16(points + 12, channel->b.adc_q4);
 
-        const wm_fast_cal_t *fast = &settings->fast[i];
-        uint8_t *stream = image + FAST_OFFSET + FAST_STRIDE * i;
+        const wm_fast_cal_t* fast   = &settings->fast[i];
+        uint8_t*             stream = image + FAST_OFFSET + FAST_STRIDE * i;
         image[13] |= (unsigned)fast->has_zero << (FAST_ZERO_BIT + i);
         write32(stream + 4, fast->a.value);
         write32(stream + 12, fast->b.value);
@@ -361,14 +372,13 @@ static void encode(const wm_settings_t *settings, uint32_t generation)
     write32(image + CRC_OFFSET, wm_store_crc32(image, CRC_OFFSET));
 }
 
-static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings)
+static wm_page_state_t decode(const uint8_t* page, wm_settings_t* settings)
 {
     if (erased(page, WM_SETTINGS_PAGE_SIZE))
     {
         return WM_PAGE_ERASED;
     }
-    if (read32(page) != SETTINGS_MAGIC ||
-        read32(page + CRC_OFFSET) != wm_store_crc32(page, CRC_OFFSET))
+    if (read32(page) != SETTINGS_MAGIC || read32(page + CRC_OFFSET) != wm_store_crc32(page, CRC_OFFSET))
     {
         return WM_PAGE_INVALID;
     }
@@ -380,40 +390,40 @@ static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings)
     /* A valid v1 page stays v1 through boot and mirror repair. Only an
      * explicit save emits the upgraded image and advances the generation. */
     unsigned end = version == 1 ? FAST_OFFSET : V2_END;
-    if (!version || (page[13] & ~(version == 1 ? 3U : 31U)) ||
-        !erased(page + 14, 2) || !erased(page + end, CRC_OFFSET - end))
+    if (!version || (page[13] & ~(version == 1 ? 3U : 31U)) || !erased(page + 14, 2) ||
+        !erased(page + end, CRC_OFFSET - end))
     {
         return WM_PAGE_INVALID;
     }
     settings->font_policy = page[12];
-    settings->fast_dual = (page[13] & FAST_DUAL_FLAG) != 0;
+    settings->fast_dual   = (page[13] & FAST_DUAL_FLAG) != 0;
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
     {
-        const uint8_t *zero = page + 0x10 + 4 * i;
-        const uint8_t *points = page + 0x18 + 16 * i;
+        const uint8_t* zero   = page + 0x10 + 4 * i;
+        const uint8_t* points = page + 0x18 + 16 * i;
         if (!erased(zero + 2, 2) || !erased(points + 6, 2) || !erased(points + 14, 2))
         {
             return WM_PAGE_INVALID;
         }
-        wm_channel_cal_t *channel = &settings->channel[i];
-        channel->has_zero = (page[13] & (1U << i)) != 0;
-        channel->zero_q4 = read16(zero);
-        channel->a = (wm_reference_t){read32(points), read16(points + 4)};
-        channel->b = (wm_reference_t){read32(points + 8), read16(points + 12)};
+        wm_channel_cal_t* channel = &settings->channel[i];
+        channel->has_zero         = (page[13] & (1U << i)) != 0;
+        channel->zero_q4          = read16(zero);
+        channel->a                = (wm_reference_t){read32(points), read16(points + 4)};
+        channel->b                = (wm_reference_t){read32(points + 8), read16(points + 12)};
 
-        wm_fast_cal_t *fast = &settings->fast[i];
+        wm_fast_cal_t* fast = &settings->fast[i];
         if (version == 1)
         {
             *fast = (wm_fast_cal_t){0};
             continue;
         }
-        const uint8_t *stream = page + FAST_OFFSET + FAST_STRIDE * i;
-        fast->has_zero = (page[13] & (1U << (FAST_ZERO_BIT + i))) != 0;
-        fast->a.value = read32(stream + 4);
-        fast->b.value = read32(stream + 12);
+        const uint8_t* stream = page + FAST_OFFSET + FAST_STRIDE * i;
+        fast->has_zero        = (page[13] & (1U << (FAST_ZERO_BIT + i))) != 0;
+        fast->a.value         = read32(stream + 4);
+        fast->b.value         = read32(stream + 12);
         for (unsigned j = 0; j < 2; ++j)
         {
-            fast->zero_q4[j] = read16(stream + 2 * j);
+            fast->zero_q4[j]  = read16(stream + 2 * j);
             fast->a.adc_q4[j] = read16(stream + 8 + 2 * j);
             fast->b.adc_q4[j] = read16(stream + 16 + 2 * j);
         }
@@ -425,7 +435,7 @@ static wm_page_state_t decode(const uint8_t *page, wm_settings_t *settings)
 // Byte operations
 // -----------------------------------------------------------------------------
 
-uint32_t wm_store_crc32(const uint8_t *bytes, size_t size)
+uint32_t wm_store_crc32(const uint8_t* bytes, size_t size)
 {
     /* CRC-32/ISO-HDLC. Table-free and foreground only. */
     uint32_t crc = UINT32_MAX;
@@ -440,7 +450,7 @@ uint32_t wm_store_crc32(const uint8_t *bytes, size_t size)
     return ~crc;
 }
 
-static bool erased(const uint8_t *bytes, size_t size)
+static bool erased(const uint8_t* bytes, size_t size)
 {
     for (size_t i = 0; i < size; ++i)
     {
@@ -452,23 +462,23 @@ static bool erased(const uint8_t *bytes, size_t size)
     return true;
 }
 
-static uint16_t read16(const uint8_t *p)
+static uint16_t read16(const uint8_t* p)
 {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
 }
 
-static uint32_t read32(const uint8_t *p)
+static uint32_t read32(const uint8_t* p)
 {
     return read16(p) | ((uint32_t)read16(p + 2) << 16);
 }
 
-static void write16(uint8_t *p, uint16_t value)
+static void write16(uint8_t* p, uint16_t value)
 {
     p[0] = (uint8_t)value;
     p[1] = (uint8_t)(value >> 8);
 }
 
-static void write32(uint8_t *p, uint32_t value)
+static void write32(uint8_t* p, uint32_t value)
 {
     write16(p, (uint16_t)value);
     write16(p + 2, (uint16_t)(value >> 16));

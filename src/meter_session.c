@@ -8,37 +8,41 @@
 
 /* Cover each interval with whole scans, independent of foreground latency. */
 #define CAPTURE_SCANS ((100000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
-#define SLOW_SCANS   ((1000000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
-_Static_assert(SLOW_SCANS <= UINT16_MAX && SLOW_SCANS <= UINT32_MAX / WM_ADC_FULL_SCALE,
-               "Capture counters too small");
+#define SLOW_SCANS    ((1000000U + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
+_Static_assert(SLOW_SCANS <= UINT16_MAX && SLOW_SCANS <= UINT32_MAX / WM_ADC_FULL_SCALE, "Capture counters too small");
 
 // -----------------------------------------------------------------------------
 // Function prototypes
 // -----------------------------------------------------------------------------
 
-static void accumulate(wm_capture_stats_t *stats, uint16_t code);
-static bool editable(const wm_session_t *s);
+static void accumulate(wm_capture_stats_t* stats, uint16_t code);
+static bool editable(const wm_session_t* s);
 static bool valid_point(wm_channel_t channel, wm_point_t point);
-static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
-                      uint32_t value, uint16_t adc_q4, bool present, const uint16_t *fast_q4);
-static bool shift_reference(wm_reference_t *ref, int32_t delta_q4);
-static bool preview(wm_session_t *s, const wm_settings_t *candidate);
+static bool set_point(wm_session_t*   s,
+                      wm_channel_t    channel,
+                      wm_point_t      point,
+                      uint32_t        value,
+                      uint16_t        adc_q4,
+                      bool            present,
+                      const uint16_t* fast_q4);
+static bool shift_reference(wm_reference_t* ref, int32_t delta_q4);
+static bool preview(wm_session_t* s, const wm_settings_t* candidate);
 
 // -----------------------------------------------------------------------------
 // Boot and storage
 // -----------------------------------------------------------------------------
 
-wm_store_result_t wm_session_boot(wm_session_t *s)
+wm_store_result_t wm_session_boot(wm_session_t* s)
 {
     wm_store_result_t status = wm_store_boot(&s->store);
-    s->capture = (wm_capture_t){0};
+    s->capture               = (wm_capture_t){0};
     /* Both defaults and decoded records have already passed validation. */
     s->working = s->store.committed;
     wm_curves_prepare(&s->curves, &s->working);
     return status;
 }
 
-wm_store_result_t wm_session_write(wm_session_t *s, wm_save_action_t action)
+wm_store_result_t wm_session_write(wm_session_t* s, wm_save_action_t action)
 {
     if (s->capture.state != WM_CAPTURE_IDLE)
     {
@@ -55,7 +59,7 @@ wm_store_result_t wm_session_write(wm_session_t *s, wm_save_action_t action)
     switch (action)
     {
     case WM_SAVE_CALIBRATION:
-        candidate = s->working;
+        candidate             = s->working;
         candidate.font_policy = s->store.committed.font_policy;
         break;
     case WM_SAVE_LAYOUT:
@@ -73,36 +77,33 @@ wm_store_result_t wm_session_write(wm_session_t *s, wm_save_action_t action)
 // Capture exchange with acquisition
 // -----------------------------------------------------------------------------
 
-bool wm_capture_start(wm_session_t *s, wm_channel_t channel, wm_point_t point, uint32_t value)
+bool wm_capture_start(wm_session_t* s, wm_channel_t channel, wm_point_t point, uint32_t value)
 {
     wm_point_t target = point == WM_POINT_ZERO_SHIFT ? WM_POINT_ZERO : point;
     if (!editable(s) || !valid_point(channel, target) || (target == WM_POINT_ZERO) != (value == 0))
     {
         return false;
     }
-    s->capture = (wm_capture_t){
-        .state = WM_CAPTURE_RUNNING, .channel = channel, .point = point,
-        .value = value
-    };
+    s->capture = (wm_capture_t){.state = WM_CAPTURE_RUNNING, .channel = channel, .point = point, .value = value};
     s->capture.raw[channel].minimum = UINT16_MAX;
     return true;
 }
 
-bool wm_slow_sample_start(wm_session_t *s)
+bool wm_slow_sample_start(wm_session_t* s)
 {
     if (s->capture.state != WM_CAPTURE_IDLE)
     {
         return false;
     }
-    s->capture = (wm_capture_t){.state = WM_CAPTURE_RUNNING, .paired = true};
+    s->capture                         = (wm_capture_t){.state = WM_CAPTURE_RUNNING, .paired = true};
     s->capture.raw[WM_VOLTAGE].minimum = UINT16_MAX;
     s->capture.raw[WM_CURRENT].minimum = UINT16_MAX;
     return true;
 }
 
-void wm_capture_sample(wm_session_t *s, const uint16_t scan[WM_RANK_COUNT])
+void wm_capture_sample(wm_session_t* s, const uint16_t scan[WM_RANK_COUNT])
 {
-    wm_capture_t *capture = &s->capture;
+    wm_capture_t* capture = &s->capture;
     if (capture->state != WM_CAPTURE_RUNNING)
     {
         return;
@@ -129,7 +130,7 @@ void wm_capture_sample(wm_session_t *s, const uint16_t scan[WM_RANK_COUNT])
     }
 }
 
-static void accumulate(wm_capture_stats_t *stats, uint16_t code)
+static void accumulate(wm_capture_stats_t* stats, uint16_t code)
 {
     stats->sum += code;
     if (code < stats->minimum)
@@ -142,15 +143,15 @@ static void accumulate(wm_capture_stats_t *stats, uint16_t code)
     }
 }
 
-uint16_t wm_capture_mean_q4(const wm_capture_t *capture, wm_channel_t channel)
+uint16_t wm_capture_mean_q4(const wm_capture_t* capture, wm_channel_t channel)
 {
     uint64_t sum = capture->raw[channel].sum;
     return capture->count ? (sum * 16U + capture->count / 2U) / capture->count : 0;
 }
 
-bool wm_capture_finish(wm_session_t *s)
+bool wm_capture_finish(wm_session_t* s)
 {
-    wm_capture_t *capture = &s->capture;
+    wm_capture_t* capture = &s->capture;
     if (capture->state == WM_CAPTURE_FAILED)
     {
         wm_capture_abort(s);
@@ -166,12 +167,16 @@ bool wm_capture_finish(wm_session_t *s)
     {
         return true;
     }
-    return set_point(s, capture->channel, capture->point, capture->value,
-                     wm_capture_mean_q4(capture, capture->channel), true,
+    return set_point(s,
+                     capture->channel,
+                     capture->point,
+                     capture->value,
+                     wm_capture_mean_q4(capture, capture->channel),
+                     true,
                      capture->has_fast ? capture->fast_q4 : NULL);
 }
 
-void wm_capture_abort(wm_session_t *s)
+void wm_capture_abort(wm_session_t* s)
 {
     s->capture.state = WM_CAPTURE_IDLE;
 }
@@ -180,31 +185,30 @@ void wm_capture_abort(wm_session_t *s)
 // Working copy
 // -----------------------------------------------------------------------------
 
-bool wm_session_set_reference(wm_session_t *s, wm_channel_t channel, wm_point_t point,
-                              wm_reference_t reference)
+bool wm_session_set_reference(wm_session_t* s, wm_channel_t channel, wm_point_t point, wm_reference_t reference)
 {
-    return editable(s) && valid_point(channel, point) && point != WM_POINT_ZERO &&
-           reference.value && reference.adc_q4 && reference.adc_q4 < WM_ADC_Q4_MAX &&
+    return editable(s) && valid_point(channel, point) && point != WM_POINT_ZERO && reference.value &&
+           reference.adc_q4 && reference.adc_q4 < WM_ADC_Q4_MAX &&
            set_point(s, channel, point, reference.value, reference.adc_q4, true, NULL);
 }
 
-bool wm_session_clear(wm_session_t *s, wm_channel_t channel, wm_point_t point)
+bool wm_session_clear(wm_session_t* s, wm_channel_t channel, wm_point_t point)
 {
     return editable(s) && valid_point(channel, point) && set_point(s, channel, point, 0, 0, false, NULL);
 }
 
-bool wm_session_cancel(wm_session_t *s)
+bool wm_session_cancel(wm_session_t* s)
 {
     if (!editable(s))
     {
         return false;
     }
     wm_settings_t restored = s->store.committed;
-    restored.font_policy = s->working.font_policy;
+    restored.font_policy   = s->working.font_policy;
     return preview(s, &restored);
 }
 
-bool wm_session_calibration_dirty(const wm_session_t *s)
+bool wm_session_calibration_dirty(const wm_session_t* s)
 {
     /* Compare values only. RAM structs may contain padding. */
     for (unsigned i = 0; i < WM_CHANNEL_COUNT; ++i)
@@ -213,9 +217,8 @@ bool wm_session_calibration_dirty(const wm_session_t *s)
         {
             wm_channel_cal_t a = wm_calibration_points(&s->working, i, mode);
             wm_channel_cal_t b = wm_calibration_points(&s->store.committed, i, mode);
-            if (a.has_zero != b.has_zero || a.zero_q4 != b.zero_q4 ||
-                a.a.value != b.a.value || a.a.adc_q4 != b.a.adc_q4 ||
-                a.b.value != b.b.value || a.b.adc_q4 != b.b.adc_q4)
+            if (a.has_zero != b.has_zero || a.zero_q4 != b.zero_q4 || a.a.value != b.a.value ||
+                a.a.adc_q4 != b.a.adc_q4 || a.b.value != b.b.value || a.b.adc_q4 != b.b.adc_q4)
             {
                 return true;
             }
@@ -224,7 +227,7 @@ bool wm_session_calibration_dirty(const wm_session_t *s)
     return s->working.fast_dual != s->store.committed.fast_dual;
 }
 
-bool wm_session_stage_layout(wm_session_t *s, wm_font_policy_t policy)
+bool wm_session_stage_layout(wm_session_t* s, wm_font_policy_t policy)
 {
     if (!editable(s) || (unsigned)policy > WM_FONT_LARGE)
     {
@@ -238,7 +241,7 @@ bool wm_session_stage_layout(wm_session_t *s, wm_font_policy_t policy)
 // Validation and preview
 // -----------------------------------------------------------------------------
 
-static bool editable(const wm_session_t *s)
+static bool editable(const wm_session_t* s)
 {
     return !s->store.destroyed && s->capture.state == WM_CAPTURE_IDLE;
 }
@@ -248,11 +251,16 @@ static bool valid_point(wm_channel_t channel, wm_point_t point)
     return (unsigned)channel < WM_CHANNEL_COUNT && (unsigned)point <= WM_POINT_B;
 }
 
-static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
-                      uint32_t value, uint16_t adc_q4, bool present, const uint16_t *fast_q4)
+static bool set_point(wm_session_t*   s,
+                      wm_channel_t    channel,
+                      wm_point_t      point,
+                      uint32_t        value,
+                      uint16_t        adc_q4,
+                      bool            present,
+                      const uint16_t* fast_q4)
 {
-    wm_settings_t candidate = s->working;
-    wm_channel_cal_t *cal = &candidate.channel[channel];
+    wm_settings_t     candidate = s->working;
+    wm_channel_cal_t* cal       = &candidate.channel[channel];
     if (point == WM_POINT_ZERO || point == WM_POINT_ZERO_SHIFT)
     {
         if (point == WM_POINT_ZERO_SHIFT)
@@ -266,12 +274,12 @@ static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
             }
         }
         cal->has_zero = present;
-        cal->zero_q4 = adc_q4;
+        cal->zero_q4  = adc_q4;
     }
     else
     {
-        wm_reference_t *ref = point == WM_POINT_A ? &cal->a : &cal->b;
-        *ref = (wm_reference_t){value, adc_q4};
+        wm_reference_t* ref = point == WM_POINT_A ? &cal->a : &cal->b;
+        *ref                = (wm_reference_t){value, adc_q4};
     }
     /* A live capture replaces one matched pair. Never mix sequential
      * and simultaneous acquisition in the same bank. Manual references
@@ -285,27 +293,26 @@ static bool set_point(wm_session_t *s, wm_channel_t channel, wm_point_t point,
                 candidate.fast[i] = (wm_fast_cal_t){0};
             }
         }
-        wm_fast_cal_t *f = &candidate.fast[channel];
-        uint16_t *codes = f->zero_q4;
+        wm_fast_cal_t* f     = &candidate.fast[channel];
+        uint16_t*      codes = f->zero_q4;
         if (point == WM_POINT_ZERO)
         {
             f->has_zero = present;
         }
         else
         {
-            wm_fast_reference_t *ref = point == WM_POINT_A ? &f->a : &f->b;
-            ref->value = value;
-            codes = ref->adc_q4;
+            wm_fast_reference_t* ref = point == WM_POINT_A ? &f->a : &f->b;
+            ref->value               = value;
+            codes                    = ref->adc_q4;
         }
-        codes[0] = present ? fast_q4[0] : 0;
-        codes[1] = present ? fast_q4[1] : 0;
-        candidate.fast_dual = present ? WM_FAST_DUAL_ADC :
-                              candidate.fast_dual && wm_has_fast_calibration(&candidate);
+        codes[0]            = present ? fast_q4[0] : 0;
+        codes[1]            = present ? fast_q4[1] : 0;
+        candidate.fast_dual = present ? WM_FAST_DUAL_ADC : candidate.fast_dual && wm_has_fast_calibration(&candidate);
     }
     return preview(s, &candidate);
 }
 
-static bool shift_reference(wm_reference_t *ref, int32_t delta_q4)
+static bool shift_reference(wm_reference_t* ref, int32_t delta_q4)
 {
     if (!ref->value)
     {
@@ -320,7 +327,7 @@ static bool shift_reference(wm_reference_t *ref, int32_t delta_q4)
     return true;
 }
 
-static bool preview(wm_session_t *s, const wm_settings_t *candidate)
+static bool preview(wm_session_t* s, const wm_settings_t* candidate)
 {
     if (!wm_curves_prepare(&s->curves, candidate))
     {

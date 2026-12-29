@@ -22,18 +22,23 @@ typedef struct
 
 /* Expose the three measured sets in zero/A/B order. Fast codes share
  * their own reference values, independent of manual meter edits. */
-typedef enum { WM_CAL_METER, WM_CAL_LOW, WM_CAL_HIGH, WM_CAL_COUNT } wm_cal_mode_t;
-wm_channel_cal_t wm_calibration_points(const wm_settings_t *settings, wm_channel_t channel,
-                                       wm_cal_mode_t mode);
-bool wm_has_fast_calibration(const wm_settings_t *settings);
+typedef enum
+{
+    WM_CAL_METER,
+    WM_CAL_LOW,
+    WM_CAL_HIGH,
+    WM_CAL_COUNT
+} wm_cal_mode_t;
+wm_channel_cal_t wm_calibration_points(const wm_settings_t* settings, wm_channel_t channel, wm_cal_mode_t mode);
+bool             wm_has_fast_calibration(const wm_settings_t* settings);
 
 /* Foreground only. On failure leave out unchanged. Pass NULL to validate only. */
-bool wm_curves_prepare(wm_curves_t *out, const wm_settings_t *settings);
+bool wm_curves_prepare(wm_curves_t* out, const wm_settings_t* settings);
 
 /* Both conversions round to nearest mA or mV, ties up. Invalid ADC inputs
  * return zero. Callers must handle missing history or invalid windows first. */
-uint32_t wm_convert_q4(const wm_curve_t *curve, uint16_t adc_q4);
-uint32_t wm_convert_mean(const wm_curve_t *curve, uint32_t sum, uint32_t count);
+uint32_t wm_convert_q4(const wm_curve_t* curve, uint16_t adc_q4);
+uint32_t wm_convert_mean(const wm_curve_t* curve, uint32_t sum, uint32_t count);
 
 /* Foreground power from calibrated values, truncated to whole mW. */
 uint32_t wm_power_mw(uint32_t mv, uint32_t ma);

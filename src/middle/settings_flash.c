@@ -14,8 +14,8 @@
 // Geometry and function prototypes
 // -----------------------------------------------------------------------------
 
-#define FACTORY_PAGE       0x08003400UL
-#define FACTORY_ID_BASE    0x1FFFF7ACUL
+#define FACTORY_PAGE    0x08003400UL
+#define FACTORY_ID_BASE 0x1FFFF7ACUL
 
 _Static_assert(WM_SETTINGS_MAIN_ADDRESS % WM_SETTINGS_PAGE_SIZE == 0, "Page alignment");
 _Static_assert(WM_SETTINGS_BACKUP_ADDRESS == WM_SETTINGS_MAIN_ADDRESS + WM_SETTINGS_PAGE_SIZE,
@@ -23,16 +23,16 @@ _Static_assert(WM_SETTINGS_BACKUP_ADDRESS == WM_SETTINGS_MAIN_ADDRESS + WM_SETTI
 _Static_assert(WM_SETTINGS_BACKUP_ADDRESS + WM_SETTINGS_PAGE_SIZE == 0x08020000UL,
                "Settings must occupy the last two pages");
 
-static bool replace_page(uint32_t address, const uint8_t *page);
+static bool replace_page(uint32_t address, const uint8_t* page);
 static bool erase_and_check(uint32_t address);
 
 // -----------------------------------------------------------------------------
 // Public operations
 // -----------------------------------------------------------------------------
 
-bool wm_settings_flash_write(uint32_t address, const uint8_t *page)
+bool wm_settings_flash_write(uint32_t address, const uint8_t* page)
 {
-    const uint8_t *target = wm_settings_flash_page(address);
+    const uint8_t* target = wm_settings_flash_page(address);
     if (!target || !page)
     {
         return false;
@@ -53,16 +53,16 @@ bool wm_settings_flash_erase(uint32_t address)
     return wm_settings_flash_page(address) && replace_page(address, NULL);
 }
 
-const uint8_t *wm_settings_flash_page(uint32_t address)
+const uint8_t* wm_settings_flash_page(uint32_t address)
 {
     if (address != WM_SETTINGS_MAIN_ADDRESS && address != WM_SETTINGS_BACKUP_ADDRESS)
     {
         return NULL;
     }
-    return (const uint8_t *)&REG8(address);
+    return (const uint8_t*)&REG8(address);
 }
 
-const uint8_t *wm_settings_factory_record(void)
+const uint8_t* wm_settings_factory_record(void)
 {
     /* The stock calibration routine at 0x0800D4E4 commits stage 0x55
      * with four board-specific halfwords. Its ID address differs from
@@ -82,14 +82,14 @@ const uint8_t *wm_settings_factory_record(void)
             return NULL;
         }
     }
-    return (const uint8_t *)&REG8(FACTORY_PAGE);
+    return (const uint8_t*)&REG8(FACTORY_PAGE);
 }
 
 // -----------------------------------------------------------------------------
 // Bank 0 operations
 // -----------------------------------------------------------------------------
 
-static bool replace_page(uint32_t address, const uint8_t *page)
+static bool replace_page(uint32_t address, const uint8_t* page)
 {
     fmc_bank0_unlock();
     fmc_flag_clear(FMC_FLAG_BANK0_END);

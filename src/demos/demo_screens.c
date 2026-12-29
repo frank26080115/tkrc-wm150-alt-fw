@@ -5,8 +5,8 @@
 #include "screen/splash_decoder.h"
 #include "screens.h"
 
-static void draw_screenshot(const uint8_t *runs, size_t size);
-static void draw_row(const uint16_t *row);
+static void draw_screenshot(const uint8_t* runs, size_t size);
+static void draw_row(const uint16_t* row);
 
 bool demo_show(unsigned index)
 {
@@ -41,7 +41,7 @@ bool demo_show(unsigned index)
     return !spi_transfer_failed();
 }
 
-static void draw_screenshot(const uint8_t *runs, size_t size)
+static void draw_screenshot(const uint8_t* runs, size_t size)
 {
     for (size_t pos = 0; pos < size; pos += 2)
     {
@@ -53,7 +53,7 @@ static void draw_screenshot(const uint8_t *runs, size_t size)
     }
 }
 
-static void draw_row(const uint16_t *row)
+static void draw_row(const uint16_t* row)
 {
     for (unsigned x = 0; x < WM_SPLASH_WIDTH; ++x)
     {

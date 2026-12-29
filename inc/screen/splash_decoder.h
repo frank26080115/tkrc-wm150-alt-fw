@@ -9,6 +9,6 @@
 typedef void (*splash_row_writer_t)(const uint16_t row[WM_SPLASH_WIDTH]);
 
 /* Invalid records return false before any rows are emitted. */
-bool splash_decode(const wm_splash_asset_t *asset, splash_row_writer_t write_row);
+bool splash_decode(const wm_splash_asset_t* asset, splash_row_writer_t write_row);
 
 #endif /* WM150_SPLASH_DECODER_H */

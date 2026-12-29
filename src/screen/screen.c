@@ -21,14 +21,14 @@
 typedef struct
 {
     display_rect_t rects[9];
-    unsigned count, index, row;
-    bool open, retry, pulse_patch;
+    unsigned       count, index, row;
+    bool           open, retry, pulse_patch;
 } transfer_t;
 
 typedef struct
 {
-    uint32_t animation_ms, numbers_ms;
-    bool valid, pending, full, fast;
+    uint32_t       animation_ms, numbers_ms;
+    bool           valid, pending, full, fast;
     screen_stats_t stats;
 } schedule_t;
 
@@ -36,21 +36,21 @@ typedef struct
 // State and function prototypes
 // -----------------------------------------------------------------------------
 
-static schedule_t schedule;
+static schedule_t      schedule;
 static display_frame_t frame;
-static transfer_t tx;
-static uint16_t rows[2][DISPLAY_WIDTH];
+static transfer_t      tx;
+static uint16_t        rows[2][DISPLAY_WIDTH];
 
 _Static_assert(sizeof rows[0] >= sizeof frame.trace[0], "One previous plot per idle row");
 
 static void check_deadline(uint32_t now);
-static void queue_frame(const wm_runtime_snapshot_t *snapshot);
-static void queue_changes(const display_fields_t *previous);
-static void queue_reading(unsigned y, const display_reading_t *old, const display_reading_t *next);
+static void queue_frame(const wm_runtime_snapshot_t* snapshot);
+static void queue_changes(const display_fields_t* previous);
+static void queue_reading(unsigned y, const display_reading_t* old, const display_reading_t* next);
 static void queue_pulse(void);
 static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height);
 static void send_next_row(void);
-static void prepare_row(const display_rect_t *rect);
+static void prepare_row(const display_rect_t* rect);
 static bool cancel_meter(void);
 
 // -----------------------------------------------------------------------------
@@ -63,10 +63,10 @@ void screen_meter(bool first)
     runtime_snapshot(&snapshot);
     if (first)
     {
-        schedule = (schedule_t){.animation_ms = snapshot.now_ms, .pending = true, .full = true};
-        tx = (transfer_t){0};
+        schedule                = (schedule_t){.animation_ms = snapshot.now_ms, .pending = true, .full = true};
+        tx                      = (transfer_t){0};
         frame.limit[WM_VOLTAGE] = frame.limit[WM_CURRENT] = 0;
-        frame.totals_cycle_ms = snapshot.now_ms;
+        frame.totals_cycle_ms                             = snapshot.now_ms;
     }
     check_deadline(snapshot.now_ms);
 
@@ -90,8 +90,8 @@ void screen_meter(bool first)
         tx.pulse_patch = true;
         queue_pulse();
     }
-    else if (schedule.valid && (snapshot.large != frame.fields.large ||
-                                snapshot.meter.revision != frame.fields.revision))
+    else if (schedule.valid &&
+             (snapshot.large != frame.fields.large || snapshot.meter.revision != frame.fields.revision))
     {
         if (!cancel_meter())
         {
@@ -151,10 +151,10 @@ static void check_deadline(uint32_t now)
     }
 }
 
-static void queue_frame(const wm_runtime_snapshot_t *snapshot)
+static void queue_frame(const wm_runtime_snapshot_t* snapshot)
 {
     display_fields_t previous = frame.fields;
-    bool numbers = !schedule.valid || snapshot->now_ms - schedule.numbers_ms >= NUMBERS_MS;
+    bool             numbers  = !schedule.valid || snapshot->now_ms - schedule.numbers_ms >= NUMBERS_MS;
     /* Both DMA rows are free here. Reuse them for the previous spans so
      * stationary plots require no bus time, even as history advances. */
     if (!schedule.full)
@@ -183,15 +183,15 @@ static void queue_frame(const wm_runtime_snapshot_t *snapshot)
     {
         queue_changes(&previous);
     }
-    schedule.valid = true;
+    schedule.valid   = true;
     schedule.pending = schedule.full = false;
     ++schedule.stats.frames;
 }
 
-static void queue_changes(const display_fields_t *previous)
+static void queue_changes(const display_fields_t* previous)
 {
-    const display_fields_t *f = &frame.fields;
-    unsigned d = display_divider(f->large);
+    const display_fields_t* f = &frame.fields;
+    unsigned                d = display_divider(f->large);
     if (strcmp(previous->pulse, f->pulse))
     {
         queue_pulse();
@@ -212,7 +212,7 @@ static void queue_changes(const display_fields_t *previous)
     }
     if (previous->bar != f->bar)
     {
-        unsigned left = previous->bar < f->bar ? previous->bar : f->bar;
+        unsigned left  = previous->bar < f->bar ? previous->bar : f->bar;
         unsigned right = previous->bar + f->bar - left;
         queue_rect(121 + left, POWER_BAR_TOP, right - left, POWER_BAR_HEIGHT);
     }
@@ -227,7 +227,7 @@ static void queue_changes(const display_fields_t *previous)
     }
 }
 
-static void queue_reading(unsigned y, const display_reading_t *old, const display_reading_t *next)
+static void queue_reading(unsigned y, const display_reading_t* old, const display_reading_t* next)
 {
     if (!strcmp(old->text, next->text))
     {
@@ -263,12 +263,12 @@ static void queue_rect(unsigned x, unsigned y, unsigned width, unsigned height)
 
 static void send_next_row(void)
 {
-    const display_rect_t *rect = &tx.rects[tx.index];
+    const display_rect_t* rect = &tx.rects[tx.index];
     if (!tx.open)
     {
         lcd_begin_rect(rect->x, rect->y, rect->width, rect->height);
         tx.open = true;
-        tx.row = 0;
+        tx.row  = 0;
         prepare_row(rect);
     }
     else if (!lcd_row_done())
@@ -303,7 +303,7 @@ static void send_next_row(void)
          * In meter mode rebuild from live data at the next deadline. */
         tx.retry = tx.pulse_patch = false;
         tx.index = tx.count = 0;
-        schedule.full = true;
+        schedule.full       = true;
         return;
     }
     tx.retry = tx.pulse_patch = false;
@@ -313,9 +313,9 @@ static void send_next_row(void)
     }
 }
 
-static void prepare_row(const display_rect_t *rect)
+static void prepare_row(const display_rect_t* rect)
 {
-    uint16_t *pixels = rows[tx.row & 1U];
+    uint16_t* pixels = rows[tx.row & 1U];
     if (schedule.fast)
     {
         display_fast_row(tx.row, pixels);

@@ -24,8 +24,7 @@
 #define WM_FAST_200KHZ 0
 #endif
 
-#if (WM_FAST_100KHZ != 0 && WM_FAST_100KHZ != 1) || \
-    (WM_FAST_200KHZ != 0 && WM_FAST_200KHZ != 1) || \
+#if (WM_FAST_100KHZ != 0 && WM_FAST_100KHZ != 1) || (WM_FAST_200KHZ != 0 && WM_FAST_200KHZ != 1) ||                    \
     (WM_FAST_DUAL_ADC != 0 && WM_FAST_DUAL_ADC != 1)
 #error "Fast streaming switches must be 0 or 1"
 #endif

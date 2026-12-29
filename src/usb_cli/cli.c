@@ -16,21 +16,38 @@
 #define EMBEDDED_CLI_IMPL
 #include "embedded_cli.h"
 
-#define LINE_MAX_BYTES  62U
+#define LINE_MAX_BYTES 62U
 
 typedef enum
 {
-    VERSION, REBOOT, BOOTLOADER, SET_PWM, LAYOUT, SAVE_LAYOUT, CAPTURE, CLEAR, VIEW, CANCEL, SAVE, DESTROY,
-    START_LOG, END_LOG, START_ADC, END_ADC, START_FAST, SLOW_SAMPLE, SET_REFERENCE
+    VERSION,
+    REBOOT,
+    BOOTLOADER,
+    SET_PWM,
+    LAYOUT,
+    SAVE_LAYOUT,
+    CAPTURE,
+    CLEAR,
+    VIEW,
+    CANCEL,
+    SAVE,
+    DESTROY,
+    START_LOG,
+    END_LOG,
+    START_ADC,
+    END_ADC,
+    START_FAST,
+    SLOW_SAMPLE,
+    SET_REFERENCE
 } operation_t;
 
 typedef struct
 {
-    const char *name;
-    const char *help;
-    operation_t op;
+    const char*  name;
+    const char*  help;
+    operation_t  op;
     wm_channel_t channel;
-    wm_point_t point;
+    wm_point_t   point;
 } command_t;
 
 static const command_t commands[] = {
@@ -64,64 +81,62 @@ static const command_t commands[] = {
     {"calib_view", "Show calibration and storage health", VIEW, 0, 0},
     {"calib_cancel", "Undo calibration edits", CANCEL, 0, 0},
     {"calib_save", "Save calibration only", SAVE, 0, 0},
-    {"calib_destroy", "Erase both settings pages including layout", DESTROY, 0, 0}
-};
+    {"calib_destroy", "Erase both settings pages including layout", DESTROY, 0, 0}};
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])
 
-static const char *const policies[] = {"random", "knob", "small", "large"};
-static const char *const points[] = {"zero", "a", "b", "zero_shift"};
-static const char *const units[] = {[WM_VOLTAGE] = "mV", [WM_CURRENT] = "mA"};
-static const char *const pages[] = {"erased", "invalid", "valid", "newer"};
-static const char *const health[] = {
-    "ok", "corrupt", "conflict", "newer", "degraded", "io-error", "invalid", "destroyed", "busy"
-};
+static const char* const policies[] = {"random", "knob", "small", "large"};
+static const char* const points[]   = {"zero", "a", "b", "zero_shift"};
+static const char* const units[]    = {[WM_VOLTAGE] = "mV", [WM_CURRENT] = "mA"};
+static const char* const pages[]    = {"erased", "invalid", "valid", "newer"};
+static const char* const health[]   = {
+    "ok", "corrupt", "conflict", "newer", "degraded", "io-error", "invalid", "destroyed", "busy"};
 
 // -----------------------------------------------------------------------------
 // State and function prototypes
 // -----------------------------------------------------------------------------
 
-static EmbeddedCli *console;
+static EmbeddedCli* console;
 /* Fixed CLI state and buffers, plus one binding and flag per command including help.
  * Binding pointers are wider in the host tests than on the MCU. */
 static CLI_UINT storage[BYTES_TO_CLI_UINTS(384U + (COMMAND_COUNT + 1U) * (sizeof(CliCommandBinding) + 1U))];
-static uint8_t input[USB_CDC_PACKET_SIZE];
-static size_t input_pos, input_len;
-static char line[LINE_MAX_BYTES + 1];
+static uint8_t  input[USB_CDC_PACKET_SIZE];
+static size_t   input_pos, input_len;
+static char     line[LINE_MAX_BYTES + 1];
 static unsigned used;
-static bool invalid, after_cr, feeding, pending, detached;
+static bool     invalid, after_cr, feeding, pending, detached;
 
 static void service_session(void);
 static void start_console(void);
 static void reset_buffers(void);
 static void receive_byte(uint8_t c);
 static void dispatch_line(void);
-static void csv_command(char *s);
-static bool select_stream(operation_t op, const char *args);
-static bool valid_help(const char *text);
-static void command(EmbeddedCli *cli, char *args, void *context);
-static void unknown(EmbeddedCli *cli, CliCommand *cmd);
-static void set_layout(const char *args);
-static bool two_arguments(char *args, const char **first, const char **second);
-static void set_reference(const command_t *cmd, char *args);
-static bool clear_point(char *args);
+static void csv_command(char* s);
+static bool select_stream(operation_t op, const char* args);
+static bool valid_help(const char* text);
+static void command(EmbeddedCli* cli, char* args, void* context);
+static void unknown(EmbeddedCli* cli, CliCommand* cmd);
+static void set_layout(const char* args);
+static bool two_arguments(char* args, const char** first, const char** second);
+static void set_reference(const command_t* cmd, char* args);
+static bool clear_point(char* args);
 static void show_calibration(void);
 static void fast_header(uint32_t rate_hz);
-static void fast_curve(const wm_session_t *s, wm_channel_t channel);
-static void calibration_json(const wm_settings_t *settings, wm_channel_t channel);
+static void fast_curve(const wm_session_t* s, wm_channel_t channel);
+static void calibration_json(const wm_settings_t* settings, wm_channel_t channel);
 static void json_point(uint32_t q4, uint32_t value, bool present);
-static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool fast);
-static void show_storage(const wm_store_t *store);
+static void show_channel(wm_channel_t channel, const wm_channel_cal_t* cal, bool fast);
+static void show_storage(const wm_store_t* store);
 static void finish_request(void);
-static void show_sample(const wm_session_t *s, wm_channel_t channel);
+static void show_sample(const wm_session_t* s, wm_channel_t channel);
 static void show_value(wm_channel_t channel, uint16_t adc_q4, uint32_t value);
-static void show_range(const wm_capture_stats_t *stats);
-static bool positive_decimal(const char *args, uint32_t *value);
-static bool parse_adc(const char *s, uint16_t *q4);
+static void show_range(const wm_capture_stats_t* stats);
+static bool positive_decimal(const char* args, uint32_t* value);
+static bool parse_adc(const char* s, uint16_t* q4);
 static void adc_code(uint32_t q4);
 static void number(uint32_t n);
-static void text(const char *s);
-static void write_char(EmbeddedCli *cli, char c);
+static void text(const char* s);
+static void write_char(EmbeddedCli* cli, char c);
 
 // -----------------------------------------------------------------------------
 // Independent session, RX and TX service
@@ -161,8 +176,7 @@ void cli_process(void)
         input_len = usb_cdc_read(input);
     }
     /* A CSV command can also switch to the full fast header. */
-    while (input_pos < input_len && stream_space() >= WM_REPLY_SPACE &&
-           !cli_session_changed())
+    while (input_pos < input_len && stream_space() >= WM_REPLY_SPACE && !cli_session_changed())
     {
         uint8_t c = input[input_pos++];
         receive_byte(c);
@@ -209,35 +223,33 @@ void cli_detach(void)
 
 static void reset_buffers(void)
 {
-    console = NULL;
+    console   = NULL;
     input_pos = input_len = 0;
-    used = 0;
+    used                  = 0;
     invalid = after_cr = feeding = pending = false;
 }
 
 static void start_console(void)
 {
-    EmbeddedCliConfig config = {
-        .invitation = "",   /* Defer the prompt until asynchronous work finishes. */
-        .rxBufferSize = 8,
-        .cmdBufferSize = LINE_MAX_BYTES + 2,
-        .historyBufferSize = 96,
-        .maxBindingCount = COMMAND_COUNT,
-        .cliBuffer = storage,
-        .cliBufferSize = sizeof storage,
-        .enableAutoComplete = false
-    };
-    console = embeddedCliNew(&config);
+    EmbeddedCliConfig config = {.invitation         = "",   /* Defer the prompt until asynchronous work finishes. */
+                                .rxBufferSize       = 8,
+                                .cmdBufferSize      = LINE_MAX_BYTES + 2,
+                                .historyBufferSize  = 96,
+                                .maxBindingCount    = COMMAND_COUNT,
+                                .cliBuffer          = storage,
+                                .cliBufferSize      = sizeof storage,
+                                .enableAutoComplete = false};
+    console                  = embeddedCliNew(&config);
     if (!console)
     {
         return;
     }
     for (unsigned i = 0; i < COMMAND_COUNT; ++i)
     {
-        CliCommandBinding binding = {
-            .name = commands[i].name, .help = commands[i].help,
-            .context = (void *)&commands[i], .binding = command
-        };
+        CliCommandBinding binding = {.name    = commands[i].name,
+                                     .help    = commands[i].help,
+                                     .context = (void*)&commands[i],
+                                     .binding = command};
         if (!embeddedCliAddBinding(console, binding))
         {
             console = NULL;
@@ -257,7 +269,7 @@ static void start_console(void)
 static void receive_byte(uint8_t c)
 {
     bool skip = after_cr && c == '\n';
-    after_cr = c == '\r';
+    after_cr  = c == '\r';
     if (skip)
     {
         return;
@@ -265,7 +277,7 @@ static void receive_byte(uint8_t c)
     if (c == '\r' || c == '\n')
     {
         dispatch_line();
-        used = 0;
+        used    = 0;
         invalid = false;
         if (!pending && !detached && runtime_stream() == WM_INTERACTIVE)
         {
@@ -345,10 +357,10 @@ static void dispatch_line(void)
 
 /* In CSV mode bypass all interactive bindings, including help and reboot.
  * Only a complete, valid stream command may add bytes to the output. */
-static void csv_command(char *s)
+static void csv_command(char* s)
 {
     s += strspn(s, " ");
-    char *args = strchr(s, ' ');
+    char* args = strchr(s, ' ');
     if (args)
     {
         *args++ = '\0';
@@ -364,14 +376,14 @@ static void csv_command(char *s)
     }
 }
 
-static bool select_stream(operation_t op, const char *args)
+static bool select_stream(operation_t op, const char* args)
 {
     if (args && op != START_LOG && op != START_FAST)
     {
         return false;
     }
     wm_stream_t mode;
-    unsigned period = 100;
+    unsigned    period = 100;
     switch (op)
     {
     case END_LOG:
@@ -428,7 +440,7 @@ static bool select_stream(operation_t op, const char *args)
     return true;
 }
 
-static bool valid_help(const char *s)
+static bool valid_help(const char* s)
 {
     /* Embedded CLI's built-in help otherwise emits a prose error without
      * the interactive ERR prefix. Restrict it to one exact binding name. */
@@ -453,16 +465,16 @@ static bool valid_help(const char *s)
 // Command bindings
 // -----------------------------------------------------------------------------
 
-static void command(EmbeddedCli *cli, char *args, void *context)
+static void command(EmbeddedCli* cli, char* args, void* context)
 {
     (void)cli;
-    const command_t *cmd = context;
+    const command_t* cmd = context;
     if (cli_session_changed())
     {
         return;
     }
-    if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR &&
-        cmd->op != START_LOG && cmd->op != START_FAST && cmd->op != SET_PWM && cmd->op != SET_REFERENCE)
+    if (args && cmd->op != LAYOUT && cmd->op != CAPTURE && cmd->op != CLEAR && cmd->op != START_LOG &&
+        cmd->op != START_FAST && cmd->op != SET_PWM && cmd->op != SET_REFERENCE)
     {
         text("ERR no arguments expected\r\n");
         return;
@@ -478,9 +490,9 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     case START_FAST:
         if (!select_stream(cmd->op, args))
         {
-            text(cmd->op == START_LOG ? "ERR expected 25|50|100 ms\r\n" :
-                 cmd->op == START_FAST ? "ERR invalid rate or stream unavailable\r\n" :
-                 "ERR stream unavailable\r\n");
+            text(cmd->op == START_LOG    ? "ERR expected 25|50|100 ms\r\n"
+                 : cmd->op == START_FAST ? "ERR invalid rate or stream unavailable\r\n"
+                                         : "ERR stream unavailable\r\n");
         }
         return;
     case VERSION:
@@ -500,8 +512,8 @@ static void command(EmbeddedCli *cli, char *args, void *context)
             text("ERR expected 900-2100 us or a negative integer\r\n");
             return;
         }
-        text(runtime_set_pwm(negative ? -1 : (int32_t)value) ? "OK\r\n" :
-             "ERR PWM unavailable or outside 900-2100 us\r\n");
+        text(runtime_set_pwm(negative ? -1 : (int32_t)value) ? "OK\r\n"
+                                                             : "ERR PWM unavailable or outside 900-2100 us\r\n");
         return;
     }
     case LAYOUT:
@@ -549,14 +561,14 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     }
 }
 
-static void unknown(EmbeddedCli *cli, CliCommand *cmd)
+static void unknown(EmbeddedCli* cli, CliCommand* cmd)
 {
     (void)cli;
     (void)cmd;
     text("ERR unknown command, try help\r\n");
 }
 
-static void set_layout(const char *args)
+static void set_layout(const char* args)
 {
     if (args)
     {
@@ -577,7 +589,7 @@ static void set_layout(const char *args)
         }
     }
     wm_runtime_snapshot_t frame;
-    wm_session_t s;
+    wm_session_t          s;
     runtime_snapshot(&frame);
     runtime_session(&s);
     text(frame.large ? "OK active=large pending=" : "OK active=small pending=");
@@ -587,7 +599,7 @@ static void set_layout(const char *args)
     text("\r\n");
 }
 
-static bool two_arguments(char *args, const char **first, const char **second)
+static bool two_arguments(char* args, const char** first, const char** second)
 {
     if (!args || strpbrk(args, "\\\""))
     {
@@ -598,17 +610,16 @@ static bool two_arguments(char *args, const char **first, const char **second)
     {
         return false;
     }
-    *first = embeddedCliGetToken(args, 1);
+    *first  = embeddedCliGetToken(args, 1);
     *second = embeddedCliGetToken(args, 2);
     return true;
 }
 
-static void set_reference(const command_t *cmd, char *args)
+static void set_reference(const command_t* cmd, char* args)
 {
-    const char *value, *adc;
+    const char *   value, *adc;
     wm_reference_t ref;
-    if (!two_arguments(args, &value, &adc) || !positive_decimal(value, &ref.value) ||
-        !parse_adc(adc, &ref.adc_q4))
+    if (!two_arguments(args, &value, &adc) || !positive_decimal(value, &ref.value) || !parse_adc(adc, &ref.adc_q4))
     {
         text("ERR expected positive integer ");
         text(units[cmd->channel]);
@@ -626,7 +637,7 @@ static void set_reference(const command_t *cmd, char *args)
     text("\r\n");
 }
 
-static bool clear_point(char *args)
+static bool clear_point(char* args)
 {
     const char *name, *point;
     if (!two_arguments(args, &name, &point) || (strcmp(name, "volt") && strcmp(name, "curr")))
@@ -685,11 +696,11 @@ static void fast_header(uint32_t rate_hz)
 
 /* Export the effective curve, including nominal fallbacks and unsaved edits.
  * A nominal voltage slope anchor can extend beyond the ADC range. */
-static void fast_curve(const wm_session_t *s, wm_channel_t channel)
+static void fast_curve(const wm_session_t* s, wm_channel_t channel)
 {
-    const wm_channel_cal_t *cal = &s->working.channel[channel];
-    const wm_curve_t *curve = &s->curves.channel[channel];
-    uint32_t x = curve->zero_q4, y = 0;
+    const wm_channel_cal_t* cal   = &s->working.channel[channel];
+    const wm_curve_t*       curve = &s->curves.channel[channel];
+    uint32_t                x = curve->zero_q4, y = 0;
     text("{\"source\":\"");
     text(cal->a.value || cal->b.value ? "measured" : "nominal");
     text("\",\"points\":[");
@@ -706,9 +717,9 @@ static void fast_curve(const wm_session_t *s, wm_channel_t channel)
 
 /* Fixed slots preserve the difference between a missing point and a
  * measured zero. Keep the original meter curve above as the fallback. */
-static void calibration_json(const wm_settings_t *settings, wm_channel_t channel)
+static void calibration_json(const wm_settings_t* settings, wm_channel_t channel)
 {
-    static const char *const keys[] = {"{\"slow\":[", ",\"low\":[", ",\"high\":["};
+    static const char* const keys[] = {"{\"slow\":[", ",\"low\":[", ",\"high\":["};
     for (unsigned mode = 0; mode < WM_CAL_COUNT; ++mode)
     {
         wm_channel_cal_t c = wm_calibration_points(settings, channel, mode);
@@ -763,7 +774,7 @@ static void show_calibration(void)
     show_storage(&s.store);
 }
 
-static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool fast)
+static void show_channel(wm_channel_t channel, const wm_channel_cal_t* cal, bool fast)
 {
     text(channel == WM_VOLTAGE ? "volt " : "curr ");
     bool measured = cal->a.value || cal->b.value;
@@ -786,7 +797,7 @@ static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool
     }
     for (unsigned i = 0; i < 2; ++i)
     {
-        const wm_reference_t *ref = i ? &cal->b : &cal->a;
+        const wm_reference_t* ref = i ? &cal->b : &cal->a;
         text(i ? " B=" : " A=");
         if (ref->value)
         {
@@ -803,7 +814,7 @@ static void show_channel(wm_channel_t channel, const wm_channel_cal_t *cal, bool
     text("\r\n");
 }
 
-static void show_storage(const wm_store_t *store)
+static void show_storage(const wm_store_t* store)
 {
     text("storage=");
     text(health[store->health]);
@@ -854,7 +865,7 @@ static void finish_request(void)
     }
     else if (event.capture)
     {
-        const wm_capture_t *cap = &s.capture;
+        const wm_capture_t* cap = &s.capture;
         text(event.ok ? "OK " : "ERR capture failed ");
         text(cap->channel == WM_VOLTAGE ? "volt " : "curr ");
         text(points[cap->point]);
@@ -896,12 +907,13 @@ static void finish_request(void)
     }
 }
 
-static void show_sample(const wm_session_t *s, wm_channel_t channel)
+static void show_sample(const wm_session_t* s, wm_channel_t channel)
 {
-    const wm_capture_t *cap = &s->capture;
-    const wm_capture_stats_t *stats = &cap->raw[channel];
+    const wm_capture_t*       cap   = &s->capture;
+    const wm_capture_stats_t* stats = &cap->raw[channel];
     text(channel == WM_VOLTAGE ? "volt" : "curr");
-    show_value(channel, wm_capture_mean_q4(cap, channel),
+    show_value(channel,
+               wm_capture_mean_q4(cap, channel),
                wm_convert_mean(&s->curves.channel[channel], stats->sum, cap->count));
     show_range(stats);
     text(stats->maximum == WM_ADC_FULL_SCALE ? " clipped\r\n" : "\r\n");
@@ -916,7 +928,7 @@ static void show_value(wm_channel_t channel, uint16_t adc_q4, uint32_t value)
     text(units[channel]);
 }
 
-static void show_range(const wm_capture_stats_t *stats)
+static void show_range(const wm_capture_stats_t* stats)
 {
     if (stats->minimum != UINT16_MAX)
     {
@@ -931,7 +943,7 @@ static void show_range(const wm_capture_stats_t *stats)
 // Decimal parsing and output
 // -----------------------------------------------------------------------------
 
-static bool positive_decimal(const char *args, uint32_t *value)
+static bool positive_decimal(const char* args, uint32_t* value)
 {
     uint32_t n = 0;
     if (!args)
@@ -952,7 +964,7 @@ static bool positive_decimal(const char *args, uint32_t *value)
 }
 
 /* Parse ordinary ADC counts, rounding once to the stored 1/16-count grid. */
-static bool parse_adc(const char *s, uint16_t *q4)
+static bool parse_adc(const char* s, uint16_t* q4)
 {
     if (*s < '0' || *s > '9')
     {
@@ -1002,7 +1014,7 @@ static void adc_code(uint32_t q4)
 
 static void number(uint32_t n)
 {
-    char digits[10];
+    char     digits[10];
     unsigned pos = sizeof digits;
     do
     {
@@ -1015,7 +1027,7 @@ static void number(uint32_t n)
     }
 }
 
-static void text(const char *s)
+static void text(const char* s)
 {
     while (*s)
     {
@@ -1023,7 +1035,7 @@ static void text(const char *s)
     }
 }
 
-static void write_char(EmbeddedCli *cli, char c)
+static void write_char(EmbeddedCli* cli, char c)
 {
     (void)cli;
     if (!feeding && !detached)

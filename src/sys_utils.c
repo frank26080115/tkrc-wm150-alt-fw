@@ -16,7 +16,7 @@
 // Configuration and types
 // -----------------------------------------------------------------------------
 
-#define COMPARE_PERIOD       (WM_COMPARE_TIMER_AUTO_RELOAD + 1U)
+#define COMPARE_PERIOD (WM_COMPARE_TIMER_AUTO_RELOAD + 1U)
 
 typedef struct
 {
@@ -32,16 +32,14 @@ typedef struct
  * Each tick is 2/3 us. Selections start at 1 and 0 means silent.
  */
 static const tone_t tones[] = {
-    {318U, 638U}, {354U, 497U}, {379U, 379U}, {417U, 298U},
-    {425U, 212U}, {426U, 142U}, {424U,  84U}, {632U, 126U}
-};
+    {318U, 638U}, {354U, 497U}, {379U, 379U}, {417U, 298U}, {425U, 212U}, {426U, 142U}, {424U, 84U}, {632U, 126U}};
 
 static volatile uint32_t tick_ms;
 static volatile uint16_t last_count;
-static volatile uint8_t half_tick;
-static uint32_t ui_random_state;
+static volatile uint8_t  half_tick;
+static uint32_t          ui_random_state;
 static volatile uint16_t tone_selection;
-static volatile bool sequence_pending;
+static volatile bool     sequence_pending;
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
@@ -67,10 +65,10 @@ void sync_tick_ms(void)
      * with the ISR so the same interval can only be counted once. */
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    uint16_t now = TIMER_CNT(TIMER1);
+    uint16_t now     = TIMER_CNT(TIMER1);
     uint32_t elapsed = (uint16_t)(now - last_count) + half_tick;
-    last_count = now;
-    half_tick = elapsed & 1U;
+    last_count       = now;
+    half_tick        = elapsed & 1U;
     tick_ms += elapsed / 2U;
     __set_PRIMASK(mask);
 }
@@ -136,7 +134,7 @@ void start_notification_tones(uint16_t selection)
     if (selection > 0U && selection <= sizeof tones / sizeof tones[0])
     {
         stop_alert_tone();
-        tone_selection = selection;
+        tone_selection   = selection;
         sequence_pending = true;
         arm_compare(WM_ALERT_SEQUENCE_CHANNEL, TIMER_INT_CH2, 15000U);
     }
@@ -187,9 +185,9 @@ void notification_timer_event(void)
 
 static void toggle_tone_output(void)
 {
-    static bool high;
-    const tone_t *tone = &tones[tone_selection - 1U];
-    uint16_t duration = high ? tone->high_ticks : tone->low_ticks;
+    static bool   high;
+    const tone_t* tone     = &tones[tone_selection - 1U];
+    uint16_t      duration = high ? tone->high_ticks : tone->low_ticks;
     gpio_bit_write(WM_ALERT_OUTPUT_PORT, WM_ALERT_OUTPUT_PIN, high ? SET : RESET);
     high = !high;
 

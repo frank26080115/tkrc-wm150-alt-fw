@@ -10,7 +10,7 @@
 // Record layout and storage
 // -----------------------------------------------------------------------------
 
-#define PREFIX_BYTES  8U  /* LE32 length, LE16 width, U8 height, U8 index bits */
+#define PREFIX_BYTES 8U  /* LE32 length, LE16 width, U8 height, U8 index bits */
 
 static uint16_t row[WM_SPLASH_WIDTH];
 
@@ -18,27 +18,25 @@ static uint16_t row[WM_SPLASH_WIDTH];
 // Function prototypes
 // -----------------------------------------------------------------------------
 
-static bool valid_record(const wm_splash_asset_t *asset, unsigned header,
-                         unsigned bits, unsigned expected);
+static bool valid_record(const wm_splash_asset_t* asset, unsigned header, unsigned bits, unsigned expected);
 
 // -----------------------------------------------------------------------------
 // Row streaming
 // -----------------------------------------------------------------------------
 
-bool splash_decode(const wm_splash_asset_t *asset, splash_row_writer_t write_row)
+bool splash_decode(const wm_splash_asset_t* asset, splash_row_writer_t write_row)
 {
     if (!asset || !asset->bytes || !write_row || asset->size < PREFIX_BYTES)
     {
         return false;
     }
 
-    const uint8_t *bytes = asset->bytes;
-    const unsigned width = bytes[4] | ((unsigned)bytes[5] << 8);
-    const unsigned height = bytes[6];
-    const unsigned bits = bytes[7];
-    const bool double_pixels = width == WM_SPLASH_WIDTH / 2 && height == WM_SPLASH_HEIGHT / 2;
-    if ((!double_pixels && (width != WM_SPLASH_WIDTH || height != WM_SPLASH_HEIGHT)) ||
-        (bits != 2 && bits != 3))
+    const uint8_t* bytes         = asset->bytes;
+    const unsigned width         = bytes[4] | ((unsigned)bytes[5] << 8);
+    const unsigned height        = bytes[6];
+    const unsigned bits          = bytes[7];
+    const bool     double_pixels = width == WM_SPLASH_WIDTH / 2 && height == WM_SPLASH_HEIGHT / 2;
+    if ((!double_pixels && (width != WM_SPLASH_WIDTH || height != WM_SPLASH_HEIGHT)) || (bits != 2 && bits != 3))
     {
         return false;
     }
@@ -54,14 +52,14 @@ bool splash_decode(const wm_splash_asset_t *asset, splash_row_writer_t write_row
     for (unsigned i = 0; i < colors; ++i)
     {
         unsigned offset = PREFIX_BYTES + 2 * i;
-        palette[i] = bytes[offset] | ((uint16_t)bytes[offset + 1] << 8);
+        palette[i]      = bytes[offset] | ((uint16_t)bytes[offset + 1] << 8);
     }
 
     unsigned x = 0;
     for (size_t pos = header; pos < asset->size; ++pos)
     {
-        uint8_t run = bytes[pos];
-        uint16_t color = palette[run & (colors - 1U)];
+        uint8_t  run    = bytes[pos];
+        uint16_t color  = palette[run & (colors - 1U)];
         unsigned length = (run >> bits) + 1U;
         for (unsigned i = 0; i < length; ++i)
         {
@@ -88,8 +86,7 @@ bool splash_decode(const wm_splash_asset_t *asset, splash_row_writer_t write_row
 // Validation
 // -----------------------------------------------------------------------------
 
-static bool valid_record(const wm_splash_asset_t *asset, unsigned header,
-                         unsigned bits, unsigned expected)
+static bool valid_record(const wm_splash_asset_t* asset, unsigned header, unsigned bits, unsigned expected)
 {
     if (asset->size < header || asset->size > header + expected)
     {
@@ -97,9 +94,8 @@ static bool valid_record(const wm_splash_asset_t *asset, unsigned header,
     }
 
     /* The generated array size bounds every read, even if the header is corrupt. */
-    const uint8_t *bytes = asset->bytes;
-    uint32_t declared = bytes[0] | ((uint32_t)bytes[1] << 8) |
-                        ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+    const uint8_t* bytes = asset->bytes;
+    uint32_t declared = bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
     if (declared != asset->size)
     {
         return false;

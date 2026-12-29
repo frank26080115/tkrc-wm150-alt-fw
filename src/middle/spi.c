@@ -11,13 +11,14 @@
 
 #include <stdatomic.h>
 
-#define TX_DMA           WM_LCD_SPI_DMA_PERIPH
-#define TX_CHANNEL       WM_LCD_SPI_DMA_CHANNEL
-#define TX_CTL           DMA_CHCTL(TX_DMA, TX_CHANNEL)
-#define TX_FLAGS(bits)   DMA_FLAG_ADD((bits), TX_CHANNEL)
-#define TX_CONFIG        (DMA_CHXCTL_DIR | DMA_CHXCTL_MNAGA | DMA_PERIPHERAL_WIDTH_16BIT | \
-                          DMA_MEMORY_WIDTH_16BIT | DMA_PRIORITY_MEDIUM | DMA_INT_FTF | DMA_INT_ERR)
-#define ROW_TIMEOUT_MS   5U  /* A 320-word row takes about 285 us at 18 MHz. */
+#define TX_DMA         WM_LCD_SPI_DMA_PERIPH
+#define TX_CHANNEL     WM_LCD_SPI_DMA_CHANNEL
+#define TX_CTL         DMA_CHCTL(TX_DMA, TX_CHANNEL)
+#define TX_FLAGS(bits) DMA_FLAG_ADD((bits), TX_CHANNEL)
+#define TX_CONFIG                                                                                                      \
+    (DMA_CHXCTL_DIR | DMA_CHXCTL_MNAGA | DMA_PERIPHERAL_WIDTH_16BIT | DMA_MEMORY_WIDTH_16BIT | DMA_PRIORITY_MEDIUM |   \
+     DMA_INT_FTF | DMA_INT_ERR)
+#define ROW_TIMEOUT_MS 5U  /* A 320-word row takes about 285 us at 18 MHz. */
 
 _Static_assert(TX_DMA == DMA0 && TX_CHANNEL == DMA_CH4, "SPI1 TX interrupt binding");
 
@@ -26,7 +27,7 @@ _Static_assert(TX_DMA == DMA0 && TX_CHANNEL == DMA_CH4, "SPI1 TX interrupt bindi
 // -----------------------------------------------------------------------------
 
 static volatile bool row_active, failed;
-static uint32_t started_ms;
+static uint32_t      started_ms;
 
 static void configure_spi(void);
 static void release_row(bool error);
@@ -41,14 +42,13 @@ void setup_display_spi1(void)
 {
     rcu_periph_clock_enable(RCU_SPI1);
     rcu_periph_clock_enable(RCU_DMA0);
-    gpio_init(WM_LCD_SPI_PORT, GPIO_MODE_AF_PP, GPIO_OSPEED_50MHZ,
-              WM_LCD_SPI_SCK_PIN | WM_LCD_SPI_MOSI_PIN);
+    gpio_init(WM_LCD_SPI_PORT, GPIO_MODE_AF_PP, GPIO_OSPEED_50MHZ, WM_LCD_SPI_SCK_PIN | WM_LCD_SPI_MOSI_PIN);
     gpio_init(WM_LCD_SPI_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, WM_LCD_SPI_MISO_PIN);
     configure_spi();
 
     /* DMA0 is shared with the higher-priority ADC. Clear only CH4 flags. */
-    TX_CTL = 0;
-    DMA_INTC(TX_DMA) = TX_FLAGS(DMA_FLAG_G);
+    TX_CTL                          = 0;
+    DMA_INTC(TX_DMA)                = TX_FLAGS(DMA_FLAG_G);
     DMA_CHPADDR(TX_DMA, TX_CHANNEL) = (uintptr_t)&SPI_DATA(WM_LCD_SPI);
     NVIC_SetPriority(WM_LCD_SPI_DMA_IRQ, 3U);
     NVIC_ClearPendingIRQ(WM_LCD_SPI_DMA_IRQ);
@@ -81,11 +81,11 @@ void spi_transfer_word(uint16_t word)
 
 void spi_begin_transfer(void)
 {
-    failed = false;
+    failed     = false;
     started_ms = get_tick_ms();
 }
 
-bool spi_send_row(const uint16_t *pixels, unsigned count)
+bool spi_send_row(const uint16_t* pixels, unsigned count)
 {
     if (row_active || failed || !pixels || !count || count > WM_LCD_WIDTH)
     {
@@ -93,9 +93,9 @@ bool spi_send_row(const uint16_t *pixels, unsigned count)
     }
 
     DMA_CHMADDR(TX_DMA, TX_CHANNEL) = (uintptr_t)pixels;
-    DMA_CHCNT(TX_DMA, TX_CHANNEL) = count;
-    started_ms = get_tick_ms();
-    row_active = true;
+    DMA_CHCNT(TX_DMA, TX_CHANNEL)   = count;
+    started_ms                      = get_tick_ms();
+    row_active                      = true;
     /* Publish every pixel before handing the source buffer to DMA. */
     atomic_thread_fence(memory_order_release);
     TX_CTL = TX_CONFIG | DMA_CHXCTL_CHEN;
@@ -162,13 +162,13 @@ static void configure_spi(void)
     /* Master transmit-only on PB15. No receive FIFO to drain during DMA.
      * APB1 runs at 36 MHz, yielding 18 MHz with the /2 prescaler. */
     spi_parameter_struct config = {
-        .device_mode = SPI_MASTER,
-        .trans_mode = SPI_TRANSMODE_BDTRANSMIT,
-        .frame_size = WM_LCD_SPI_FRAME_SIZE,
-        .nss = SPI_NSS_SOFT,
-        .endian = SPI_ENDIAN_MSB,
+        .device_mode          = SPI_MASTER,
+        .trans_mode           = SPI_TRANSMODE_BDTRANSMIT,
+        .frame_size           = WM_LCD_SPI_FRAME_SIZE,
+        .nss                  = SPI_NSS_SOFT,
+        .endian               = SPI_ENDIAN_MSB,
         .clock_polarity_phase = WM_LCD_SPI_CLOCK_MODE,
-        .prescale = SPI_PSC_2,
+        .prescale             = SPI_PSC_2,
     };
     spi_i2s_deinit(WM_LCD_SPI);
     spi_init(WM_LCD_SPI, &config);
@@ -178,7 +178,7 @@ static void configure_spi(void)
 static void release_row(bool error)
 {
     SPI_CTL1(WM_LCD_SPI) &= ~SPI_CTL1_DMATEN;
-    TX_CTL = 0;
+    TX_CTL           = 0;
     DMA_INTC(TX_DMA) = TX_FLAGS(DMA_FLAG_G);
     if (error)
     {

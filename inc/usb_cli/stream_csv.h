@@ -8,7 +8,7 @@
 
 /* Return one complete row's byte count including CRLF, without a trailing
  * NUL. A missing window or stale snapshot produces zero bytes. */
-size_t wm_csv_measurement(uint8_t out[WM_CSV_CAPACITY], const wm_log_window_t *window);
-size_t wm_csv_adc(uint8_t out[WM_CSV_CAPACITY], uint32_t now_ms, const wm_snapshot_t *snapshot);
+size_t wm_csv_measurement(uint8_t out[WM_CSV_CAPACITY], const wm_log_window_t* window);
+size_t wm_csv_adc(uint8_t out[WM_CSV_CAPACITY], uint32_t now_ms, const wm_snapshot_t* snapshot);
 
 #endif /* WM150_STREAM_CSV_H */

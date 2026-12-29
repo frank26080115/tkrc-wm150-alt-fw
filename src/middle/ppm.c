@@ -15,14 +15,14 @@
 // Configuration and state
 // -----------------------------------------------------------------------------
 
-#define KNOB_LOW_SEED_Q4    (410U * 16U)   /* 10% of 4095, rounded half up. */
-#define KNOB_HIGH_SEED_Q4   (3686U * 16U)  /* 90% of 4095, rounded half up. */
-#define PULSE_MIN_US        900U
-#define PULSE_MAX_US        2100U
-#define PWM_CONFIG          (TIMER_OC_MODE_PWM0 | TIMER_CHCTL0_CH0COMSEN)
+#define KNOB_LOW_SEED_Q4  (410U * 16U)   /* 10% of 4095, rounded half up. */
+#define KNOB_HIGH_SEED_Q4 (3686U * 16U)  /* 90% of 4095, rounded half up. */
+#define PULSE_MIN_US      900U
+#define PULSE_MAX_US      2100U
+#define PWM_CONFIG        (TIMER_OC_MODE_PWM0 | TIMER_CHCTL0_CH0COMSEN)
 /* Span one 20 ms frame between the first and last low readings. */
-#define SERVO_FRAME_US      (WM_PULSE_OUTPUT_AUTO_RELOAD + 1U) /* 1 MHz counter */
-#define RELEASE_SCANS       (1U + (SERVO_FRAME_US + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
+#define SERVO_FRAME_US (WM_PULSE_OUTPUT_AUTO_RELOAD + 1U) /* 1 MHz counter */
+#define RELEASE_SCANS  (1U + (SERVO_FRAME_US + WM_FULL_SCAN_US - 1U) / WM_FULL_SCAN_US)
 
 /* Tell the bootloader this application can start with PA8 still held high. */
 static const char pa8_check[] __attribute__((used, section(".pa8_check"))) = {'P', 'A', '8', '?'};
@@ -31,18 +31,18 @@ _Static_assert(KNOB_HIGH_SEED_Q4 > KNOB_LOW_SEED_Q4 && KNOB_HIGH_SEED_Q4 <= WM_A
                "Invalid knob endpoint seeds");
 
 static ppm_status_t output;
-static bool manual;
-static bool paused;
-static unsigned low_scans;
+static bool         manual;
+static bool         paused;
+static unsigned     low_scans;
 
 // -----------------------------------------------------------------------------
 // Function prototypes
 // -----------------------------------------------------------------------------
 
 static uint16_t map_position(uint16_t knob_q4);
-static void start_output(void);
-static bool timer_running(void);
-static void drive_low(void);
+static void     start_output(void);
+static bool     timer_running(void);
+static void     drive_low(void);
 
 // -----------------------------------------------------------------------------
 // Servo output
@@ -59,12 +59,12 @@ void setup_pulse_timer0(void)
     timer_deinit(WM_PULSE_OUTPUT_TIMER);
 
     /* Reset leaves the upcounter and both output gates disabled. */
-    TIMER_PSC(WM_PULSE_OUTPUT_TIMER) = WM_PULSE_OUTPUT_PRESCALER;
-    TIMER_CAR(WM_PULSE_OUTPUT_TIMER) = WM_PULSE_OUTPUT_AUTO_RELOAD;
+    TIMER_PSC(WM_PULSE_OUTPUT_TIMER)    = WM_PULSE_OUTPUT_PRESCALER;
+    TIMER_CAR(WM_PULSE_OUTPUT_TIMER)    = WM_PULSE_OUTPUT_AUTO_RELOAD;
     TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) = PWM_CONFIG;
-    output = (ppm_status_t){.low_q4 = KNOB_LOW_SEED_Q4, .high_q4 = KNOB_HIGH_SEED_Q4};
-    manual = false;
-    paused = false;
+    output                              = (ppm_status_t){.low_q4 = KNOB_LOW_SEED_Q4, .high_q4 = KNOB_HIGH_SEED_Q4};
+    manual                              = false;
+    paused                              = false;
 }
 
 void ppm_sample(uint16_t knob_q4)
@@ -94,7 +94,7 @@ void ppm_sample(uint16_t knob_q4)
         }
     }
 
-    output.width_us = map_position(knob_q4);
+    output.width_us                    = map_position(knob_q4);
     TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
     if (!output.active)
     {
@@ -158,16 +158,16 @@ bool ppm_override(int32_t width_us, uint16_t knob_q4)
     {
         return false;
     }
-    manual = true;
-    output.width_us = (uint16_t)width_us;
+    manual                             = true;
+    output.width_us                    = (uint16_t)width_us;
     TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
     return true;
 }
 
 void ppm_fault(void)
 {
-    output.fault = true;
-    output.active = false;
+    output.fault    = true;
+    output.active   = false;
     output.width_us = 0;
     TIMER_CHCTL2(WM_PULSE_OUTPUT_TIMER) &= ~TIMER_CHCTL2_CH0EN;
     TIMER_CCHP(WM_PULSE_OUTPUT_TIMER) &= ~TIMER_CCHP_POEN;
@@ -186,7 +186,7 @@ ppm_status_t ppm_status(void)
     ppm_status_t status = output;
     if (paused)
     {
-        status.active = false;
+        status.active   = false;
         status.width_us = 0;
     }
     __set_PRIMASK(mask);
@@ -210,7 +210,7 @@ static uint16_t map_position(uint16_t knob_q4)
 
     /* Low ADC gives the longest pulse. Keep the full Q4 precision through
      * both 3% deadbands, rounding only the final width to microseconds. */
-    uint32_t span = output.high_q4 - output.low_q4;
+    uint32_t span     = output.high_q4 - output.low_q4;
     uint32_t position = 100U * (knob_q4 - output.low_q4);
     if (position <= 3U * span)
     {
@@ -222,7 +222,7 @@ static uint16_t map_position(uint16_t knob_q4)
     }
 
     /* Reduce 1200 / 94 to 600 / 47 so even full travel fits uint32_t. */
-    uint32_t numerator = (97U * span - position) * ((PULSE_MAX_US - PULSE_MIN_US) / 2U);
+    uint32_t numerator   = (97U * span - position) * ((PULSE_MAX_US - PULSE_MIN_US) / 2U);
     uint32_t denominator = 47U * span;
     return PULSE_MIN_US + (numerator + denominator / 2U) / denominator;
 }
@@ -233,7 +233,7 @@ static void start_output(void)
      * at the last low tick so the first rising edge occurs on rollover.
      * Subsequent writes stay shadowed until the next normal rollover. */
     TIMER_SWEVG(WM_PULSE_OUTPUT_TIMER) = TIMER_SWEVG_UPG;
-    TIMER_CNT(WM_PULSE_OUTPUT_TIMER) = WM_PULSE_OUTPUT_AUTO_RELOAD;
+    TIMER_CNT(WM_PULSE_OUTPUT_TIMER)   = WM_PULSE_OUTPUT_AUTO_RELOAD;
     if (TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) != output.width_us ||
         TIMER_CNT(WM_PULSE_OUTPUT_TIMER) != WM_PULSE_OUTPUT_AUTO_RELOAD)
     {
@@ -256,8 +256,7 @@ static bool timer_running(void)
 {
     return (TIMER_CTL0(WM_PULSE_OUTPUT_TIMER) & TIMER_CTL0_CEN) &&
            (TIMER_CHCTL2(WM_PULSE_OUTPUT_TIMER) & TIMER_CHCTL2_CH0EN) &&
-           (TIMER_CCHP(WM_PULSE_OUTPUT_TIMER) & TIMER_CCHP_POEN) &&
-           TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) == PWM_CONFIG &&
+           (TIMER_CCHP(WM_PULSE_OUTPUT_TIMER) & TIMER_CCHP_POEN) && TIMER_CHCTL0(WM_PULSE_OUTPUT_TIMER) == PWM_CONFIG &&
            TIMER_PSC(WM_PULSE_OUTPUT_TIMER) == WM_PULSE_OUTPUT_PRESCALER &&
            TIMER_CAR(WM_PULSE_OUTPUT_TIMER) == WM_PULSE_OUTPUT_AUTO_RELOAD;
 }

@@ -6,16 +6,26 @@
 
 /* Count excludes the unit when it is drawn separately. Row is signed and
  * relative to the baseline. Transparent pixels leave the cleared row alone. */
-unsigned display_mask_width(const wm_mask_font_t *font, const char *text, unsigned count);
-void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
-                      const wm_mask_font_t *font, const char *text, unsigned count,
-                      const uint16_t shades[WM_MASK_LEVELS]);
+unsigned display_mask_width(const wm_mask_font_t* font, const char* text, unsigned count);
+void     display_mask_row(uint16_t*             pixels,
+                          unsigned              width,
+                          int                   x,
+                          int                   row,
+                          const wm_mask_font_t* font,
+                          const char*           text,
+                          unsigned              count,
+                          const uint16_t        shades[WM_MASK_LEVELS]);
 
 /* Draw row zero through height * scale - 1. Erase the background of each
  * cell to black and leave any pixels beyond the clipped string untouched. */
-void display_text_row(uint16_t *pixels, unsigned width, unsigned row, const char *text,
-                      const wm_bitmap_font_t *font, unsigned scale, uint16_t color);
-const uint8_t *display_glyph(const wm_bitmap_font_t *font, uint8_t code);
+void           display_text_row(uint16_t*               pixels,
+                                unsigned                width,
+                                unsigned                row,
+                                const char*             text,
+                                const wm_bitmap_font_t* font,
+                                unsigned                scale,
+                                uint16_t                color);
+const uint8_t* display_glyph(const wm_bitmap_font_t* font, uint8_t code);
 
 /* Unpadded ASCII, including units and a trailing NUL. */
 void display_voltage(char out[8], uint32_t mv);

@@ -25,14 +25,14 @@ static unsigned slot(unsigned cursor);
 // Producer
 // -----------------------------------------------------------------------------
 
-void wm_fast_init(wm_fast_stream_t *q)
+void wm_fast_init(wm_fast_stream_t* q)
 {
     atomic_init(&q->head, 0);
     atomic_init(&q->tail, 0);
     q->total = q->dropped = q->discarded = 0;
 }
 
-bool wm_fast_push(wm_fast_stream_t *q, const uint16_t *codes, unsigned count)
+bool wm_fast_push(wm_fast_stream_t* q, const uint16_t* codes, unsigned count)
 {
     unsigned head = atomic_load_explicit(&q->head, memory_order_relaxed);
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_acquire);
@@ -54,11 +54,11 @@ bool wm_fast_push(wm_fast_stream_t *q, const uint16_t *codes, unsigned count)
             q->dropped += count;
             return false;
         }
-        uint8_t *pair = q->bytes + pos * WM_FAST_PAIR_BYTES;
-        pair[0] = voltage & 0x3FU;
-        pair[1] = 0x40U | (voltage >> 6);
-        pair[2] = 0x80U | (current & 0x3FU);
-        pair[3] = 0xC0U | (current >> 6);
+        uint8_t* pair = q->bytes + pos * WM_FAST_PAIR_BYTES;
+        pair[0]       = voltage & 0x3FU;
+        pair[1]       = 0x40U | (voltage >> 6);
+        pair[2]       = 0x80U | (current & 0x3FU);
+        pair[3]       = 0xC0U | (current >> 6);
         if (++pos == WM_FAST_CAPACITY)
         {
             pos = 0;
@@ -72,10 +72,10 @@ bool wm_fast_push(wm_fast_stream_t *q, const uint16_t *codes, unsigned count)
 // Consumer
 // -----------------------------------------------------------------------------
 
-size_t wm_fast_read(wm_fast_stream_t *q, uint8_t *out, size_t capacity)
+size_t wm_fast_read(wm_fast_stream_t* q, uint8_t* out, size_t capacity)
 {
-    unsigned tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
-    unsigned head = atomic_load_explicit(&q->head, memory_order_acquire);
+    unsigned tail  = atomic_load_explicit(&q->tail, memory_order_relaxed);
+    unsigned head  = atomic_load_explicit(&q->head, memory_order_acquire);
     unsigned count = available(head, tail);
     if (count > capacity / WM_FAST_PAIR_BYTES)
     {
@@ -90,7 +90,7 @@ size_t wm_fast_read(wm_fast_stream_t *q, uint8_t *out, size_t capacity)
      * The DMA interrupt can continue to fill other slots during the copy. */
     unsigned first = slot(tail) * WM_FAST_PAIR_BYTES;
     unsigned bytes = count * WM_FAST_PAIR_BYTES;
-    unsigned room = sizeof(q->bytes) - first;
+    unsigned room  = sizeof(q->bytes) - first;
     memcpy(out, q->bytes + first, bytes < room ? bytes : room);
     if (bytes > room)
     {
@@ -100,14 +100,14 @@ size_t wm_fast_read(wm_fast_stream_t *q, uint8_t *out, size_t capacity)
     return bytes;
 }
 
-unsigned wm_fast_available(const wm_fast_stream_t *q)
+unsigned wm_fast_available(const wm_fast_stream_t* q)
 {
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
     unsigned head = atomic_load_explicit(&q->head, memory_order_acquire);
     return available(head, tail);
 }
 
-void wm_fast_discard(wm_fast_stream_t *q)
+void wm_fast_discard(wm_fast_stream_t* q)
 {
     unsigned tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
     unsigned head = atomic_load_explicit(&q->head, memory_order_acquire);

@@ -7,11 +7,11 @@
 
 #define WM_REPLY_SPACE 1344U /* Largest interactive response, including help */
 
-void stream_reset(void);
+void     stream_reset(void);
 unsigned stream_space(void);
-void stream_put(char c);
-bool stream_start_csv(wm_stream_t mode, unsigned period_ms);
-void stream_poll(void);
+void     stream_put(char c);
+bool     stream_start_csv(wm_stream_t mode, unsigned period_ms);
+void     stream_poll(void);
 
 /* After terminal entry this also owns USB session and OUT housekeeping. */
 void stream_fast_poll(void);

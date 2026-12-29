@@ -6,7 +6,7 @@
 #include "data/splash_data.h"
 
 void lcd_init(void);
-void lcd_draw_splash(const wm_splash_asset_t *images, size_t count);
+void lcd_draw_splash(const wm_splash_asset_t* images, size_t count);
 void lcd_clear(uint16_t color);
 
 /* Streaming rectangles own the bus exclusively. Send exactly width words
@@ -15,7 +15,7 @@ void lcd_clear(uint16_t color);
  * including after a failed or cancelled row. It drains SPI and releases
  * CS. Failure stays visible until the next begin_rect. */
 void lcd_begin_rect(unsigned x, unsigned y, unsigned width, unsigned height);
-void lcd_send_row(const uint16_t *pixels, unsigned count);
+void lcd_send_row(const uint16_t* pixels, unsigned count);
 bool lcd_row_done(void);
 bool lcd_end_rect(void);
 bool lcd_transfer_failed(void);

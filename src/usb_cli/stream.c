@@ -22,7 +22,7 @@ _Static_assert(BATCH_BYTES < USB_CDC_PACKET_SIZE, "Avoid a trailing USB ZLP");
 // State and function prototypes
 // -----------------------------------------------------------------------------
 
-static uint8_t output[OUTPUT_SIZE];
+static uint8_t  output[OUTPUT_SIZE];
 static unsigned head, queued;
 static uint32_t boundary_ms;
 static unsigned interval_ms;
@@ -44,8 +44,7 @@ void stream_poll(void)
     /* Never close a window behind an older row or its acknowledgement.
      * When empty, reuse the start of the queue as a contiguous line buffer. */
     wm_stream_t mode = runtime_stream();
-    if (!queued && (mode == WM_LOG_CSV || mode == WM_ADC_CSV) &&
-        get_tick_ms() - boundary_ms >= interval_ms)
+    if (!queued && (mode == WM_LOG_CSV || mode == WM_ADC_CSV) && get_tick_ms() - boundary_ms >= interval_ms)
     {
         emit_csv(mode);
     }
@@ -69,7 +68,7 @@ void stream_fast_poll(void)
     if (!queued)
     {
         /* One DMA half produces exactly one short USB transfer. */
-        head = 0;
+        head   = 0;
         queued = runtime_fast_read(output, BATCH_BYTES);
     }
     transmit();
@@ -106,15 +105,15 @@ static void emit_csv(wm_stream_t mode)
     if (mode == WM_LOG_CSV)
     {
         wm_log_window_t window;
-        bool valid = runtime_log_close(&window);
-        now = valid ? window.millis : get_tick_ms();
-        queued = valid ? wm_csv_measurement(output, &window) : 0;
+        bool            valid = runtime_log_close(&window);
+        now                   = valid ? window.millis : get_tick_ms();
+        queued                = valid ? wm_csv_measurement(output, &window) : 0;
     }
     else
     {
         wm_runtime_snapshot_t frame;
         runtime_snapshot(&frame);
-        now = frame.now_ms;
+        now    = frame.now_ms;
         queued = wm_csv_adc(output, now, &frame.meter);
     }
 

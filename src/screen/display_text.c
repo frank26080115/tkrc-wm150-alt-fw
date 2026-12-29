@@ -10,24 +10,29 @@
 
 #include <string.h>
 
-static const wm_mask_glyph_t *find_glyph(const wm_mask_font_t *font, char code);
-static int mask_scale(const wm_mask_font_t *font);
-static char *decimal(char *out, uint32_t tenths);
-static uint32_t rounded(uint32_t value, uint32_t divisor);
-static char *digits(char *out, uint64_t value, unsigned minimum);
+static const wm_mask_glyph_t* find_glyph(const wm_mask_font_t* font, char code);
+static int                    mask_scale(const wm_mask_font_t* font);
+static char*                  decimal(char* out, uint32_t tenths);
+static uint32_t               rounded(uint32_t value, uint32_t divisor);
+static char*                  digits(char* out, uint64_t value, unsigned minimum);
 
 // -----------------------------------------------------------------------------
 // Proportional glyph masks on a black background
 // -----------------------------------------------------------------------------
 
-void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
-                      const wm_mask_font_t *font, const char *text, unsigned count,
-                      const uint16_t shades[WM_MASK_LEVELS])
+void display_mask_row(uint16_t*             pixels,
+                      unsigned              width,
+                      int                   x,
+                      int                   row,
+                      const wm_mask_font_t* font,
+                      const char*           text,
+                      unsigned              count,
+                      const uint16_t        shades[WM_MASK_LEVELS])
 {
     int scale = mask_scale(font);
     for (unsigned i = 0; i < count; ++i)
     {
-        const wm_mask_glyph_t *g = find_glyph(font, text[i]);
+        const wm_mask_glyph_t* g = find_glyph(font, text[i]);
         if (!g)
         {
             continue;
@@ -35,9 +40,9 @@ void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
         unsigned y = row - g->top * scale;
         if (y < (unsigned)(g->height * scale))
         {
-            const uint8_t *mask = font->pixels + g->offset;
-            unsigned p = (y / scale) * g->width;
-            int left = x + g->left * scale;
+            const uint8_t* mask = font->pixels + g->offset;
+            unsigned       p    = (y / scale) * g->width;
+            int            left = x + g->left * scale;
             for (int col = 0; col < g->width * scale; col += scale, ++p)
             {
 #if WM_COMPACT_FONTS
@@ -66,12 +71,12 @@ void display_mask_row(uint16_t *pixels, unsigned width, int x, int row,
     }
 }
 
-unsigned display_mask_width(const wm_mask_font_t *font, const char *text, unsigned count)
+unsigned display_mask_width(const wm_mask_font_t* font, const char* text, unsigned count)
 {
     unsigned width = 0;
     for (unsigned i = 0; i < count; ++i)
     {
-        const wm_mask_glyph_t *g = find_glyph(font, text[i]);
+        const wm_mask_glyph_t* g = find_glyph(font, text[i]);
         if (g)
         {
             width += g->advance;
@@ -80,7 +85,7 @@ unsigned display_mask_width(const wm_mask_font_t *font, const char *text, unsign
     return width * mask_scale(font);
 }
 
-static int mask_scale(const wm_mask_font_t *font)
+static int mask_scale(const wm_mask_font_t* font)
 {
 #if WM_COMPACT_FONTS
     return font->scale;
@@ -90,9 +95,9 @@ static int mask_scale(const wm_mask_font_t *font)
 #endif
 }
 
-static const wm_mask_glyph_t *find_glyph(const wm_mask_font_t *font, char code)
+static const wm_mask_glyph_t* find_glyph(const wm_mask_font_t* font, char code)
 {
-    const char *p = strchr(font->codes, code);
+    const char* p = strchr(font->codes, code);
     return p && code ? &font->glyphs[p - font->codes] : NULL;
 }
 
@@ -100,8 +105,13 @@ static const wm_mask_glyph_t *find_glyph(const wm_mask_font_t *font, char code)
 // Fixed-width bitmap rows
 // -----------------------------------------------------------------------------
 
-void display_text_row(uint16_t *pixels, unsigned width, unsigned row, const char *text,
-                      const wm_bitmap_font_t *font, unsigned scale, uint16_t color)
+void display_text_row(uint16_t*               pixels,
+                      unsigned                width,
+                      unsigned                row,
+                      const char*             text,
+                      const wm_bitmap_font_t* font,
+                      unsigned                scale,
+                      uint16_t                color)
 {
     if (!scale || row / scale >= font->height)
     {
@@ -110,7 +120,7 @@ void display_text_row(uint16_t *pixels, unsigned width, unsigned row, const char
     unsigned offset = (row / scale) * ((font->width + 7U) / 8U);
     while (*text && width)
     {
-        const uint8_t *glyph = display_glyph(font, (uint8_t)*text++);
+        const uint8_t* glyph = display_glyph(font, (uint8_t)*text++);
         for (unsigned x = 0; x < font->width && width; ++x)
         {
             bool lit = glyph && (glyph[offset + x / 8U] & (1U << (x % 8U)));
@@ -123,10 +133,10 @@ void display_text_row(uint16_t *pixels, unsigned width, unsigned row, const char
     }
 }
 
-const uint8_t *display_glyph(const wm_bitmap_font_t *font, uint8_t code)
+const uint8_t* display_glyph(const wm_bitmap_font_t* font, uint8_t code)
 {
-    unsigned stride = 1U + font->height * ((font->width + 7U) / 8U);
-    const uint8_t *glyph = font->glyphs;
+    unsigned       stride = 1U + font->height * ((font->width + 7U) / 8U);
+    const uint8_t* glyph  = font->glyphs;
     for (unsigned i = 0; i < font->glyph_count; ++i, glyph += stride)
     {
         if (*glyph == code)
@@ -163,7 +173,7 @@ void display_voltage(char out[8], uint32_t mv)
 void display_current(char out[7], uint32_t ma)
 {
     uint32_t tenths = rounded(ma, 100U);
-    uint32_t whole = rounded(ma, 1000U);
+    uint32_t whole  = rounded(ma, 1000U);
     if (tenths < 1000U)
     {
         memcpy(decimal(out, tenths), "A", 2);
@@ -181,7 +191,7 @@ void display_current(char out[7], uint32_t ma)
 void display_power(char out[6], uint32_t mw)
 {
     uint32_t tenths = rounded(mw, 100U);
-    uint32_t whole = rounded(mw, 1000U);
+    uint32_t whole  = rounded(mw, 1000U);
     if (tenths < 1000U)
     {
         memcpy(decimal(out, tenths), "W", 2);
@@ -199,18 +209,18 @@ void display_power(char out[6], uint32_t mw)
 void display_capacity(char out[16], uint64_t ma_us)
 {
     /* Only whole mAh count. A saturated integral can exceed 32 bits in mAh. */
-    char *end = digits(out, ma_us / WM_MA_US_PER_MAH, 1);
+    char* end = digits(out, ma_us / WM_MA_US_PER_MAH, 1);
     memcpy(end, "mAh", 4);
 }
 
 void display_energy(char out[16], uint32_t wh, uint64_t remainder_uw_us)
 {
-    char *end = digits(out, wh, 1);
+    char* end = digits(out, wh, 1);
     /* The footer has 13 cells. Show completed hundredths while they fit. */
     if (wh < 100000000U)
     {
         *end++ = '.';
-        end = digits(end, remainder_uw_us / (WM_UW_US_PER_WH / 100U), 2);
+        end    = digits(end, remainder_uw_us / (WM_UW_US_PER_WH / 100U), 2);
     }
     memcpy(end, "Wh", 3);
 }
@@ -218,12 +228,12 @@ void display_energy(char out[16], uint32_t wh, uint64_t remainder_uw_us)
 void display_time(char out[12], uint32_t elapsed_ms)
 {
     uint32_t seconds = elapsed_ms / 1000U;
-    char *end = digits(out, seconds / 3600U, 2);
-    *end++ = ':';
-    end = digits(end, seconds / 60U % 60U, 2);
-    *end++ = ':';
-    end = digits(end, seconds % 60U, 2);
-    *end = '\0';
+    char*    end     = digits(out, seconds / 3600U, 2);
+    *end++           = ':';
+    end              = digits(end, seconds / 60U % 60U, 2);
+    *end++           = ':';
+    end              = digits(end, seconds % 60U, 2);
+    *end             = '\0';
 }
 
 void display_pulse(char out[8], uint16_t us, bool disabled)
@@ -233,7 +243,7 @@ void display_pulse(char out[8], uint16_t us, bool disabled)
         memcpy(out, "PWM OFF", 8);
         return;
     }
-    char *end = digits(out, us, 1);
+    char* end = digits(out, us, 1);
     memcpy(end, "us", 3);
 }
 
@@ -241,9 +251,9 @@ void display_pulse(char out[8], uint16_t us, bool disabled)
 // Integer formatting
 // -----------------------------------------------------------------------------
 
-static char *decimal(char *out, uint32_t tenths)
+static char* decimal(char* out, uint32_t tenths)
 {
-    out = digits(out, tenths / 10U, 1);
+    out    = digits(out, tenths / 10U, 1);
     *out++ = '.';
     *out++ = '0' + tenths % 10U;
     return out;
@@ -254,9 +264,9 @@ static uint32_t rounded(uint32_t value, uint32_t divisor)
     return value / divisor + (value % divisor >= divisor / 2U);
 }
 
-static char *digits(char *out, uint64_t value, unsigned minimum)
+static char* digits(char* out, uint64_t value, unsigned minimum)
 {
-    char reversed[20];
+    char     reversed[20];
     unsigned n = 0;
     do
     {

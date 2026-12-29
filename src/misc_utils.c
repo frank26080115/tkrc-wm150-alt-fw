@@ -17,6 +17,5 @@ uint16_t rgb888_to_rgb565(uint8_t red, uint8_t green, uint8_t blue)
 
 uint16_t packed_bgr_to_rgb565(uint32_t packed_bgr)
 {
-    return rgb888_to_rgb565((uint8_t)packed_bgr, (uint8_t)(packed_bgr >> 8),
-                            (uint8_t)(packed_bgr >> 16));
+    return rgb888_to_rgb565((uint8_t)packed_bgr, (uint8_t)(packed_bgr >> 8), (uint8_t)(packed_bgr >> 16));
 }

@@ -21,8 +21,8 @@
 
 typedef struct
 {
-    uint8_t command;
-    uint8_t word_count;
+    uint8_t  command;
+    uint8_t  word_count;
     uint16_t data[7];
 } lcd_register_t;
 
@@ -51,7 +51,7 @@ static const lcd_register_t panel_setup[] = {
 // -----------------------------------------------------------------------------
 
 static unsigned row_width, rows_left;
-static bool rect_active, rect_failed;
+static bool     rect_active, rect_failed;
 
 static void lcd_write_command(uint16_t command);
 static void write_splash_row(const uint16_t row[WM_SPLASH_WIDTH]);
@@ -69,7 +69,7 @@ void lcd_init(void)
 
     for (size_t i = 0; i < sizeof(panel_setup) / sizeof(panel_setup[0]); ++i)
     {
-        const lcd_register_t *reg = &panel_setup[i];
+        const lcd_register_t* reg = &panel_setup[i];
         lcd_write_command(reg->command);
         for (unsigned word = 0; word < reg->word_count; ++word)
         {
@@ -79,7 +79,7 @@ void lcd_init(void)
     lcd_write_command(0x29);                  /* Display on */
 }
 
-void lcd_draw_splash(const wm_splash_asset_t *images, size_t count)
+void lcd_draw_splash(const wm_splash_asset_t* images, size_t count)
 {
     _Static_assert(WM_SPLASH_WIDTH == WM_LCD_WIDTH && WM_SPLASH_HEIGHT == WM_LCD_HEIGHT,
                    "Splash output must cover the LCD");
@@ -112,8 +112,8 @@ void lcd_clear(uint16_t color)
 
 void lcd_begin_rect(unsigned x, unsigned y, unsigned width, unsigned height)
 {
-    if (rect_active || !width || !height || x >= WM_LCD_WIDTH || y >= WM_LCD_HEIGHT ||
-        width > WM_LCD_WIDTH - x || height > WM_LCD_HEIGHT - y)
+    if (rect_active || !width || !height || x >= WM_LCD_WIDTH || y >= WM_LCD_HEIGHT || width > WM_LCD_WIDTH - x ||
+        height > WM_LCD_HEIGHT - y)
     {
         rect_failed = true;
         return;
@@ -122,19 +122,18 @@ void lcd_begin_rect(unsigned x, unsigned y, unsigned width, unsigned height)
     spi_begin_transfer();
     rect_active = true;
     rect_failed = false;
-    row_width = width;
-    rows_left = height;
+    row_width   = width;
+    rows_left   = height;
     lcd_set_write_window(x, y, x + width - 1U, y + height - 1U);
 
     /* One data transaction covers all rows in this window. */
     GPIO_BOP(WM_LCD_DC_PORT) = WM_LCD_DC_PIN;
-    GPIO_BC(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
+    GPIO_BC(WM_LCD_CS_PORT)  = WM_LCD_CS_PIN;
 }
 
-void lcd_send_row(const uint16_t *pixels, unsigned count)
+void lcd_send_row(const uint16_t* pixels, unsigned count)
 {
-    if (!rect_active || rect_failed || !rows_left || count != row_width ||
-        !spi_send_row(pixels, count))
+    if (!rect_active || rect_failed || !rows_left || count != row_width || !spi_send_row(pixels, count))
     {
         rect_failed = true;
         return;
@@ -156,7 +155,7 @@ bool lcd_end_rect(void)
             return false;
         }
         GPIO_BOP(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
-        rect_active = false;
+        rect_active              = false;
     }
     return true;
 }
@@ -183,7 +182,7 @@ void lcd_set_write_window(int x_start, int y_start, int x_end, int y_end)
 
 void lcd_write_data(uint16_t data_word)
 {
-    GPIO_BC(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;
+    GPIO_BC(WM_LCD_CS_PORT)  = WM_LCD_CS_PIN;
     GPIO_BOP(WM_LCD_DC_PORT) = WM_LCD_DC_PIN;
     spi_transfer_word(data_word);
     GPIO_BOP(WM_LCD_CS_PORT) = WM_LCD_CS_PIN;

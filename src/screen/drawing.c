@@ -14,12 +14,12 @@
 // Splash version text
 // -----------------------------------------------------------------------------
 
-void lcd_draw_unscii(int x, int y, const char *text, uint16_t foreground, uint16_t background)
+void lcd_draw_unscii(int x, int y, const char* text, uint16_t foreground, uint16_t background)
 {
-    const wm_bitmap_font_t *font = &wm_unscii_8;
-    int width = font->width;
-    int height = font->height;
-    int row_bytes = (width + 7) / 8;
+    const wm_bitmap_font_t* font      = &wm_unscii_8;
+    int                     width     = font->width;
+    int                     height    = font->height;
+    int                     row_bytes = (width + 7) / 8;
     if (x < 0 || y < 0 || y > (int)WM_LCD_HEIGHT - height)
     {
         return;
@@ -27,14 +27,14 @@ void lcd_draw_unscii(int x, int y, const char *text, uint16_t foreground, uint16
 
     while (*text && x <= (int)WM_LCD_WIDTH - width)
     {
-        const uint8_t *glyph = display_glyph(font, (uint8_t)*text++);
+        const uint8_t* glyph = display_glyph(font, (uint8_t)*text++);
         lcd_set_write_window(x, y, x + width - 1, y + height - 1);
         for (int row = 0; row < height; ++row)
         {
             for (int col = 0; col < width; ++col)
             {
-                int byte = row * row_bytes + col / 8;
-                bool set = glyph && (glyph[byte] & (1U << (col % 8)));
+                int  byte = row * row_bytes + col / 8;
+                bool set  = glyph && (glyph[byte] & (1U << (col % 8)));
                 lcd_write_data(set ? foreground : background);
             }
         }
@@ -68,8 +68,8 @@ void lcd_draw_circle_quadrants(int x, int y, int radius, unsigned quadrant_mask,
         lcd_draw_pixel(x - radius, y, color);
     }
 
-    int dx = 0;
-    int dy = radius;
+    int dx    = 0;
+    int dy    = radius;
     int error = 1 - radius;
     while (dx < dy)
     {
@@ -109,8 +109,8 @@ void lcd_fill_circle(int x, int y, int radius, uint16_t color)
     lcd_draw_pixel(x, y + radius, color);
     lcd_draw_horizontal_line(x - radius, x + radius, y, color);
 
-    int dx = 0;
-    int dy = radius;
+    int dx    = 0;
+    int dy    = radius;
     int error = 1 - radius;
     while (dx < dy)
     {
@@ -145,10 +145,10 @@ void lcd_draw_line(int x_start, int y_start, int x_end, int y_end, uint16_t colo
         return;
     }
 
-    int sx = (x_start < x_end) ? 1 : -1;
-    int sy = (y_start < y_end) ? 1 : -1;
-    int dx = (x_end - x_start) * sx;
-    int dy = (y_end - y_start) * sy;
+    int sx    = (x_start < x_end) ? 1 : -1;
+    int sy    = (y_start < y_end) ? 1 : -1;
+    int dx    = (x_end - x_start) * sx;
+    int dy    = (y_end - y_start) * sy;
     int error = dx - dy;
     for (;;)
     {

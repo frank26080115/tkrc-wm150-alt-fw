@@ -10,7 +10,7 @@ typedef struct
     uint32_t frames, number_updates, missed, invalidated, transfer_errors;
 } screen_stats_t;
 
-void screen_meter(bool first);
+void           screen_meter(bool first);
 screen_stats_t screen_stats(void);
 
 /* Call repeatedly for handoff. Abandon pending meter work and drain the

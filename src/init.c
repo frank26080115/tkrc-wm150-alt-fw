@@ -54,8 +54,7 @@ static void setup_board_gpio(void)
     gpio_bit_reset(WM_ALERT_OUTPUT_PORT, WM_ALERT_OUTPUT_PIN);
     gpio_bit_set(WM_LCD_CS_PORT, WM_LCD_CS_PIN);
     gpio_bit_set(WM_SPLASH_OUTPUT_PORT, WM_SPLASH_OUTPUT_PIN);
-    gpio_init(GPIOB, GPIO_MODE_OUT_PP, GPIO_OSPEED_50MHZ,
-              WM_LCD_DC_PIN | WM_LCD_CS_PIN | WM_ALERT_OUTPUT_PIN);
+    gpio_init(GPIOB, GPIO_MODE_OUT_PP, GPIO_OSPEED_50MHZ, WM_LCD_DC_PIN | WM_LCD_CS_PIN | WM_ALERT_OUTPUT_PIN);
     gpio_init(WM_SPLASH_OUTPUT_PORT, GPIO_MODE_OUT_PP, GPIO_OSPEED_50MHZ, WM_SPLASH_OUTPUT_PIN);
     gpio_init(WM_BOARD_INPUT_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, WM_BOARD_INPUT_PIN);
 }
@@ -67,10 +66,10 @@ static void setup_timebase(void)
      * It keeps counting through flash stalls that coalesce SysTick events. */
     rcu_periph_clock_enable(RCU_TIMER1);
     timer_deinit(TIMER1);
-    TIMER_PSC(TIMER1) = 35999U;
-    TIMER_CAR(TIMER1) = UINT16_MAX;
+    TIMER_PSC(TIMER1)   = 35999U;
+    TIMER_CAR(TIMER1)   = UINT16_MAX;
     TIMER_SWEVG(TIMER1) = TIMER_SWEVG_UPG;
-    TIMER_CTL0(TIMER1) = TIMER_CTL0_CEN;
+    TIMER_CTL0(TIMER1)  = TIMER_CTL0_CEN;
 
     SysTick_Config(SystemCoreClock / 1000U);
     NVIC_SetPriority(SysTick_IRQn, 0U);

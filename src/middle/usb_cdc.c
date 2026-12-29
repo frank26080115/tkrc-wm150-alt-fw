@@ -19,22 +19,21 @@
 // Globals
 // -----------------------------------------------------------------------------
 
-static usb_dev device;
-static usb_class serial_class;
+static usb_dev       device;
+static usb_class     serial_class;
 static volatile bool new_session, closed;
-static bool dtr;
+static bool          dtr;
 
 _Static_assert(USB_CDC_PACKET_SIZE == USB_CDC_RX_LEN, "CDC receive buffer size");
-_Static_assert(sizeof(usb_cdc_desc_config_set) == USB_CDC_ACM_CONFIG_DESC_SIZE,
-               "CDC configuration descriptor packing");
+_Static_assert(sizeof(usb_cdc_desc_config_set) == USB_CDC_ACM_CONFIG_DESC_SIZE, "CDC configuration descriptor packing");
 
 // -----------------------------------------------------------------------------
 // Function Prototypes
 // -----------------------------------------------------------------------------
 
-static uint8_t configure(usb_dev *dev, uint8_t index);
-static uint8_t control_request(usb_dev *dev, usb_req *req);
-static void discard_transfers(usb_dev *dev);
+static uint8_t configure(usb_dev* dev, uint8_t index);
+static uint8_t control_request(usb_dev* dev, usb_req* req);
+static void    discard_transfers(usb_dev* dev);
 
 // -----------------------------------------------------------------------------
 // USB startup and interrupt handling
@@ -58,10 +57,10 @@ void usb_cdc_init(void)
 
     /* Keep the SDK descriptors and bulk callbacks. Its echo example treats
      * SET_LINE_CODING as received serial data, so omit that completion hook. */
-    serial_class = cdc_class;
-    serial_class.init = configure;
+    serial_class             = cdc_class;
+    serial_class.init        = configure;
     serial_class.req_process = control_request;
-    serial_class.ctlx_out = NULL;
+    serial_class.ctlx_out    = NULL;
     usbd_init(&device, &cdc_desc, &serial_class);
     usbd_connect(&device);
 
@@ -97,15 +96,15 @@ bool usb_cdc_new_session(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    usb_cdc_handler* cdc = device.class_data[CDC_COM_INTERFACE];
     if (closed && device.cur_status == USBD_CONFIGURED && cdc->packet_receive)
     {
         /* A new terminal may omit DTR even if its predecessor used it. */
-        closed = false;
+        closed      = false;
         new_session = true;
     }
     bool changed = new_session;
-    new_session = false;
+    new_session  = false;
     __set_PRIMASK(mask);
     return changed;
 }
@@ -122,7 +121,7 @@ bool usb_cdc_online(void)
 
 bool usb_cdc_tx_ready(void)
 {
-    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    usb_cdc_handler* cdc = device.class_data[CDC_COM_INTERFACE];
     return usb_cdc_online() && cdc && cdc->packet_sent;
 }
 
@@ -130,7 +129,7 @@ void usb_cdc_discard_input(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    usb_cdc_handler* cdc = device.class_data[CDC_COM_INTERFACE];
     if (usb_cdc_online() && cdc->packet_receive)
     {
         cdc_acm_data_receive(&device);
@@ -141,10 +140,10 @@ void usb_cdc_discard_input(void)
 size_t usb_cdc_read(uint8_t packet[USB_CDC_PACKET_SIZE])
 {
     /* Hold off reconfiguration while consuming and rearming one OUT packet. */
-    size_t length = 0;
-    uint32_t mask = __get_PRIMASK();
+    size_t   length = 0;
+    uint32_t mask   = __get_PRIMASK();
     __disable_irq();
-    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    usb_cdc_handler* cdc = device.class_data[CDC_COM_INTERFACE];
     if (usb_cdc_online() && cdc->packet_receive)
     {
         length = cdc->receive_length;
@@ -155,19 +154,19 @@ size_t usb_cdc_read(uint8_t packet[USB_CDC_PACKET_SIZE])
     return length;
 }
 
-size_t usb_cdc_write(const uint8_t *data, size_t length)
+size_t usb_cdc_write(const uint8_t* data, size_t length)
 {
     /* usbd_ep_send copies one packet into dedicated USB RAM synchronously.
      * Only the IN completion interrupt can make this endpoint writable again. */
-    size_t sent = 0;
+    size_t   sent = 0;
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    usb_cdc_handler *cdc = device.class_data[CDC_COM_INTERFACE];
+    usb_cdc_handler* cdc = device.class_data[CDC_COM_INTERFACE];
     if (usb_cdc_tx_ready() && length)
     {
-        sent = USB_MIN(length, USB_CDC_PACKET_SIZE);
+        sent             = USB_MIN(length, USB_CDC_PACKET_SIZE);
         cdc->packet_sent = 0;
-        usbd_ep_send(&device, CDC_IN_EP, (uint8_t *)data, (uint16_t)sent);
+        usbd_ep_send(&device, CDC_IN_EP, (uint8_t*)data, (uint16_t)sent);
     }
     __set_PRIMASK(mask);
     return sent;
@@ -177,26 +176,25 @@ size_t usb_cdc_write(const uint8_t *data, size_t length)
 // CDC class callbacks (USB interrupt context)
 // -----------------------------------------------------------------------------
 
-static uint8_t configure(usb_dev *dev, uint8_t index)
+static uint8_t configure(usb_dev* dev, uint8_t index)
 {
     uint8_t status = cdc_class.init(dev, index);
     if (status == USBD_OK)
     {
         dtr = closed = false;
-        new_session = true;
+        new_session  = true;
         cdc_acm_data_receive(dev);
     }
     return status;
 }
 
-static uint8_t control_request(usb_dev *dev, usb_req *req)
+static uint8_t control_request(usb_dev* dev, usb_req* req)
 {
     if (req->wIndex != CDC_COM_INTERFACE || dev->cur_status != USBD_CONFIGURED)
     {
         return REQ_NOTSUPP;
     }
-    if (req->bmRequestType == 0x21U && req->bRequest == SET_CONTROL_LINE_STATE &&
-        req->wLength == 0U)
+    if (req->bmRequestType == 0x21U && req->bRequest == SET_CONTROL_LINE_STATE && req->wLength == 0U)
     {
         /* Forget partial commands on close. Also support clients that never
          * assert DTR, so receiving commands does not depend on this signal. */
@@ -204,27 +202,26 @@ static uint8_t control_request(usb_dev *dev, usb_req *req)
         if (dtr && !open)
         {
             discard_transfers(dev);
-            closed = true;
+            closed      = true;
             new_session = true;
         }
         if (open && closed)
         {
-            closed = false;
+            closed      = false;
             new_session = true;
         }
         dtr = open;
         return REQ_SUPP;
     }
-    if (req->wLength == sizeof(acm_line) &&
-        ((req->bmRequestType == 0x21U && req->bRequest == SET_LINE_CODING) ||
-         (req->bmRequestType == 0xA1U && req->bRequest == GET_LINE_CODING)))
+    if (req->wLength == sizeof(acm_line) && ((req->bmRequestType == 0x21U && req->bRequest == SET_LINE_CODING) ||
+                                             (req->bmRequestType == 0xA1U && req->bRequest == GET_LINE_CODING)))
     {
         return cdc_class.req_process(dev, req);
     }
     return REQ_NOTSUPP;
 }
 
-static void discard_transfers(usb_dev *dev)
+static void discard_transfers(usb_dev* dev)
 {
     /* Withdraw stalled IN data from packet RAM without changing the USB
      * data toggle. No previous reply may leak into the next session. */
@@ -234,8 +231,8 @@ static void discard_transfers(usb_dev *dev)
     {
         USBD_EP_TX_ST_CLEAR(ep);
     }
-    usb_cdc_handler *cdc = dev->class_data[CDC_COM_INTERFACE];
-    cdc->packet_sent = 1;
+    usb_cdc_handler* cdc = dev->class_data[CDC_COM_INTERFACE];
+    cdc->packet_sent     = 1;
     if (cdc->packet_receive)
     {
         cdc_acm_data_receive(dev);

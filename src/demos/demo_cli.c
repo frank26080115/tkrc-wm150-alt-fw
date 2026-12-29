@@ -6,23 +6,22 @@
 
 #include <string.h>
 
-static const char help[] =
-    "show_demo 0-4 splash, 5 small, 6 large, 7 old, 8 PC stream, 9 boot image\r\n"
-    "bootloader   Restart in USB HID loader\r\n"
-    "reboot       Restart the demo\r\n> ";
+static const char help[] = "show_demo 0-4 splash, 5 small, 6 large, 7 old, 8 PC stream, 9 boot image\r\n"
+                           "bootloader   Restart in USB HID loader\r\n"
+                           "reboot       Restart the demo\r\n> ";
 
 static uint8_t packet[USB_CDC_PACKET_SIZE];
-static size_t pos, length;
-static char line[32];
-static size_t used;
-static bool invalid, after_cr;
+static size_t  pos, length;
+static char    line[32];
+static size_t  used;
+static bool    invalid, after_cr;
 
 /* Allow a three-byte backspace echo per input byte and one complete reply. */
 static uint8_t output[3 * USB_CDC_PACKET_SIZE + sizeof help];
-static size_t sent, queued;
+static size_t  sent, queued;
 
-static const char *dispatch(void);
-static void append(const char *text);
+static const char* dispatch(void);
+static void        append(const char* text);
 
 void demo_cli_init(void)
 {
@@ -48,14 +47,14 @@ void demo_cli_poll(void)
     sent = queued = 0;
     if (pos == length)
     {
-        pos = 0;
+        pos    = 0;
         length = usb_cdc_read(packet);
     }
     while (pos < length && !usb_cdc_session_changed())
     {
-        uint8_t c = packet[pos++];
-        bool skip = after_cr && c == '\n';
-        after_cr = c == '\r';
+        uint8_t c    = packet[pos++];
+        bool    skip = after_cr && c == '\n';
+        after_cr     = c == '\r';
         if (skip)
         {
             continue;
@@ -65,7 +64,7 @@ void demo_cli_poll(void)
             append("\r\n");
             line[used] = 0;
             append(invalid ? "ERR invalid line\r\n> " : dispatch());
-            used = 0;
+            used    = 0;
             invalid = false;
             break;
         }
@@ -79,7 +78,7 @@ void demo_cli_poll(void)
         }
         else if (c >= ' ' && c <= '~' && used < sizeof line - 1)
         {
-            line[used++] = c;
+            line[used++]     = c;
             output[queued++] = c;
         }
         else
@@ -89,7 +88,7 @@ void demo_cli_poll(void)
     }
 }
 
-static const char *dispatch(void)
+static const char* dispatch(void)
 {
     if (!used)
     {
@@ -121,7 +120,7 @@ static const char *dispatch(void)
     return "ERR use show_demo 0-9 or help\r\n> ";
 }
 
-static void append(const char *text)
+static void append(const char* text)
 {
     size_t n = strlen(text);
     memcpy(output + queued, text, n);

@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define WM_BOOT_MAGIC 0x34444948U  /* "HID4" in little endian */
+#define WM_BOOT_MAGIC 0x34444948U /* "HID4" in little endian */
 
 extern volatile uint32_t wm_boot_request[2];
 
@@ -18,8 +18,7 @@ static inline void wm_set_boot_request(bool requested)
 
 static inline bool wm_take_boot_request(bool software_reset)
 {
-    bool requested = software_reset && wm_boot_request[0] == WM_BOOT_MAGIC &&
-                     wm_boot_request[1] == ~WM_BOOT_MAGIC;
+    bool requested = software_reset && wm_boot_request[0] == WM_BOOT_MAGIC && wm_boot_request[1] == ~WM_BOOT_MAGIC;
     /* Clear even on cold boot, a partial write or a failed clock start. */
     wm_set_boot_request(false);
     return requested;
