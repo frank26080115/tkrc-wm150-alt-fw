@@ -70,9 +70,9 @@ or USB sample delivery. Do not flash it.
   A session change during capture vetoes publication.
 - Run 4 owns CSV selection, timing, output and terminal entry. Handle
   stream lines before interactive dispatch and suppress echo during CSV.
-  On accepted `runtime_start_stream(WM_FAST)`, call `cli_detach()` immediately.
-  It abandons unread input and queued console text. Keep started CSV output
-  separately so it can finish before the single entry acknowledgement.
+  When `runtime_start_stream(WM_FAST, hz)` succeeds, queue the acknowledgement
+  and rate-specific header, then call `cli_detach()` to discard remaining input.
+  Finish any started CSV line before delivering the acknowledgement.
   In `service_fast`, handle sessions, `runtime_session_lost`, OUT discard
   and `usb_cdc_tx_ready` / `usb_cdc_write` independently of the parser.
 - [screen.c](../../src/screen.c) schedules immutable frames, coalesces

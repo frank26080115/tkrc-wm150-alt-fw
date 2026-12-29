@@ -18,11 +18,11 @@ See [this document on how to flash the firmware](flashing-guide.md)
 
 ## USB Data Logging
 
-There are two different USB data logging modes: a slow mode, and a fast mode (100 kHz sample rate)
+There are two different USB data logging modes, a slow mode and a fast mode.
 
 The slow mode reports every 100ms or 50ms or some other time interval that is configurable. The data is viewable through any ordinary serial port terminal.
 
-The fast mode reports a tight binary stream at 100 kHz sample rate, and requires a dedicated python app to receive and decode.
+Fast mode sends raw voltage and current pairs. Use `start_fast` for the default 50 kHz per channel or specify the rate in Hz, for example `start_fast 40000`. The same firmware accepts 10, 20, 25, 40, 50 and 100 kHz. See the [fast streaming guide](docs/fast-data-streaming.md) for the dual ADC options and Python app.
 
 ![](docs/pics/pcstreamingmode.jpg)
 

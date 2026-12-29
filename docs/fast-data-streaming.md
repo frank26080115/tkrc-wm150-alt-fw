@@ -2,31 +2,39 @@
 
 ## Performance specifications
 
-The WM150 alternative firmware samples **50,000 voltage/current pairs per second** by default. The experimental build doubles that rate. [First-board tests](bench-measurements.md#delivery) measured 50,001.6 and 100,003.2 pairs/s relative to a Windows PC. Both rates require a build with the TIMER2 CH0 trigger fix. Earlier v2.0 builds can send the header and then stall.
+Use `start_fast` for the firmware default, normally **50,000 voltage/current pairs per second**. To select a rate on entry, supply one integer in Hz. For example, `start_fast 40000` samples each channel 40,000 times per second. The six choices work in both sequential and dual ADC builds. Reset the MCU before choosing another rate.
 
-| Parameter | Default | Experimental |
-| --- | ---: | ---: |
-| `WM_FAST_100KHZ` in [wm_config.h](../inc/wm_config.h) | `0` | `1` |
-| Sample rate per channel | **50 kHz** | **100 kHz** |
-| ADC conversions/s across both channels | 100,000 | 200,000 |
-| Pair interval | **20 µs** | **10 µs** |
-| Current sample delay after voltage | 7 µs | 4.5 µs |
-| TIMER2 ticks per scan at 72 MHz | 1,440 | 720 |
-| ADC sampling cycles per input at 12 MHz | 71.5 | 41.5 |
-| Time for both conversions | 14 µs | 9 µs |
-| Payload excluding USB overhead | **200,000 B/s** | **400,000 B/s** |
-| Raw file size per minute / hour | 12 MB / 720 MB | 24 MB / 1,440 MB |
-| Empty queue capacity in time | 9.6 ms | 4.8 ms |
-| Time to acquire 15 pairs | 300 µs | 150 µs |
-| Average 60-byte transfers/s | 3,333.33 | 6,666.67 |
+| Command | Pair interval | TIMER2 ticks | Payload bytes/s | Raw MB/min | Empty queue capacity | Time per 15 pairs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `start_fast 10000` | 100 µs | 7,200 | 40,000 | 2.4 | 48 ms | 1,500 µs |
+| `start_fast 20000` | 50 µs | 3,600 | 80,000 | 4.8 | 24 ms | 750 µs |
+| `start_fast 25000` | 40 µs | 2,880 | 100,000 | 6 | 19.2 ms | 600 µs |
+| `start_fast 40000` | 25 µs | 1,800 | 160,000 | 9.6 | 12 ms | 375 µs |
+| `start_fast 50000` | 20 µs | 1,440 | 200,000 | 12 | 9.6 ms | 300 µs |
+| `start_fast 100000` | 10 µs | 720 | 400,000 | 24 | 4.8 ms | 150 µs |
+| Experimental 200 kHz build, bare `start_fast` only | 5 µs | 360 | 800,000 | 48 | 2.4 ms | 75 µs |
 
-Both builds use USB full-speed CDC ACM with a 64-byte bulk endpoint limit. Each pair contains two unsigned 12-bit codes (0–4095), packed into four bytes. The queue holds 480 pairs (1,920 bytes). No averaging, low-pass filtering, calibration or decimation is applied.
+All builds use USB full-speed CDC ACM with a 64-byte bulk endpoint limit. Each pair contains two unsigned 12-bit codes (0–4095), packed into four bytes. The queue holds 480 pairs (1,920 bytes). No averaging, low-pass filtering, calibration or decimation is applied.
 
-Each rising edge of TIMER2's internal CH0 reference starts one scan of PA4 voltage followed by PA6 current. The timer output pin stays disabled. Each conversion adds 12.5 cycles to the sampling time. The ADC waits for the next trigger after the second conversion. Shorter sampling times reduce the time for the analog inputs to settle, especially at 100 kHz.
+Read both `rate_hz` and `current_delay_ns` from the JSON header. The standard build samples PA4 voltage and PA6 current sequentially on ADC0. Current follows voltage by 7 µs through 50 kHz, or 4.5 µs at 100 kHz. Dual ADC builds sample both simultaneously. Normal metering and CSV keep their five-channel ADC0 scan.
 
-**The rate is fixed at build time.** Both images use `start_fast` and identical payloads. Read `rate_hz` from the JSON header. Normal metering and CSV keep their existing timing.
+**Accuracy warning.** With 24.183 V applied and no load, the sequential 100 kHz readings correspond to about **22.99 V and 2.91 A** using the first board's meter calibration. Both sequential and dual ADC measurements showed rate-dependent bias. See the [measurements and dual ADC experiment](#fast-mode-accuracy-and-dual-adc-sampling).
 
 **Before starting, check the servo output.** The meter repeats the last commanded PA8 pulse every 20 ms, including a manual `pwm` override, and ignores the knob until MCU reset. A faulted output stays off. Closing the port does not release the hold. There is **no stop command**.
+
+## Firmware builds
+
+From the repository root run `build.bat -j4 all test` with the options below. The paths assume unchanged defaults in [wm_config.h](../inc/wm_config.h). Use the matching options with `python -B tools/check_release.py` after building the bootloader and its native tests.
+
+| Sampling and bare `start_fast` default | Build options | HID image | Release check options |
+| --- | --- | --- | --- |
+| Sequential 50 kHz | None | `build/wm150.bin` | None |
+| Sequential 100 kHz | `WM_FAST_100KHZ=1` | `build/100khz/wm150.bin` | `--100khz` |
+| Dual 50 kHz | `WM_FAST_DUAL_ADC=1` | `build/dual/wm150.bin` | `--dual` |
+| Dual 100 kHz | `WM_FAST_DUAL_ADC=1 WM_FAST_100KHZ=1` | `build/dual/100khz/wm150.bin` | `--dual --100khz` |
+| Dual 200 kHz | `WM_FAST_200KHZ=1` | `build/dual/200khz/wm150.bin` | `--200khz` |
+
+The rate switches set the default for `start_fast` without an argument. Set at most one. The experimental 200 kHz option enables dual ADC automatically. Every image rejects `start_fast 200000` and other values outside the six selectable rates. To install an experimental image through the HID loader, pass the exact image path to `flash.bat`. Running it without a path builds and flashes the default image.
 
 ## Desktop receiver
 
@@ -37,11 +45,12 @@ Run [usb_stream_rx.py](../tools/usb_stream_rx.py) from the repository root. Inst
 | `python tools/usb_stream_rx.py --fake` | Display a simulated pulsed load with no serial access. The unlogged demo opens with ten seconds of history. |
 | `python tools/usb_stream_rx.py` | Detect a single CDC port matching `28E9:018A`, open it and send `start_fast` at the console prompt. |
 | `python tools/usb_stream_rx.py COM5` | Use an explicit port. `--port COM5` also works. |
+| `python tools/usb_stream_rx.py COM5 --sample-rate 40000` | Request 40 kHz when starting a new stream. |
 | `python tools/usb_stream_rx.py COM5 --log run.csv` | Record every decoded pair with calibrated values, raw codes and relative sample times. |
 | `python tools/usb_stream_rx.py --log run.bin` | Autodetect and save the original binary payload. |
 | `python tools/usb_stream_rx.py COM5 --attach run.bin.json` | Join an active stream with its saved header. Use only metadata from the same run. |
 
-Use a fresh interactive console for a new capture. Stop any CSV stream first and close other terminals. If several ports match, specify the one to use. The receiver does not probe unrelated ports. The **Stop** button closes the PC reader and finishes the log. It leaves the meter in fast mode with PWM held.
+Use a fresh interactive console for a new capture. Omit `--sample-rate` to send the bare command, including with older firmware. An explicit request must match `rate_hz` in the reply. The option is unavailable with `--attach` or `--fake`. Stop any CSV stream first and close other terminals. If several ports match, specify the one to use. The receiver does not probe unrelated ports. The **Stop** button closes the PC reader and finishes the log. It leaves the meter in fast mode with PWM held.
 
 The plot shows voltage on the left in yellow and current on the right in blue. Both Y axes autoscale independently. The default window follows the last ten seconds. The receiver keeps up to 60 seconds of full-rate data in RAM. For wide views it draws the minimum and maximum in each horizontal group of samples in time order. Move the pointer over a trace to inspect the original sample pair.
 
@@ -71,7 +80,7 @@ Wait for the two prompt bytes `> ` (hex `3E 20`, no newline). Finish any outstan
 
 If the host discarded the initial prompt when opening the port, send an empty CR on a known idle console and wait for a new prompt. A CR will execute a pending partial command, so do this only when the input line is empty. When integrating with an existing terminal, reuse its ready state if it already consumed the prompt.
 
-Send the ASCII command `start_fast` with no arguments. Use one CR, LF or CRLF terminator. This example uses CR. Escapes in the transcript represent actual bytes.
+Send `start_fast` or a [command with an explicit rate](#performance-specifications) in ASCII. Use one CR, LF or CRLF terminator. The interactive echo includes any argument. This example uses the default rate and CR. Escapes in the transcript represent actual bytes.
 
 | Direction | Bytes | Meaning |
 | --- | --- | --- |
@@ -99,7 +108,7 @@ Read one ASCII JSON line, at most 512 bytes including the LF. This is the final 
 ```
 
 - Check `format` for `wm150-v1`, allow unknown fields and parse by key. `firmware` identifies the application version.
-- `rate_hz` is the nominal number of **pairs** per second. Multiply by `bytes_per_pair` for payload bytes/s. `current_delay_ns` gives the current sample offset from voltage in nanoseconds. The experimental build reports 100000 and 4500 respectively.
+- `rate_hz` is the nominal number of **pairs** per second. Multiply by `bytes_per_pair` for payload bytes/s. `current_delay_ns` gives the current sample offset from voltage in nanoseconds. A value of **zero** means simultaneous sampling. A bare command on the experimental 200 kHz build reports `"rate_hz":200000,"current_delay_ns":0`.
 - `adc_bits` gives the unsigned sample width. The `tags` array maps tag values 0 through 3 to the low and high six bits of voltage and current in transmission order.
 - `voltage_mV` and `current_mA` carry the working [conversion curves](#optional-conversion-to-engineering-units), including unsaved edits. Store the header alongside raw data. The meter sends it only on initial entry.
 
@@ -160,30 +169,30 @@ Tags recover alignment. They cannot detect a missing whole pair, a duplicated wh
 
 ## Timing and backpressure
 
-For a continuous segment, choose the first decoded voltage sample as time zero. For zero-based pair index `n`, voltage time is `20 × n µs` and current time is `20 × n + 7 µs` by default. At 100 kHz use `10 × n µs` and `10 × n + 4.5 µs`. Use a 64-bit sample index. These estimates exclude gaps and clock error. The two readings can differ in phase on rapidly changing signals.
+For a continuous segment, choose the first decoded voltage sample as time zero. For zero-based 64-bit pair index `n`, use `tV = n / rate_hz` and `tI = tV + current_delay_ns / 1e9` in seconds. For example, both samples in pair 1 occur at 25 µs with dual ADC sampling at 40 kHz. These estimates exclude gaps and clock error.
 
-Each DMA half holds 15 pairs and supplies one 60-byte USB write. The device discards an incomplete half on an ADC fault and skips the block spanning a USB session change. USB packet boundaries have no protocol meaning. Several transfers can arrive in one OS read. A receiver limited to one 60-byte batch per millisecond will fall behind.
+Each DMA half holds 15 pairs and supplies one 60-byte USB write. The device discards an incomplete half on an ADC fault and skips the block spanning a USB session change. USB packet boundaries have no protocol meaning. Several transfers can arrive in one OS read. A receiver limited to one 60-byte batch per millisecond will fall behind above 15 kHz.
 
-When the ring fills, the device retains queued pairs and drops **new blocks of 15 pairs** until space opens. An ordinary stall can therefore deliver old buffered data followed by a gap. The queue capacity excludes USB and host buffers and provides no guaranteed scheduling margin. ADC faults can also interrupt the stream. Firmware retries acquisition in fast mode without sending a status message or another acknowledgement.
+When the ring fills, the device retains queued pairs and drops **new blocks of 15 pairs** until space opens. An ordinary stall can therefore deliver old buffered data followed by a gap. The queue capacity excludes USB and host buffers and provides no guaranteed scheduling margin. ADC faults can also interrupt the stream. Firmware retries acquisition at the selected rate without sending a status message or another acknowledgement.
 
 Use a dedicated reader and drain chunks into a bounded queue or buffered file. Keep plotting, conversion and console output off the read path. Log host monotonic arrival times, byte counts, decoder resynchronizations and any host queue overflows separately. A host timestamp measures delivery time. It cannot reconstruct acquisition times through a stall. Mark suspect intervals and start a new time origin after known gaps.
 
 ## Long-run sample count
 
-Install pySerial with `python -m pip install pyserial`. From the repository root, run [fast_stream_test.py](../tools/fast_stream_test.py) with the port. The first example reads the expected rate from the header. The second attaches to a running 100 kHz stream.
+Install pySerial with `python -m pip install pyserial`. From the repository root, run [fast_stream_test.py](../tools/fast_stream_test.py) with the port. The first command selects 40 kHz at startup. The second joins that running stream for another count.
 
 ```powershell
-python tools/fast_stream_test.py COM5 --seconds 600
-python tools/fast_stream_test.py COM5 --seconds 600 --attach --rate 100000
+python tools/fast_stream_test.py COM5 --seconds 600 --sample-rate 40000
+python tools/fast_stream_test.py COM5 --seconds 600 --attach --rate 40000
 ```
 
-Add `--attach` if the display already says `PC STREAM MODE`. The tool discards one second of warm-up, then counts complete tagged pairs over the actual elapsed host time. It reports the observed rate, difference from nominal and unexpected tags. It does not save the payload. `--rate` overrides the comparison rate. On attach it is needed only for a nominal comparison.
+Omit `--sample-rate` for the firmware default. If the display already says `PC STREAM MODE`, use `--attach` without `--sample-rate`. The tool discards one second of warm-up, then counts complete tagged pairs over the actual elapsed host time. It reports the observed rate, difference from nominal and unexpected tags. It does not save the payload. `--rate` overrides the comparison rate. On attach it is needed only for a nominal comparison.
 
-In exactly 600 seconds expect **30,000,000 pairs** or **60,000,000 pairs**. Each pair counts as one sample per channel. Use the printed elapsed time for the comparison because the final read can run past the deadline. Repeat with a longer duration if the rate is low. Buffering at the start and end and differences between the PC and meter clocks affect the result. A steady shortfall can reveal throughput problems even with zero tag errors. Counting alone cannot prove continuity or analog accuracy.
+In exactly 600 seconds expect `600 × rate_hz` pairs. At 40 kHz this gives **24,000,000 pairs**. Each pair counts as one sample per channel. Use the printed elapsed time for the comparison because the final read can run past the deadline. Repeat with a longer duration if the rate is low. Buffering at the start and end and differences between the PC and meter clocks affect the result. A steady shortfall can reveal throughput problems even with zero tag errors. Counting alone cannot prove continuity or analog accuracy.
 
 ## Reference receiver in Python
 
-Save the following block as `receive.py`. Install pySerial with `python -m pip install pyserial`. Run `python receive.py COM5 capture.bin` for a fresh console with the prompt pending, or `python receive.py COM5 segment2.bin --attach` for an existing binary session. The example expects exclusive access and a fresh output path. Use Ctrl+C to stop local recording.
+Save the following block as `receive.py`. Install pySerial with `python -m pip install pyserial`. Run `python receive.py COM5 capture.bin` for a fresh console with the prompt pending, or `python receive.py COM5 segment2.bin --attach` for an existing binary session. The example uses the bare command for compatibility with older firmware. To request 40 kHz, change `command` below to `b"start_fast 40000"`. Use exclusive access and a fresh output path. Use Ctrl+C to stop local recording.
 
 A fresh start saves the header in a separate `capture.bin.json` file. The binary file contains the original payload bytes, including any partial pair at either edge. The decoder yields only complete pairs. The fresh-start path reads exactly the prompt and echoed response so that binary bytes stay queued. For a GUI, expose start and attach as separate actions.
 
@@ -228,8 +237,9 @@ def record(port, output, attach):
     port.dtr = True
     if not attach:
         expect(port, b"> ")
-        port.write(b"start_fast\r")
-        expect(port, b"start_fast\r\nOK\r\n")
+        command = b"start_fast"
+        port.write(command + b"\r")
+        expect(port, command + b"\r\nOK\r\n")
 
         line = bytearray()
         deadline = time.monotonic() + 5
@@ -240,6 +250,9 @@ def record(port, output, attach):
         header = json.loads(line.decode("ascii"))
         if header["format"] != "wm150-v1":
             raise ValueError("Unsupported format")
+        requested = command.partition(b" ")[2]
+        if requested and header["rate_hz"] != int(requested):
+            raise ValueError("Unexpected sample rate")
         with open(output.name + ".json", "xb") as metadata:
             metadata.write(line)
         print(header["rate_hz"], "pairs/s")
@@ -304,8 +317,90 @@ Use `convert(voltage, header["voltage_mV"])` and `convert(current, header["curre
 ## Receiver acceptance checks
 
 - Feed the vectors above one byte at a time, then concatenate and split them at every possible position. Verify identical decoded results. Drop one byte and check recovery at the next intact pair.
+- Check that the bare command uses the firmware default and each explicit rate matches the JSON header. Reject an explicit rate mismatch. An attach must send no command.
 - Split the acknowledgement and header across reads. Put the first pair in the same read as the header LF. Verify that no text enters the capture and the first pair survives.
 - Attach mid-pair, disconnect mid-pair and reconnect with a new decoder. Confirm that no pair spans two sessions.
 - On hardware, measure received pairs per monotonic second over a long capture. Compare against an independent ADC scan count if available. Deliberately stall the reader and confirm that valid tag order alone cannot establish continuity.
 
 Firmware references include the [encoder and queue](../src/fast_stream.c), [USB batching](../src/stream.c), [mode transition](../src/runtime.c), [calibration curves](../src/meter_curve.c), [decoder tests](../tests/test_fast_stream.c) and [USB session tests](../tests/test_cli.c).
+
+## Fast-mode accuracy and dual ADC sampling
+
+Sequential sampling alternates ADC0 between PA4 and PA6. Dual ADC sampling dedicates one converter to each input. Both modes require a baseline check at the chosen rate.
+
+### What the first board showed
+
+[First-board tests](bench-measurements.md#delivery) measured 50,001.6 and 100,003.2 pairs/s with sequential sampling. The 100 kHz USB run delivered 4,501,095 pairs in 45.009 s. The DMA and host counts agreed, with zero tag errors and zero reported ADC faults. A separate [rate sweep](bench-measurements.md#separating-trigger-rate-from-sample-time) found large errors in the raw DMA buffer, before USB encoding.
+
+The supply measured 24.183 V at the input with no external load. This was a spot reading. Each row below is a 30-pair snapshot after settling, taken in one boot without recalibrating between settings. The last two columns apply the [later five-channel calibration](bench-measurements.md#default-calibration) in [settings_store.c](../src/settings_store.c) to the raw means. They show what a receiver using those defaults would infer. The original tests used different curves.
+
+| Pair rate | Sampling cycles | PA4 mean | PA6 mean | Inferred voltage | Apparent current |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 kHz | 71.5 | 1,836.80 | 105.93 | 23.777 V | 0.344 A |
+| 20 kHz | 239.5 | 1,847.50 | 105.87 | 23.916 V | 0.340 A |
+| 50 kHz | 71.5 | 1,820.27 | 123.57 | 23.560 V | 1.335 A |
+| 50 kHz | 41.5 | 1,817.83 | 124.07 | 23.529 V | 1.363 A |
+| 100 kHz | 41.5 | 1,776.73 | 151.57 | 22.991 V | 2.914 A |
+
+The rows correspond to `supplied_rate` steps 2, 8, 1, 10 and 11 in [bench-adc.csv](bench-adc.csv). At 20 kHz a longer sampling window recovered about 11 voltage counts while current barely changed. At the same 41.5 cycles, doubling the rate from 50 to 100 kHz added 27.5 current counts.
+
+The strongest evidence for channel interaction came from [changing just the first channel](bench-measurements.md#changing-the-preceding-channel). At 50 kHz, PA6 read 102.20 counts after the knob at minimum, 124.00 after PA4 and 139.27 after PA3. After disconnecting the supply, PA6 still read 102.20 after the knob but fell to 102.03 after PA4. A fixed current zero cannot remove a bias that follows input voltage.
+
+One plausible mechanism is charge transfer as the ADC switches between inputs. At a 3.3 V reference the two meter readings correspond to roughly 1.50 V and 0.08 V at the pins. The [GD32F103xx datasheet, Rev 3.3, tables 2-8 and 4-34](https://www.gd32mcu.com/data/documents/datasheet/GD32F103xx%20Datasheet_Rev3.3.pdf#page=43) lists both pins on both ADCs and up to 32 pF of sampling capacitance for the xB device. Dedicating one ADC to each pin removes that repeated channel change. Divider loading, amplifier settling, reference variation and differences between ADCs could still affect accuracy. The sweep does not establish their individual contributions.
+
+### Dual ADC observations
+
+Earlier bench tests used fixed-rate images and temporary probe settings, before the rate argument was implemented. At about 24 V with a 71.5-cycle sampling window, raw DMA snapshots converted with the meter calibration indicated 0.181 A unloaded and 4.854 A at a nominal 5 A load at 50 kHz. At 100 kHz those readings were 0.779 A and 5.373 A. Check both zero and gain at the selected rate.
+
+In a separate 200 kHz USB test the PC received about 154,000 pairs/s and the device dropped 22.9% of the produced pairs. Tags still appeared valid. Treat that build as experimental.
+
+### How the ADCs stay synchronized
+
+The dual ADC build uses **regular parallel mode**. TIMER2's internal CH0 reference triggers ADC0 once per pair. The GD32 synchronization hardware starts ADC1 on the same event. Both use the same 12 MHz ADC clock, one regular rank each, equal sampling times and continuous conversion disabled. Each pair starts from a fresh common trigger. No software timing or matching of independent DMA streams is required.
+
+```text
+TIMER2 CH0 reference → TRGO → ADC0 regular trigger
+                                  │
+                        ┌─────────┴─────────┐
+                        ▼                   ▼
+                  ADC0 CH4 (PA4)      ADC1 CH6 (PA6)
+                     voltage             current
+                        ▼                   ▼
+                  bits 15..0           bits 31..16
+                        └─────────┬─────────┘
+                           ADC_RDATA(ADC0)
+                                  │
+                       DMA0 CH0, one 32-bit word
+```
+
+The [GD32F10x User Manual, §§11.5–11.5.2, pp. 223–224](https://www.internetsomething.com/autoolx50/GD32F10x_User_Manual_EN_V2.0.pdf#page=223) specifies an important detail. Enable the regular external trigger on **both** ADCs. Select TIMER2 TRGO on ADC0 and the software source (`ADC0_1_2_EXTTRIG_REGULAR_NONE`) on ADC1. Do not issue a software start on ADC1. This keeps unrelated external events from starting the slave independently. Enable ADC0 DMA so the master data register contains both results.
+
+| Configuration | Sampling window per input | Pair conversion time | Time left in period¹ | Nominal current delay |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential 50 kHz | 71.5 cycles / 5.96 µs | 14 µs | 6 µs | 7 µs |
+| Sequential 100 kHz | 41.5 cycles / 3.46 µs | 9 µs | 1 µs | 4.5 µs |
+| Parallel 50 kHz | 71.5 cycles / 5.96 µs | 7 µs | 13 µs | 0 µs |
+| Parallel 100 kHz | 71.5 cycles / 5.96 µs | 7 µs | 3 µs | 0 µs |
+| Parallel 200 kHz | 41.5 cycles / 3.46 µs | 4.5 µs | 0.5 µs | 0 µs |
+
+¹ Before trigger latency. Each ADC takes 12.5 conversion cycles in addition to the sampling window. Zero delay describes the programmed sampling offset. The analog paths can still have different response times.
+
+### Firmware implementation
+
+- The selected rate and ADC configuration determine the pair period, sampling window and header skew. The 10, 20, 25 and 40 kHz settings use the same sampling window as 50 kHz. [TIMER2](../inc/wm_hardware.h) counts at 72 MHz. Its reload value is `72000000 / rate_hz - 1`. The internal CH0 reference rises halfway through the period. Keep the CH0 pin output disabled because PA6 is the current input. The [update-event trigger failed on this board](bench-measurements.md#why-the-original-build-sent-only-a-header).
+- [ADC setup](../src/middle/adc.c) selects `ADC_DAUL_REGULAL_PARALLEL` (the [SDK spelling](../libs/GD32F10x_standard_peripheral/Include/gd32f10x_adc.h)). Both converters have bounded calibration waits. TIMER2 starts after DMA is armed. A fault stops the timer, both converters and DMA. Recovery discards partial data and restarts the same mode and rate at the first pair. The five-channel settings-save path still reuses its calibration.
+- **DMA counts transfers.** The same aligned 120-byte circular buffer holds 30 packed 32-bit transfers in parallel mode or 60 halfword transfers in sequential mode. The interrupt checks the DMA write position in the appropriate units. Little-endian SRAM places voltage before current in either mode. The driver validates each code and publishes 30 halfwords per [fast callback](../inc/middle/adc.h), giving 15 pairs per USB write.
+- [Host tests](../tests/test_adc.c) model separate register banks for ADC0 and ADC1, trigger settings, calibration failures, DMA widths, half/full boundaries, overrun and restart. A packed word of `0x01230ABC` gives voltage `0xABC`, current `0x123` and wire bytes `3C 6A A3 C4`. The [CLI](../tests/test_cli.c) and [receiver](../tests/test_usb_stream_rx.py) tests cover timing metadata and timestamps.
+
+### 200 kHz bench test
+
+**Two limits to check independently.** At 12 MHz the ADC has 60 clocks per trigger and uses 54 for acquisition and conversion. Only six clocks remain for trigger latency and margin. The CPU has 5,400 cycles between DMA completions. The host must sustain about 13.33 short USB transfers per millisecond. A 2.4 ms stall can fill the entire device queue.
+
+1. Establish a control run with dual 100 kHz, then repeat with the 200 kHz image. Use the same board, cable, USB port, input voltage and load. Leave the servo disconnected. From a fresh console use [the counter](#long-run-sample-count) before running the GUI. Start with 60 seconds, then repeat for 600 seconds. Use `--attach --rate 200000` for the second run at 200 kHz if the first left the meter streaming.
+2. At 200 kHz expect about **12 million pairs in 60 seconds** and **120 million in 600 seconds**. Record elapsed time, pair count, rate error and unexpected tags. Compare with the producer counter over matched intervals. With a debugger, inspect `pairs.total`, `pairs.dropped`, `pairs.discarded` and `app.faults` at the end. Avoid halting the MCU during the measurement.
+3. If the producer itself runs slow, check TIMER2, accepted ADC triggers and DMA faults. If the producer keeps up and drops rise, investigate USB service and PC read stalls. If only the host count is low, check capture boundaries and buffering. Test intentional stalls and reconnects separately. Valid tags alone cannot establish continuity.
+4. For accuracy tests, use `python tools/usb_stream_rx.py COM5 --log run.bin` on a fresh boot. Keep the JSON sidecar and compare the raw startup transient and steady-state means and standard deviations across several boots. Repeat at 50 and 100 kHz in both acquisition modes. Keep calibration fixed.
+5. Measure unloaded current with the supply disconnected and the input verified near zero, then at an intermediate voltage and near 24 V. Repeat at known 1, 3 and 5 A loads within equipment ratings. Record actual terminal voltage and load readback. Compare the change in unloaded PA6 with voltage, PA4 error against the voltmeter and current error under load. Inspect signed residuals before zero clamping. Verify both channels respond independently.
+6. Repeat the comparison at 10, 20, 25 and 40 kHz. Record zero and gain at each rate before drawing conclusions from any one load level.
+
+**Release decision.** Record results in [bench-measurements.md](bench-measurements.md). Before changing defaults, confirm the accuracy improvement exceeds run-to-run scatter, loaded accuracy is preserved and uninterrupted delivery passes without ADC faults, queue drops or tag errors. Verify normal metering and CSV after reboot. Evaluate 200 kHz independently of the lower rates.

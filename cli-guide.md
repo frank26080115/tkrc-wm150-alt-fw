@@ -33,7 +33,9 @@ millis,PA3,PA4,PA6,PA7,PB0
 
 ## PC stream mode
 
-`start_fast` sends a JSON header followed by binary voltage and current samples. The [desktop receiver](docs/fast-data-streaming.md#desktop-receiver) issues this command automatically.
+`start_fast [Hz]` sends a JSON header followed by binary voltage and current pairs. Use `start_fast` for the firmware default (normally 50 kHz) or enter one of `10000`, `20000`, `25000`, `40000`, `50000` or `100000` in Hz. For example, `start_fast 40000` acquires 40,000 pairs per second. Unsupported rates leave the current mode unchanged.
+
+The [desktop receiver](docs/fast-data-streaming.md#desktop-receiver) sends the command automatically. To request 40 kHz, run `python tools/usb_stream_rx.py --sample-rate 40000`.
 
 The meter holds the last servo output and ignores the knob and all commands, including `reboot`. **A hardware reset or power cycle is required to exit.**
 

@@ -9,12 +9,12 @@ the builds, results and image hashes.
 
 ## Meter and USB
 
-Run the fast acquisition cases with `WM_FAST_100KHZ` set to 0 and 1 in
-[wm_config.h](../../inc/wm_config.h). The default 50 kHz build uses TIMER2
-reload 1,439 and 71.5 ADC sampling cycles. The experimental 100 kHz build
-uses reload 719 and 41.5 cycles. Both use a 72 MHz timer clock, prescaler 0
-and one PA4/PA6 scan per update. Each completed DMA half contains 15 pairs
-and supplies one 60-byte binary write every 300 µs or 150 µs respectively.
+Exercise `start_fast` with the [build default](../fast-data-streaming.md#firmware-builds)
+and each of 10, 20, 25, 40, 50 and 100 kHz on sequential and dual builds.
+Check the header against TIMER2 reload `72000000 / rate_hz - 1` and the channel
+delay. All six rates use 71.5 sampling cycles except sequential 100 kHz, which
+uses 41.5. Each completed DMA half supplies 15 pairs in a 60-byte binary write.
+Verify the selected rate survives USB reconnect and ADC recovery.
 
 | Case | Behavior checked | Production files | Host checks |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ and supplies one 60-byte binary write every 300 µs or 150 µs respectively.
 | 4 · D6, D8 | 10 s across tick wrap, 400 history pairs, 400 / 200 / 100 log rows and 100 ADC rows in separate runs | `meter_model.c`, `runtime.c`, `stream.c` | `test_elapsed_time`, `test_charge_and_cadence`, `test_csv_cadence` |
 | 5 · D2, D8 | Close both raw windows at emission, 107 ms → `12307`, nonlinear mean → `5.00` A, reset extrema and sums, reject invalid windows | `meter_model.c`, `meter_curve.c`, `stream_csv.c`, `runtime.c`, `stream.c` | `test_log_boundary`, `test_nonlinear_window`, `test_fractional_window`, `test_invalid_windows`, `test_csv_windows` |
 | 6 · D8, D9 | Replace CSV, ignore stale stops, keep metering during stalls, resume with one extended window or latest ADC snapshot | `cli.c`, `stream.c`, `runtime.c`, `middle/usb_cdc.c` | `test_commands`, `test_stream_switches`, `test_csv_windows`, `test_meter_and_windows`, `test_row_limits` |
-| 7 · D5, D9 | From console or either CSV, finish started row, discard unfinished window, one acknowledgement and LF-terminated JSON header, static label and DMA halfword offsets 0/5 → 0/30 | `cli.c`, `stream.c`, `runtime.c`, `middle/adc.c`, `screen.c` | `test_transport_handoff`, `test_stream_switches`, `test_fast_usb`, `test_scan_order_and_transition`, `test_fast_entry`, `test_fast_label` |
+| 7 · D5, D9 | From console or either CSV, finish started row, discard unfinished window, one acknowledgement and LF-terminated JSON header, static label and DMA offsets 0/5 → 0/30 halfwords or 0/15 dual words | `cli.c`, `stream.c`, `runtime.c`, `middle/adc.c`, `screen.c` | `test_transport_handoff`, `test_stream_switches`, `test_fast_usb`, `test_scan_order_and_transition`, `test_fast_entry`, `test_fast_label` |
 | 8 · D9 | Discard same-packet and later commands through delays and ADC recovery, including `reboot` | `cli.c`, `stream.c`, `runtime.c`, `sys_utils.c`, `middle/usb_cdc.c` | `test_fast_usb`, `test_fast_entry`, `test_elapsed_time` |
 | HID entry | Only interactive `bootloader` requests HID on the next software reset. Ignore partial requests, cold starts and subsequent resets. Both images reserve the same eight SRAM bytes | `cli.c`, `sys_utils.c`, `boot_request.h`, `bootloader/Src/main.c` | `test_commands`, `test_boot_request`, `test_stream_switches`, `test_fast_usb`, `tools/check_release.py` |
 | 9 · D5, D9 | Close, suspend, reconfiguration, USB reset and reopen discard queued data and partial DMA batches. Resume with fresh binary batches only. MCU reset restores five ranks | `middle/adc.c`, `middle/usb_cdc.c`, `stream.c`, `runtime.c`, `fast_stream.c` | `test_fast_usb`, `test_fast_sessions`, `test_stall_and_reconnect`, `test_fast_entry` |

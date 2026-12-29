@@ -169,7 +169,7 @@ the open window. Each CSV start waits a full interval for its first row.
 | `start_log`, `start_log 25`, `start_log 50`, `start_log 100` | Measurement CSV at the specified interval in milliseconds, default 100 |
 | `start_adc` | Filtered 12-bit codes in scan order every 100 ms |
 | `end_log` or `end_adc` | Stop the corresponding CSV and return `OK` and the prompt |
-| `start_fast` | Hold the last PWM command and send raw pairs until MCU reset |
+| `start_fast [Hz]` | Hold the last PWM command and send raw pairs until MCU reset |
 
 Measurement rows contain `millis,avg_V,avg_A,min_V,max_V,min_A,max_A,charge_mAh,energy_Wh,pwm_us`.
 Charge and energy are cumulative totals rounded to three decimal places.
@@ -185,7 +185,7 @@ reset, reconfiguration, suspend or detected port close ends CSV.
 **Fast mode disables all commands, including `reboot`.** The screen stays
 on `PC STREAM MODE` and the knob is ignored. Use a binary reader with
 newline conversion and software flow control disabled. Any byte can occur.
-After `OK\r\n`, read one [JSON header](docs/fast-data-streaming.md#stream-header)
+After `OK\r\n`, read one [JSON header](fast-data-streaming.md#stream-header)
 with the rate, channel timing, encoding and active calibration. The byte
 immediately after its LF starts the binary stream. Each scan sends four bytes, with tags
 in bits 7–6 in order 0, 1, 2, 3. The low six bits carry PA4 voltage low,
@@ -199,24 +199,26 @@ fresh data without repeating the header or acknowledgement. After a detected DTR
 close, raise DTR on reopen, send a byte or re-enumerate so a receive-only
 client can resume. Fast mode discards all incoming bytes. Reset the MCU or remove
 **all** power to exit. Battery power alone can keep the held pulse active.
-See the [PC receiver guide](docs/fast-data-streaming.md) for wire examples,
+See the [PC receiver guide](fast-data-streaming.md) for wire examples,
 reconnect handling and a Python capture tool.
 
-The default rate is **50 kHz per channel** (200,000 bytes/s). For an
-experimental **100 kHz** (400,000 bytes/s), set `WM_FAST_100KHZ` to `1` in
-[`inc/wm_config.h`](inc/wm_config.h). Both builds use the same command and
-wire format. The timer sets the nominal sample rate. Sustained USB throughput
-and analog settling still need hardware tests.
+The default rate is **50 kHz per channel** (200,000 bytes/s). Pass a rate in Hz
+with `start_fast`, for example `start_fast 25000`. All builds accept 10, 20,
+25, 40, 50 and 100 kHz. The [build options](fast-data-streaming.md#firmware-builds)
+select sequential or simultaneous sampling and the default for a bare command.
+Only the experimental dual ADC build defaults to 200 kHz (800,000 bytes/s).
+Read the actual selection and channel delay from the JSON header.
 
-To [count pairs for ten minutes](docs/fast-data-streaming.md#long-run-sample-count)
+To [count pairs for ten minutes](fast-data-streaming.md#long-run-sample-count)
 with pySerial installed, run `python tools/fast_stream_test.py COM5 --seconds 600`.
-The tool reads the rate from the header. When already streaming, use
-`--attach` and supply `--rate 50000` or `--rate 100000` for comparison.
+The tool reads the rate from the header. Add `--sample-rate 25000` to request
+25 kHz on entry. To join a running 25 kHz stream, use `--attach --rate 25000`.
+The `--rate` option sets only the comparison value.
 The tool starts fast mode unless attaching. Check the servo position first.
 
 ## Build and test
 
-To build the experimental rate alongside the default without editing the header,
+To build a sequential image that defaults to 100 kHz,
 run `build.bat WM_FAST_100KHZ=1 all test`. This writes `build/100khz/wm150.bin`.
 Verify it with `python -B tools/check_release.py --100khz`. Combining this
 option with `WM_COMPACT_FONTS=1` writes `build/compact/100khz/wm150.bin`
