@@ -484,6 +484,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         }
         return;
     case VERSION:
+        text("ToolkitRC WM150 Power Meter\r\n");
         text(firmware_version);
         text("\r\n");
         return;

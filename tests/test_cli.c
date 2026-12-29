@@ -114,7 +114,9 @@ static void test_commands(void)
     char expected[128];
     exchange("ver");
     exchange("sion\r\nversion\n");
-    snprintf(expected, sizeof expected, "sion\r\n%s\r\n> version\r\n%s\r\n> ",
+    snprintf(expected, sizeof expected,
+             "sion\r\nToolkitRC WM150 Power Meter\r\n%s\r\n> "
+             "version\r\nToolkitRC WM150 Power Meter\r\n%s\r\n> ",
              firmware_version, firmware_version);
     assert(!strcmp(reply, expected));
     exchange("versiox\bn\r");
