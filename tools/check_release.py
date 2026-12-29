@@ -24,15 +24,21 @@ STACK_RESERVE = 2048
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compact", action="store_true", help="Check the compact font build")
-    parser.add_argument("--dual", action="store_true", help="Check the dual ADC build")
+    adc = parser.add_mutually_exclusive_group()
+    adc.add_argument("--dual", action="store_true", help="Check the explicit WM_FAST_DUAL_ADC=1 build")
+    adc.add_argument("--sequential", action="store_true", help="Check the WM_FAST_DUAL_ADC=0 build")
     rate = parser.add_mutually_exclusive_group()
     rate.add_argument("--100khz", dest="fast_100khz", action="store_true",
                       help="Check the 100 kHz build")
     rate.add_argument("--200khz", dest="fast_200khz", action="store_true",
                       help="Check the experimental 200 kHz dual ADC build")
     args = parser.parse_args()
+    if args.sequential and args.fast_200khz:
+        parser.error("200 kHz requires dual ADC sampling")
     directory = ROOT / ("build/compact" if args.compact else "build")
-    if args.dual or args.fast_200khz:
+    if args.sequential:
+        directory /= "sequential"
+    elif args.dual or args.fast_200khz:
         directory /= "dual"
     if args.fast_100khz or args.fast_200khz:
         directory /= "200khz" if args.fast_200khz else "100khz"

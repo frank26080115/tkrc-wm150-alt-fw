@@ -7,19 +7,21 @@
 #define WM_COMPACT_FONTS 0
 #endif
 
-/* PC STREAM MODE. These switches only choose the bare start_fast default.
- * Explicit rates from 10 to 100 kHz work in every build. The experimental
- * 200 kHz default requires simultaneous sampling. */
+/* PC STREAM MODE uses ADC0 for voltage and ADC1 for current. Set to 0
+ * to compare against the old sequential ADC0 scan. Normal metering
+ * always uses the five-rank ADC0 scan. */
+#ifndef WM_FAST_DUAL_ADC
+#define WM_FAST_DUAL_ADC 1
+#endif
+
+/* Only the bare start_fast rate changes here. Explicit rates from 10 to
+ * 100 kHz work in every build. The 200 kHz experiment requires both ADCs. */
 #ifndef WM_FAST_100KHZ
 #define WM_FAST_100KHZ 0
 #endif
 
 #ifndef WM_FAST_200KHZ
 #define WM_FAST_200KHZ 0
-#endif
-
-#ifndef WM_FAST_DUAL_ADC
-#define WM_FAST_DUAL_ADC WM_FAST_200KHZ
 #endif
 
 #if (WM_FAST_100KHZ != 0 && WM_FAST_100KHZ != 1) || \

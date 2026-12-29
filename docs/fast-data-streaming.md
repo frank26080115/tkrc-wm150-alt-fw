@@ -16,7 +16,7 @@ Use `start_fast` for the firmware default, normally **50,000 voltage/current pai
 
 All builds use USB full-speed CDC ACM with a 64-byte bulk endpoint limit. Each pair contains two unsigned 12-bit codes (0–4095), packed into four bytes. The queue holds 480 pairs (1,920 bytes). No averaging, low-pass filtering, calibration or decimation is applied.
 
-Read both `rate_hz` and `current_delay_ns` from the JSON header. The standard build samples PA4 voltage and PA6 current sequentially on ADC0. Current follows voltage by 7 µs through 50 kHz, or 4.5 µs at 100 kHz. Dual ADC builds sample both simultaneously. Normal metering and CSV keep their five-channel ADC0 scan.
+Read both `rate_hz` and `current_delay_ns` from the JSON header. Standard and release builds sample PA4 voltage on ADC0 and PA6 current on ADC1 simultaneously, with zero reported delay. The optional sequential build samples both on ADC0. Current then follows voltage by 7 µs through 50 kHz, or 4.5 µs at 100 kHz. Normal metering and CSV keep their five-channel ADC0 scan.
 
 **Accuracy warning.** With 24.183 V applied and no load, the sequential 100 kHz readings correspond to about **22.99 V and 2.91 A** using the first board's meter calibration. Both sequential and dual ADC measurements showed rate-dependent bias. See the [measurements and dual ADC experiment](#fast-mode-accuracy-and-dual-adc-sampling).
 
@@ -28,11 +28,13 @@ From the repository root run `build.bat -j4 all test` with the options below. Th
 
 | Sampling and bare `start_fast` default | Build options | HID image | Release check options |
 | --- | --- | --- | --- |
-| Sequential 50 kHz | None | `build/wm150.bin` | None |
-| Sequential 100 kHz | `WM_FAST_100KHZ=1` | `build/100khz/wm150.bin` | `--100khz` |
-| Dual 50 kHz | `WM_FAST_DUAL_ADC=1` | `build/dual/wm150.bin` | `--dual` |
-| Dual 100 kHz | `WM_FAST_DUAL_ADC=1 WM_FAST_100KHZ=1` | `build/dual/100khz/wm150.bin` | `--dual --100khz` |
+| Dual 50 kHz (standard) | None | `build/wm150.bin` | None |
+| Dual 100 kHz | `WM_FAST_100KHZ=1` | `build/100khz/wm150.bin` | `--100khz` |
 | Dual 200 kHz | `WM_FAST_200KHZ=1` | `build/dual/200khz/wm150.bin` | `--200khz` |
+| Sequential 50 kHz | `WM_FAST_DUAL_ADC=0` | `build/sequential/wm150.bin` | `--sequential` |
+| Sequential 100 kHz | `WM_FAST_DUAL_ADC=0 WM_FAST_100KHZ=1` | `build/sequential/100khz/wm150.bin` | `--sequential --100khz` |
+
+Explicit `WM_FAST_DUAL_ADC=1` builds still use `build/dual/` and the `--dual` check option. Switching builds preserves saved settings. When switching from sequential to dual, repeat the [live calibration](../cli-guide.md#calibration) for both channels. The receiver uses the meter curve while matching fast points are unavailable.
 
 The rate switches set the default for `start_fast` without an argument. Set at most one. The experimental 200 kHz option enables dual ADC automatically. Every image rejects `start_fast 200000` and other values outside the six selectable rates. To install an experimental image through the HID loader, pass the exact image path to `flash.bat`. Running it without a path builds and flashes the default image.
 
@@ -302,7 +304,7 @@ The five-second timeouts are receiver policy. Silence never signals a clean end.
 
 ## Optional conversion to engineering units
 
-**Check zero and gain at the selected rate.** Interpolation assumes linear changes with frequency. Accuracy between the two measured rates is unverified. With meter calibration alone, the [first board](bench-measurements.md#analog-baseline-changes-on-mode-switch) streamed an apparent 0.23 A at 50 kHz and 0.55 A at 100 kHz with open terminals.
+**Check zero and gain at the selected rate.** Interpolation assumes linear changes with frequency. The standard build uses 71.5 sampling cycles throughout 10–100 kHz. Sequential builds change the sampling window at 100 kHz, which can bias intermediate estimates. The [first-board tests](bench-measurements.md#persistence-and-live-streaming) cover no-load readings at every selectable dual ADC rate. Loaded accuracy at intermediate rates still needs testing.
 
 Use `[ADC counts, physical value]` coordinates in mV or mA. Preserve fractional counts. Choose one curve per channel at startup, as in [`fast_points`](../tools/usb_stream_rx.py).
 

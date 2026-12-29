@@ -8,14 +8,13 @@ PYTHON ?= python
 STAMP_IMAGE := bootloader/py_tool/stamp_image.py
 
 BUILD_DIR := build
-# Optional side-by-side build. Otherwise use the default in inc/wm_config.h.
+# Unspecified options use inc/wm_config.h. Pass explicit zeros through too.
+OPTIONS := WM_COMPACT_FONTS WM_FAST_DUAL_ADC WM_FAST_100KHZ WM_FAST_200KHZ
+ifneq ($(filter-out 0 1,$(foreach opt,$(OPTIONS),$($(opt)))),)
+$(error Firmware switches must be 0 or 1)
+endif
 ifeq ($(WM_COMPACT_FONTS),1)
 BUILD_DIR := build/compact
-CONFIG_FLAGS += -DWM_COMPACT_FONTS=1
-endif
-# Keep experimental objects separate. A 200 kHz build always uses both ADCs.
-ifneq ($(filter-out 0 1,$(WM_FAST_DUAL_ADC) $(WM_FAST_100KHZ) $(WM_FAST_200KHZ)),)
-$(error Fast streaming switches must be 0 or 1)
 endif
 ifeq ($(WM_FAST_200KHZ),1)
 ifeq ($(WM_FAST_100KHZ),1)
@@ -26,17 +25,18 @@ $(error 200 kHz requires dual ADC sampling)
 endif
 WM_FAST_DUAL_ADC := 1
 endif
+# The default image is dual ADC. Preserve the explicit dual build path.
 ifeq ($(WM_FAST_DUAL_ADC),1)
 BUILD_DIR := $(BUILD_DIR)/dual
-CONFIG_FLAGS += -DWM_FAST_DUAL_ADC=1
+else ifeq ($(WM_FAST_DUAL_ADC),0)
+BUILD_DIR := $(BUILD_DIR)/sequential
 endif
 ifeq ($(WM_FAST_200KHZ),1)
 BUILD_DIR := $(BUILD_DIR)/200khz
-CONFIG_FLAGS += -DWM_FAST_200KHZ=1
 else ifeq ($(WM_FAST_100KHZ),1)
 BUILD_DIR := $(BUILD_DIR)/100khz
-CONFIG_FLAGS += -DWM_FAST_100KHZ=1
 endif
+CONFIG_FLAGS := $(foreach opt,$(OPTIONS),$(if $($(opt)),-D$(opt)=$($(opt))))
 override HOST_FLAGS += $(CONFIG_FLAGS)
 TARGET := $(BUILD_DIR)/wm150
 LINKER_SCRIPT := linker/wm150_app.ld

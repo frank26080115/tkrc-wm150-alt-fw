@@ -206,7 +206,7 @@ client can resume. Fast mode discards all incoming bytes. Reset the MCU or remov
 See the [PC receiver guide](fast-data-streaming.md) for wire examples,
 reconnect handling and a Python capture tool.
 
-The default rate is **50 kHz per channel** (200,000 bytes/s). Pass a rate in Hz
+The default is **simultaneous dual ADC at 50 kHz per channel** (200,000 bytes/s). Pass a rate in Hz
 with `start_fast`, for example `start_fast 25000`. All builds accept 10, 20,
 25, 40, 50 and 100 kHz. The [build options](fast-data-streaming.md#firmware-builds)
 select sequential or simultaneous sampling and the default for a bare command.
@@ -222,7 +222,7 @@ The tool starts fast mode unless attaching. Check the servo position first.
 
 ## Build and test
 
-To build a sequential image that defaults to 100 kHz,
+To build a dual ADC image that defaults to 100 kHz,
 run `build.bat WM_FAST_100KHZ=1 all test`. This writes `build/100khz/wm150.bin`.
 Verify it with `python -B tools/check_release.py --100khz`. Combining this
 option with `WM_COMPACT_FONTS=1` writes `build/compact/100khz/wm150.bin`
@@ -278,7 +278,8 @@ combined USB, runtime, servo and display simulation.
 
 Run `gen_release.bat` from the repository root to rebuild the loader and
 application and populate the ignored `release\` directory. The script
-does not access hardware.
+uses a 50 kHz dual ADC application and keeps its objects in `build/release/`
+and `bootloader/build/release/`. It does not access hardware.
 
 | File | Use |
 | --- | --- |

@@ -116,9 +116,9 @@ The table covers the build defaults. The selectable 10, 20, 25 and 40 kHz rates 
 
 | Acquisition | Nominal pairs/s | CAR | Sampling cycles per input | PA4 to PA6 skew | Two conversions | Trigger period |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sequential (default) | 50,000 | 1,439 | 71.5 | 7 µs | 14 µs | 20 µs |
+| Sequential | 50,000 | 1,439 | 71.5 | 7 µs | 14 µs | 20 µs |
 | Sequential | 100,000 | 719 | 41.5 | 4.5 µs | 9 µs | 10 µs |
-| Dual | 50,000 | 1,439 | 71.5 | 0 µs | 7 µs | 20 µs |
+| Dual (default) | 50,000 | 1,439 | 71.5 | 0 µs | 7 µs | 20 µs |
 | Dual | 100,000 | 719 | 71.5 | 0 µs | 7 µs | 10 µs |
 | Dual (experimental) | 200,000 | 359 | 41.5 | 0 µs | 4.5 µs | 5 µs |
 
@@ -511,7 +511,7 @@ The four `_set` commands accept the positive integer reference followed by the a
 
 Ordinary voltage and current zero, A and B use the same transaction. Pause servo pulses at the next frame boundary and ignore 32 normal scans to let an active pulse finish. Take 953 fresh normal scans. At a DMA boundary stop the meter, select the streaming ADC arrangement at 10 kHz, then repeat at 100 kHz. At each rate discard the first 10 ms and average exactly 100 ms (1,000 and 10,000 pairs). Ignore unused pairs in the final DMA half. Do not enqueue calibration data for USB. The display can pause and charge integration skips the gap.
 
-On completion or interruption, restore the five-rank table before resuming pulses. A real ADC fault leaves PWM disabled as usual. Capture the same physical value for both fast endpoints independently of the editable meter reference. Only one ADC arrangement is stored. The first successful capture with a different arrangement starts a fresh pair of fast curves in the working copy.
+On completion or interruption, restore the five-rank table before resuming pulses. Set the first resumed compare from the latest filtered knob position or the active manual override. A real ADC fault leaves PWM disabled as usual. Capture the same physical value for both fast endpoints independently of the editable meter reference. Only one ADC arrangement is stored. The first successful capture with a different arrangement starts a fresh pair of fast curves in the working copy.
 
 1. The operator establishes a stable known input and submits the command. Keep the reference fixed for all three acquisitions. Reject changes, saves and stream starts while capture is pending. Abort on scan failure or USB session loss.
 2. Compute `round(16 × sum / count)` in wide arithmetic. Reject missing or faulty scans, saturation at the upper rail, invalid units, overflow and inconsistent points. Code zero is allowed for a zero capture. Report all three means and the normal scan minimum and maximum so the operator can assess stability. Establish an acceptable noise span from bench measurements before adding an automatic rejection threshold.
