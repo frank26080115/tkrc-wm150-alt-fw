@@ -123,12 +123,21 @@ void ppm_pause(void)
     }
 }
 
-void ppm_resume(void)
+void ppm_resume(uint16_t knob_q4)
 {
     paused = false;
-    if (output.active) /* A fault during the pause clears active. */
+    if (!output.active)
+    {
+        return; /* Faulted or still waiting for PA8 release. */
+    }
+    if (manual)
     {
         TIMER_CH0CV(WM_PULSE_OUTPUT_TIMER) = output.width_us;
+    }
+    else
+    {
+        /* A rollover or start_fast can precede the next DMA completion. */
+        ppm_sample(knob_q4);
     }
 }
 

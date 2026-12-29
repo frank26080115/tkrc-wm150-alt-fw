@@ -38,6 +38,7 @@ static void test_pa8_release(void);
 static void test_meter_and_windows(void);
 static void test_scan_time(void);
 static void test_capture(void);
+static void test_capture_to_fast(void);
 static void test_calibration_failures(void);
 static void finish_calibration(void);
 static void test_saves(void);
@@ -69,6 +70,7 @@ int main(void)
     test_meter_and_windows();
     test_scan_time();
     test_capture();
+    test_capture_to_fast();
     test_calibration_failures();
     test_saves();
     test_faults();
@@ -338,6 +340,30 @@ static void finish_calibration(void)
     complete();
     runtime_poll();
     assert(snapshot().pwm.active && !snapshot().adc_faults && snapshot().meter.fresh);
+}
+
+static void test_capture_to_fast(void)
+{
+    prepare(true);
+    scan[WM_RANK_KNOB] = 0;
+    runtime_boot();
+    complete();
+    enter_meter();
+    assert(snapshot().pwm.width_us == 2100);
+    assert(runtime_capture(WM_CURRENT, WM_POINT_B, 5000));
+    scan[WM_RANK_KNOB] = WM_ADC_FULL_SCALE;
+    advance(105);
+    finish_calibration();
+    wm_completion_t event;
+    assert(runtime_take_completion(&event) && event.ok);
+
+    /* PB0 has moved while paused. No further meter scan before the hold. */
+    wm_runtime_snapshot_t frame = snapshot();
+    assert(wm_filtered_q4(&frame.meter, WM_RANK_KNOB) == 53018);
+    assert(frame.pwm.width_us == 991 && TIMER_CH0CV(TIMER0) == 991);
+    assert(runtime_start_stream(WM_FAST, 0));
+    complete();
+    assert(snapshot().pwm.width_us == 991 && TIMER_CH0CV(TIMER0) == 991);
 }
 
 static void test_calibration_failures(void)

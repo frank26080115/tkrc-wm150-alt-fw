@@ -137,7 +137,7 @@ static void test_pause(void)
     {
         ppm_sample(0);
     }
-    ppm_resume();
+    ppm_resume(0);
     for (unsigned i = 0; i < 191; ++i)
     {
         ppm_sample(0);
@@ -155,29 +155,29 @@ static void test_pause(void)
     assert(!ppm_status().active && !ppm_status().width_us && !ppm_status().fault);
     assert(!TIMER_CH0CV(TIMER0) && TIMER_CTL0(TIMER0) == TIMER_CTL0_CEN);
     ppm_mock_advance(100000);
-    ppm_resume();
-    assert(TIMER_CH0CV(TIMER0) == 2100 && ppm_status().active);
-    assert(ppm_status().high_q4 == 3686 * 16 && ppm_status().low_q4 == 123);
+    assert(ppm_status().high_q4 == 3686 * 16);
+    ppm_resume(WM_ADC_Q4_MAX);
+    assert(TIMER_CH0CV(TIMER0) == 900 && ppm_status().active);
+    assert(ppm_status().high_q4 == WM_ADC_Q4_MAX && ppm_status().low_q4 == 123);
     assert(TIMER_CNT(TIMER0) == 1234 && !TIMER_SWEVG(TIMER0) && ppm_mock_starts == 1);
-    ppm_sample(WM_ADC_Q4_MAX);
-    assert(TIMER_CH0CV(TIMER0) == 900);
 
     assert(ppm_override(1701, 0));
     ppm_pause();
     assert(!TIMER_CH0CV(TIMER0) && !ppm_override(-1, 0));
-    ppm_resume();
+    ppm_resume(0);
+    assert(TIMER_CH0CV(TIMER0) == 1701);
     ppm_sample(0);
     assert(TIMER_CH0CV(TIMER0) == 1701 && ppm_status().low_q4 == 123);
 
     ppm_pause();
     ppm_fault();
-    ppm_resume();
+    ppm_resume(0);
     check_fault_latched();
     boot();
     ppm_mock_external_high = true;
     ppm_fault();
     ppm_pause();
-    ppm_resume();
+    ppm_resume(0);
     assert(ppm_mock_input() && !ppm_mock_starts && ppm_status().fault);
 }
 

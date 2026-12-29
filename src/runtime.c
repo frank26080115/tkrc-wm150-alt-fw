@@ -686,7 +686,7 @@ static void end_capture(void)
     if (cal.active)
     {
         cal.active = false;
-        ppm_resume();
+        ppm_resume(wm_filtered_q4(&model.latest, WM_RANK_KNOB));
     }
 }
 
