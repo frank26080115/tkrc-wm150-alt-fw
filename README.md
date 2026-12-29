@@ -1,12 +1,16 @@
 This is an alternative firmware for the ToolkitRC WM150 Power Meter
 
-The original goal was to simply add USB data logging to the device, but I also just completely redesigned the GUI of it. And there's even some flash memory left over for some fun splash screens.
+The original goal was to simply add USB data logging to the device, I also completely redesigned the GUI of it. I've always hated how the old GUI wasted screen space and also did not show voltage dips that may have occurred when a current spike might've happened.
+
+And there's even some flash memory left over for some fun splash screens.
 
 ![](docs/pics/fontmodes.gif)
 
 ![](docs/pics/old_gui.jpg)
 
 ![](docs/pics/splash.gif)
+
+We are in the era of **hack everything make anything**. If you are not happy with something you own, try and see if you can make it better. This is my second AI assisted firmware reverse engineering project. See my [first one here:  B6neo battery charger hacked firmware](https://github.com/frank26080115/b6neo-alt-firmware)
 
 ## Flashing
 
