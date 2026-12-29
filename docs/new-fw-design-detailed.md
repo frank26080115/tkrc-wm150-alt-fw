@@ -14,9 +14,9 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 
 | ID | Confirmed requirement |
 | --- | --- |
-| [**D1**](#memory-ownership) | Reserve pages 126 and 127 for settings. No stock migration or downgrade support. [Expand the application](#flash-expansion) if needed, including into former factory calibration space. |
+| [**D1**](#memory-ownership) | Reserve pages 126 and 127 for settings. Read surviving factory current calibration from page 13. No stock operating configuration migration or downgrade support. |
 | [**D2**](#conversion-model) | Use integer mA for current and integer mV for voltage calibration references. |
-| [**D3**](#conversion-model) | Start with the first-board calibration when no settings are usable. Clearing all points restores the nominal 0 to 160 A conversion. |
+| [**D3**](#conversion-model) | Prefer saved settings, then factory current calibration, then first-board references. Clearing all points restores the nominal 0 to 160 A conversion. |
 | [**D4**](#5-servo-pulse-generation) | Retain the original knob direction and adjustable 10% and 90% endpoint seeds. On normal-mode ADC failure or a detected PWM generation failure, disable PWM until MCU reboot and show the servo readout in red. |
 | [**D5**](#scan-definition) | One DMA round is one complete scan. Start with five inputs. [PC STREAM MODE](#pc-stream-mode) uses only PA4 and PA6, sends tagged raw ADC codes with no low-pass filter, shows a static label, ignores the knob and repeats the last pulse width. |
 | [**D6**](#time-and-amplitude-mapping) | One X pixel represents one stored sample per trace. Visible duration follows the available width. |
@@ -48,7 +48,7 @@ D1–D10 are agreed requirements. **Proposed** details describe implementation c
 ### Startup and ownership
 
 1. Validate the inherited clock configuration or establish it on standalone reset. Start the application millisecond clock and board peripherals. Preserve the USB detach and reattach sequence so a host can switch from HID to CDC.
-2. Read both settings pages. Resolve recovery and select calibration or compiled defaults before sampling. Remove the automatic factory calibration workflow. Restrict runtime settings writes to pages 126 and 127. An erased unit must reach the meter without operator input.
+2. Read both settings pages. Resolve recovery and [select calibration](#blank-device-behavior) before sampling. Restrict runtime settings writes to pages 126 and 127. An erased unit must reach the meter without operator input.
 3. Prepare the display and the stopped servo timer. Calibrate the ADC peripheral, arm circular DMA and start with the full scan table. Seed filters from the first complete scan. Establish the measurement time origin, publish the first snapshot and begin checking PA8 as specified in section 5.
 4. Capture the first full scan, including raw PB0, and seed the global random number generator. Select and render the splash. Keep acquisition, servo and USB running during the two-second presentation. Resolve the [font policy](#layout-selection-and-text) once at the end of the splash, allowing the knob voltage to settle before sampling it for the layout. **Proposed** sequencing is to accept commands after the two-second presentation.
 5. In meter mode, service the CLI, calibration requests, display and USB cooperatively. After accepting `start_fast`, transfer control to a dedicated acquisition loop that never invokes the CLI again. Both loops may sleep between interrupts when idle.
@@ -181,7 +181,7 @@ Each of voltage and current must support an optional zero and two optional refer
 
 **D2 — Units.** Use integer mV and mA in unsigned 32-bit fields for voltage and current references respectively. **ADC encoding.** Represent each persisted ADC value as unsigned Q12.4, the same format as history. A stored value of 16,000 means 1,000 ADC counts. A presence bit per zero point distinguishes measured zero from absent zero. Debug CSV reports ordinary integer ADC counts.
 
-**D3 — First boot.** Load the [first-board calibration](bench-measurements.md#default-calibration) for five-channel operation. Use the shorted input and 24,182 mV for voltage, and the unloaded, 1,000 mA and 5,000 mA points at 24 V for current. The 3 A check is independent. Values above the highest references are extrapolated. Enable current, power, charge and measurement CSV immediately. Use the nominal rules below when a channel has no A or B reference.
+**D3 — First boot.** Without saved settings, use the [first-board calibration](bench-measurements.md#default-calibration) for voltage at 0 and 24,182 mV. Prefer the meter's factory current points at 0, 5,000 and 10,000 mA. If unavailable or invalid, use the first-board unloaded, 1,000 mA and 5,000 mA points at 24 V. The 3 A check is independent. Values above the highest references are extrapolated. Enable current, power, charge and measurement CSV immediately. Use the nominal rules below when a channel has no A or B reference.
 
 **Partial calibration.** Resolve each channel independently. Let `x` be its ADC value and `z` its recorded zero, or zero counts when no zero is present. Use ordinary counts including any fractional part. Reject a zero at the upper rail.
 
@@ -485,7 +485,7 @@ Operate on a RAM working copy with a separate last-committed copy. Commands run 
 | `calib_view` | None | Show active zeros and pairs, ADC units, physical references, nominal or measured source per channel, unsaved changes and storage health. |
 | `calib_save` | None | Validate and mirror the working calibration, preserving the last committed font policy. Report success only after verification. |
 | `calib_cancel` | None | Restore the most recent committed calibration or the boot defaults when no record exists. Leave the layout preview alone. |
-| `calib_destroy` | None | Erase and verify both application settings pages. This also deletes the layout preference. Rebuild defaults on the next boot. Do not modify application or bootloader pages. |
+| `calib_destroy` | None | Erase and verify both application settings pages, including the layout preference. Reapply the fallback order on reboot. Leave page 13 intact. |
 
 **Deferred calibration.** `slow_sample` uses 9,524 consecutive full scans (1,000,020 µs nominal) for both channels. Freeze the raw sums and extrema at that boundary even if the console stalls. Report ADC means rounded to 1/16 count, calibrated mV and mA from the unrounded raw means, and raw minimum and maximum. Flag each channel that reaches 4,095 as clipped. Abort on a scan failure or USB session loss. The command leaves the working points and curve revision unchanged.
 
@@ -512,7 +512,7 @@ This table describes the current build. All ranges are half-open. Addresses are 
 | Start | End exclusive | Pages | Owner |
 | --- | --- | --- | --- |
 | `0x08000000` | `0x08003400` | 0–12 | HID bootloader |
-| `0x08003400` | `0x08003800` | 13 | Factory calibration in the current port. Available for relocation after retiring that workflow. |
+| `0x08003400` | `0x08003800` | 13 | Read-only factory current calibration fallback |
 | `0x08003800` | `0x08009000` | 14–35 | Available for a relocated application |
 | `0x08009000` | `0x0801F800` | 36–125 | Application image including its header and splash collection |
 | `0x0801F800` | `0x0801FC00` | 126 | Main configuration |
@@ -573,7 +573,7 @@ Use CRC-32/ISO-HDLC with reflected polynomial `0xEDB88320`, initial and final XO
 
 Validate magic, supported format, CRC, font policy (only 0–3 are valid), flags, presence and calibration constraints before using a page. Compare generations modulo 2³². A positive unsigned difference less than 2³¹ means newer. Treat a half-range difference as ambiguous.
 
-**Proposed version handling.** Before applying the repair table, check for a newer schema with intact magic and CRC. In that case preserve both pages, inhibit automatic repair and saves, and report the incompatibility until the operator explicitly resets settings. Run with a supported copy if available, otherwise use compiled defaults in RAM. In the table, invalid means erased or damaged.
+**Version handling.** Before applying the repair table, check for a newer schema with intact magic and CRC. In that case preserve both pages, inhibit automatic repair and saves, and report the incompatibility until the operator explicitly resets settings. Run with a supported copy if available, otherwise use the fallback order below. In the table, invalid means erased or damaged.
 
 | Main | Backup | Boot action |
 | --- | --- | --- |
@@ -592,11 +592,13 @@ Validate magic, supported format, CRC, font policy (only 0–3 are valid), flags
 
 ### Blank-device behavior
 
-An erased page consists of `0xFF` bytes and fails the magic check. If neither application page is usable, use font policy `2` (always small) and the section 4 first-board references. Show both channels as measured in `calib_view`. Repeat after `calib_destroy` and reboot. A valid saved record takes precedence in full, including any points the user cleared.
+1. Use the selected application record in full, including any points the user cleared. Skip page 13 when a valid mirror exists.
+2. Otherwise use font policy `2` (small) and the first-board voltage calibration. Check the 60-byte factory record at `0x08003400` for current calibration. The voltage sample captured under load has no known reference voltage. Ignore it and the old knob endpoints.
+3. If the factory record is missing or invalid, use the first-board current calibration too. A full chip erase always takes this path.
 
-**Proposed persistence.** On a blank device, keep defaults in RAM until the first explicit save. The first save creates generation 1 on backup then main, even if the selected settings equal the defaults. If corrupt pages are encountered, report their status.
+**Factory format.** Require completion stage `0x55` at offset `0x38` and the four board-specific halfwords at `0x30` through `0x36` checked by the original startup routine at `0x0800D4E4`. Read the little-endian 32-bit sums at offsets `0x00`, `0x04` and `0x0C` for 0, 5 and 10 A. Check the ADC range, increasing order, original load acceptance windows and redundant upper span and intercept at `0x1C` and `0x24`. Convert each 64-sample sum to Q12.4 using integer division `(sum + 2) / 4`. Validate both curves before using the result.
 
-The prior application used the first 60 bytes at `0x08003400` for factory data. The supported installation erases that record. Omit the legacy importer and automatic factory calibration from the initial implementation. No known reference voltage or current reading can be recovered from an erased page. The expanded layout may reuse that address without importing anything.
+**Persistence.** Keep the fallback in RAM at generation zero. The first explicit calibration or layout save creates generation 1 on backup then main. Never write page 13. Repeat selection after `calib_destroy` and reboot. Report mirror health separately from `current_source=saved`, `factory` or `defaults` in `calib_view`. This source describes the baseline before unsaved edits.
 
 ## 9. Implementation sequence and verification
 

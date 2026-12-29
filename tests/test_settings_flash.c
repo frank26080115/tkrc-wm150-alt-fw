@@ -2,6 +2,7 @@
 
 #include "gd32f10x_fmc.h"
 #include "middle/settings_flash.h"
+#include "meter_curve.h"
 #include "settings_store.h"
 
 #include <assert.h>
@@ -17,6 +18,8 @@ static int fault;
 static uint32_t expected_page, erased_page, fail_at, last_write, program_count;
 static unsigned unlocks, locks, flags;
 static uint16_t flash[1024];
+static uint16_t factory[30], board_id[6] = {0xFFFE, 1, 0x1234, 0x4567, 2, 0x9876};
+static unsigned factory_reads;
 static uint8_t image[1024];
 uint32_t mock_control = FMC_CTL0_LK;
 
@@ -24,6 +27,7 @@ static void test_address_guard(void);
 static void test_mirror_copy(void);
 static void test_fmc_failures(void);
 static void test_store_on_fmc(void);
+static void test_factory_fallback(void);
 
 // -----------------------------------------------------------------------------
 // Page operations
@@ -35,6 +39,7 @@ int main(void)
     test_mirror_copy();
     test_fmc_failures();
     test_store_on_fmc();
+    test_factory_fallback();
     assert(unlocks == locks && mock_control == FMC_CTL0_LK);
     puts("WM150 settings flash driver tests passed");
     return 0;
@@ -134,12 +139,79 @@ static void test_store_on_fmc(void)
     assert(wm_store_boot(&store) == WM_STORE_OK && !store.has_record);
 }
 
+static void test_factory_fallback(void)
+{
+    wm_store_t store;
+    wm_curves_t curves;
+    unsigned before = unlocks;
+    memset(flash, 0xff, sizeof flash);
+    memset(factory, 0xff, sizeof factory);
+    assert(wm_store_boot(&store) == WM_STORE_OK && !store.factory_current);
+    assert(store.committed.channel[WM_CURRENT].a.value == 1000);
+
+    /* Simulated 60-byte stock record. Include a wrapping ID halfword, a
+     * negative intercept and three different Q12.4 rounding cases. */
+    static const uint16_t complete[30] = {
+        [0] = 6401, [2] = 12082, [6] = 17763, [8] = 50000,
+        [14] = 5681, [18] = 0xE9FF, 0xFFFF,
+        [24] = 0x0051, 0x128B, 0x45BD, 0x98CC, 0x55
+    };
+    memcpy(factory, complete, sizeof factory);
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.factory_current);
+    assert(!store.has_record && !store.generation && store.committed.font_policy == WM_FONT_SMALL);
+    assert(wm_curves_prepare(&curves, &store.committed));
+    assert(wm_convert_q4(&curves.channel[WM_CURRENT], 1600) == 0);
+    assert(wm_convert_q4(&curves.channel[WM_CURRENT], 3021) == 5000);
+    assert(wm_convert_q4(&curves.channel[WM_CURRENT], 4441) == 10000);
+    assert(wm_convert_q4(&curves.channel[WM_VOLTAGE], 29885) == 24182);
+
+    /* Incomplete stage, foreign ID, bad points and inconsistent redundant
+     * fields must all fall back to the entire compiled current curve. */
+    static const struct { unsigned index; uint16_t value; } bad[] = {
+        {28, 0x44}, {24, 0}, {25, 0}, {26, 0}, {27, 0},
+        {0, 20000}, {0, 12081}, {2, 6401}, {6, 12082}, {7, 4}, {14, 5682}, {18, 0}
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+    {
+        factory[bad[i].index] = bad[i].value;
+        assert(wm_store_boot(&store) == WM_STORE_OK && !store.factory_current);
+        const wm_channel_cal_t *current = &store.committed.channel[WM_CURRENT];
+        assert(current->zero_q4 == 1597 && current->a.value == 1000 && current->b.value == 5000);
+        factory[bad[i].index] = complete[bad[i].index];
+    }
+    flash[0] = 0;  /* An unreadable main mirror must still be reported. */
+    assert(wm_store_boot(&store) == WM_STORE_CORRUPT && store.factory_current);
+    assert(unlocks == before);
+
+    /* A valid saved record wins in full even with cleared points. A sole
+     * backup repairs main without reading the factory page. */
+    wm_settings_t cleared = {.font_policy = WM_FONT_LARGE};
+    assert(wm_store_save(&store, &cleared) == WM_STORE_OK && !store.factory_current);
+    factory_reads = 0;
+    flash[0] ^= 1;
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.has_record && !store.factory_current);
+    assert(store.committed.font_policy == WM_FONT_LARGE && !factory_reads);
+    assert(!store.committed.channel[WM_CURRENT].a.value && !store.committed.channel[WM_VOLTAGE].a.value);
+    assert(wm_store_destroy(&store) == WM_STORE_OK);
+    assert(wm_store_boot(&store) == WM_STORE_OK && store.factory_current);
+    assert(!memcmp(factory, complete, sizeof factory));
+}
+
 // -----------------------------------------------------------------------------
 // GD32 FMC double
 // -----------------------------------------------------------------------------
 
 uint16_t *mock_halfword(uint32_t address)
 {
+    if (address >= 0x08003400 && address < 0x08003400 + sizeof factory)
+    {
+        ++factory_reads;
+        return &factory[(address - 0x08003400) / 2];
+    }
+    if (address >= 0x1FFFF7AC && address < 0x1FFFF7AC + sizeof board_id)
+    {
+        return &board_id[(address - 0x1FFFF7AC) / 2];
+    }
     assert(address >= 0x0801f800 && address < 0x08020000 && address % 2 == 0);
     return &flash[(address - 0x0801f800) / 2];
 }

@@ -27,7 +27,7 @@ typedef enum
 
 typedef struct
 {
-    wm_settings_t committed;  /* Selected record, or defaults if !has_record. */
+    wm_settings_t committed;  /* Baseline for edits, cancel and explicit saves. */
     uint32_t generation;
     wm_page_state_t main;
     wm_page_state_t backup;
@@ -35,6 +35,7 @@ typedef struct
     wm_page_state_t boot_backup;
     wm_store_result_t health;
     bool has_record;
+    bool factory_current;  /* No saved record and current came from page 13. */
     bool destroyed;
 } wm_store_t;
 

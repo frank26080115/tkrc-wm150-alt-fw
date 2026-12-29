@@ -32,6 +32,7 @@ static bool reset_to_loader;
 static char reply[50000];
 static size_t reply_len;
 static uint8_t pages[2][WM_SETTINGS_PAGE_SIZE];
+static bool factory_present;
 static uint16_t scan[WM_RANK_COUNT] = {10, 1000, 200, 30, 2000};
 static uint16_t fast_block[WM_FAST_DMA_WORDS];
 static unsigned fast_words;
@@ -42,6 +43,7 @@ static void test_commands(void);
 static void test_pwm(void);
 static void test_stalls(void);
 static void test_lifecycle(void);
+static void test_factory_current(void);
 static void test_deferred_calibration(void);
 static void test_zero_shift(void);
 static void test_interruptions(void);
@@ -94,6 +96,7 @@ int main(void)
     test_pwm();
     test_deferred_calibration();
     test_zero_shift();
+    test_factory_current();
     puts("WM150 USB CDC, controls, live settings and streaming tests passed");
     return 0;
 }
@@ -280,6 +283,7 @@ static void test_lifecycle(void)
     assert(strstr(reply, "curr measured zero=99.8125 A=117.625/1000mA B=188.5625/5000mA"));
     wm_channel_cal_t initial_current = settings().working.channel[WM_CURRENT];
     assert(strstr(reply, "main=erased backup=erased"));
+    assert(strstr(reply, "current_source=defaults"));
     exchange("layout large\r");
     assert(snapshot().large);
     exchange("layout random\r");
@@ -391,6 +395,34 @@ static void test_lifecycle(void)
     assert(strstr(reply, "ERR") && writes == 8);
     boot();
     assert(!snapshot().large && !settings().store.has_record && writes == 8);
+}
+
+static void test_factory_current(void)
+{
+    preset(NULL);
+    factory_present = true;
+    unsigned before = writes;
+    boot();
+    exchange("calib_view\r");
+    assert(strstr(reply, "current_source=factory") && strstr(reply, "calibration=clean"));
+    assert(strstr(reply, "curr measured zero=100 A=188.8125/5000mA B=277.5625/10000mA"));
+    assert(strstr(reply, "volt measured zero=18.375 A=1867.8125/24182mV B=-"));
+    assert(writes == before);
+    exchange("calib_clear curr b\rcalib_cancel\r");
+    assert(settings().working.channel[WM_CURRENT].b.value == 10000);
+    exchange("calib_save\r");
+    settle();
+    assert(writes == before + 2 && strstr(reply, "current_source=saved"));
+    factory_present = false;
+    boot();
+    exchange("calib_view\r");
+    assert(strstr(reply, "current_source=saved") && strstr(reply, "B=277.5625/10000mA"));
+    factory_present = true;
+    exchange("calib_destroy\r");
+    settle();
+    assert(strstr(reply, "Reboot to load factory current calibration"));
+    boot();
+    assert(settings().store.factory_current && writes == before + 4);
 }
 
 static void test_deferred_calibration(void)
@@ -1438,6 +1470,17 @@ static uint8_t *page(uint32_t address)
 {
     assert(address == WM_SETTINGS_MAIN_ADDRESS || address == WM_SETTINGS_BACKUP_ADDRESS);
     return pages[address == WM_SETTINGS_BACKUP_ADDRESS];
+}
+
+const uint8_t *wm_settings_factory_record(void)
+{
+    /* The flash driver has checked stage and board ID. Sums 6401, 12082,
+     * 17763 with an upper span of 5681 and an intercept of -5633. */
+    static const uint8_t record[60] = {
+        [0] = 0x01, 0x19, [4] = 0x32, 0x2F, [12] = 0x63, 0x45,
+        [28] = 0x31, 0x16, [36] = 0xFF, 0xE9, 0xFF, 0xFF
+    };
+    return factory_present ? record : NULL;
 }
 
 const uint8_t *wm_settings_flash_page(uint32_t address)

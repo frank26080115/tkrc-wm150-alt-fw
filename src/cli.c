@@ -737,6 +737,8 @@ static void show_storage(const wm_store_t *store)
     text(pages[store->boot_main]);
     text(" boot_backup=");
     text(pages[store->boot_backup]);
+    text(" current_source=");
+    text(store->has_record ? "saved" : store->factory_current ? "factory" : "defaults");
     text("\r\n");
 }
 
@@ -796,7 +798,8 @@ static void finish_request(void)
         show_storage(&s.store);
         if (s.store.destroyed)
         {
-            text("Reboot to load defaults\r\n");
+            text("Reboot to load ");
+            text(s.store.factory_current ? "factory current calibration\r\n" : "defaults\r\n");
         }
     }
     text("> ");

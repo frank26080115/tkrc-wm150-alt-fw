@@ -50,6 +50,8 @@ static const wm_settings_t board_defaults = {
 // -----------------------------------------------------------------------------
 
 static uint32_t select_pages(wm_store_t *store);
+static bool import_factory_current(wm_settings_t *settings);
+static uint32_t factory_estimate_ma(uint32_t delta);
 static wm_store_result_t repair(wm_store_t *store, uint32_t source);
 static wm_store_result_t write_failed(wm_store_t *store);
 static bool write_verified(uint32_t target, const uint8_t *page);
@@ -144,8 +146,8 @@ wm_store_result_t wm_store_destroy(wm_store_t *store)
 // Mirror selection and verification
 // -----------------------------------------------------------------------------
 
-/* Read-only selection. Return the address of the chosen copy, or zero for
- * defaults. Keep physical page status separate from the chosen RAM values. */
+/* Return the chosen mirror address, or zero for a RAM-only fallback.
+ * Keep physical page status separate from the chosen RAM values. */
 static uint32_t select_pages(wm_store_t *store)
 {
     const uint8_t *main = wm_settings_flash_page(MAIN_PAGE);
@@ -158,6 +160,7 @@ static uint32_t select_pages(wm_store_t *store)
     bool backup_valid = store->backup == WM_PAGE_VALID;
     bool use_backup = !main_valid && backup_valid;
     store->has_record = main_valid || backup_valid;
+    store->factory_current = false;
 
     if (store->main == WM_PAGE_NEWER || store->backup == WM_PAGE_NEWER)
     {
@@ -188,12 +191,65 @@ static uint32_t select_pages(wm_store_t *store)
     if (!store->has_record)
     {
         store->committed = board_defaults;
+        store->factory_current = import_factory_current(&store->committed);
         store->generation = 0;
         return 0;
     }
     store->committed = use_backup ? b : a;
     store->generation = read32((use_backup ? backup : main) + 8);
     return use_backup ? BACKUP_PAGE : MAIN_PAGE;
+}
+
+static bool import_factory_current(wm_settings_t *settings)
+{
+    const uint8_t *record = wm_settings_factory_record();
+    if (!record)
+    {
+        return false;
+    }
+
+    /* Each point is a trimmed mean of 64-sample sums. The stock firmware
+     * also recorded voltage during the 5 A step, without a reference mV
+     * value. Leave voltage and layout at their compiled defaults. */
+    uint32_t zero = read32(record);
+    uint32_t a = read32(record + 0x04);
+    uint32_t b = read32(record + 0x0C);
+    if (zero >= 20000U || zero >= a || a >= b || b > 64U * WM_ADC_FULL_SCALE)
+    {
+        return false;
+    }
+
+    /* No CRC. Check the original load acceptance windows and the two
+     * redundant upper-segment fields written at 0x0800D672. The intercept
+     * is stored modulo 2^32 and can represent a negative number. */
+    uint32_t low = factory_estimate_ma(a - zero);
+    uint32_t high = factory_estimate_ma(b - zero);
+    if (low <= 4000U || low >= 6500U || high <= 8000U || high >= 12000U ||
+        read32(record + 0x1C) != b - a ||
+        read32(record + 0x24) != 5000U - a * 5000U / (b - a))
+    {
+        return false;
+    }
+
+    /* Q12.4 is 16 times the mean, so round each absolute sum / 4 once. */
+    wm_settings_t candidate = *settings;
+    candidate.channel[WM_CURRENT] = (wm_channel_cal_t){
+        .has_zero = true, .zero_q4 = (zero + 2U) / 4U,
+        .a = {.value = 5000U, .adc_q4 = (a + 2U) / 4U},
+        .b = {.value = 10000U, .adc_q4 = (b + 2U) / 4U}
+    };
+    if (!wm_curves_prepare(NULL, &candidate))
+    {
+        return false;
+    }
+    *settings = candidate;
+    return true;
+}
+
+static uint32_t factory_estimate_ma(uint32_t delta)
+{
+    /* Match integer truncation in the 5 A and 10 A factory fixture checks. */
+    return ((delta * 9375U / 130U) * 25U) >> 11;
 }
 
 static wm_store_result_t repair(wm_store_t *store, uint32_t source)

@@ -12,6 +12,10 @@
 /* Returns a read-only flash view, or NULL for any other address. */
 const uint8_t *wm_settings_flash_page(uint32_t address);
 
+/* Separate read-only view of the 60-byte stock calibration record. Only
+ * completed records matching this MCU are returned. Check the points next. */
+const uint8_t *wm_settings_factory_record(void);
+
 /* Call with acquisition paused. Write replaces a whole page and verifies it.
  * The source must remain readable throughout the erase and programming. */
 bool wm_settings_flash_write(uint32_t address, const uint8_t *page);

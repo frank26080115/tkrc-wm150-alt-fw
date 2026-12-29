@@ -14,6 +14,9 @@
 // Geometry and function prototypes
 // -----------------------------------------------------------------------------
 
+#define FACTORY_PAGE       0x08003400UL
+#define FACTORY_ID_BASE    0x1FFFF7ACUL
+
 _Static_assert(WM_SETTINGS_MAIN_ADDRESS % WM_SETTINGS_PAGE_SIZE == 0, "Page alignment");
 _Static_assert(WM_SETTINGS_BACKUP_ADDRESS == WM_SETTINGS_MAIN_ADDRESS + WM_SETTINGS_PAGE_SIZE,
                "Adjacent settings pages");
@@ -57,6 +60,29 @@ const uint8_t *wm_settings_flash_page(uint32_t address)
         return NULL;
     }
     return (const uint8_t *)&REG8(address);
+}
+
+const uint8_t *wm_settings_factory_record(void)
+{
+    /* The stock calibration routine at 0x0800D4E4 commits stage 0x55
+     * with four board-specific halfwords. Its ID address differs from
+     * the USB serial number registers. Keep page 13 out of the writable
+     * page lookup, including for a settings reset. */
+    if (REG16(FACTORY_PAGE + 0x38) != 0x55U)
+    {
+        return NULL;
+    }
+    static const uint8_t offsets[] = {0, 4, 6, 10};
+    static const uint8_t addends[] = {0x53, 0x57, 0x56, 0x56};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        uint16_t id = REG16(FACTORY_ID_BASE + offsets[i]);
+        if (REG16(FACTORY_PAGE + 0x30 + 2 * i) != (uint16_t)(id + addends[i]))
+        {
+            return NULL;
+        }
+    }
+    return (const uint8_t *)&REG8(FACTORY_PAGE);
 }
 
 // -----------------------------------------------------------------------------

@@ -306,6 +306,11 @@ static void test_destroy(void)
 // Simulated page operations
 // -----------------------------------------------------------------------------
 
+const uint8_t *wm_settings_factory_record(void)
+{
+    return NULL;
+}
+
 const uint8_t *wm_settings_flash_page(uint32_t address)
 {
     return lookup(address);

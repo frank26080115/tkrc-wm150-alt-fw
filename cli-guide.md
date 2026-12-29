@@ -55,6 +55,16 @@ The override survives USB disconnection and clears on reboot. **Check the knob p
 
 ## Calibration
 
+`calib_view` reports the baseline for current as `current_source`. Unsaved edits appear in the displayed points.
+
+| Source | Current calibration |
+| --- | --- |
+| `saved` | Application settings, including any points you deliberately cleared |
+| `factory` | This meter's original 0, 5 and 10 A points |
+| `defaults` | Built-in 0, 1 and 5 A points |
+
+The meter selects the first available source in that order. Without saved settings it uses the built-in voltage calibration. Factory data survives a settings reset but a full chip erase removes it.
+
 Hold the input steady during each capture and wait for the prompt before issuing another command. Enter reference readings in whole millivolts or milliamps without unit suffixes.
 
 | Reference | Voltage example | Current example |
@@ -100,7 +110,7 @@ Changes take effect immediately. If a new A would equal or exceed the existing B
 | `calib_clear curr b` | Removes one point. The first argument is `volt` or `curr`, the second is `zero`, `a` or `b`. |
 | `calib_cancel` | Discards unsaved calibration changes. |
 | `calib_save` | Saves calibration without changing the saved layout. |
-| `calib_destroy` | **Erases all saved calibration and layout settings.** Reboot to restore the built-in defaults. |
+| `calib_destroy` | **Erases both application settings pages, including the layout.** Reboot to use factory current calibration if valid, otherwise the built-in defaults. |
 
 ## Restart and firmware updates
 
